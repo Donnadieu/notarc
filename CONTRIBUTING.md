@@ -52,13 +52,23 @@ The self-test runs in a throwaway home folder with a made-up Arc data folder, so
 Arc and NotArc folders:
 
 ```
-scripts/make-test-home.py /tmp/notarc-home
-CFFIXED_USER_HOME=/tmp/notarc-home build/Release/NotArc.app/Contents/MacOS/NotArc --selftest
+scripts/selftest.sh
 ```
 
-It takes about three minutes, drives the app (tabs, split view, Peek, Spaces, shortcuts, command bar, downloads,
-permissions and more), prints `SELFTEST-...` lines and quits. Every value should be 1 (or the expected count); a `0`
-means a check failed. Without `CFFIXED_USER_HOME` it refuses to start (exit 3). macOS saves preferences to your real
+It drives the app (tabs, split view, Peek, Spaces, shortcuts, command bar, downloads, permissions and more), prints
+`SELFTEST-...` lines and quits. Every value should be 1 (or the expected count); a `0` means a check failed. The
+script runs the suite's two halves side by side (`NOTARC_SELFTEST_SHARD=1` and `2`), each in its own throwaway home,
+checks every line with `scripts/check-selftest.py`, and fails if the suite takes longer than 3 minutes or if a check
+listed in `scripts/selftest-checks.txt` didn't run. When you add a check, add its name to that file.
+
+One half by hand, or the whole suite in one run (about 5 minutes, what `scripts/test-session-restore.sh` uses):
+
+```
+scripts/make-test-home.py /tmp/notarc-home
+CFFIXED_USER_HOME=/tmp/notarc-home NOTARC_SELFTEST_SHARD=1 build/Release/NotArc.app/Contents/MacOS/NotArc --selftest
+```
+
+Without `CFFIXED_USER_HOME` it refuses to start (exit 3). macOS saves preferences to your real
 home even with `CFFIXED_USER_HOME` set, so test runs keep every preference write in memory (`app/test_isolation.mm`),
 and the last line, `SELFTEST-REALPROFILE`, fails if your real NotArc preferences or data files changed during the run.
 

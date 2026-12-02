@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Check the logs of one self-test pass (one log per half, or one for the whole suite).
+
+  scripts/check-selftest.py [--expect scripts/selftest-checks.txt] <log>...
+
+Fails (exit 1) when a SELFTEST-* field is 0 and 0 isn't its right answer, when a log has no SELFTEST-REALPROFILE line
+(the run crashed, hung or timed out), or when a check named in the --expect file printed in none of the logs (so
+splitting the suite can never drop a check without anyone noticing). A check that ran but isn't in the file fails too:
+add its name to scripts/selftest-checks.txt.
+"""
+import re
+import sys
+
+# Fields that are 0 on a clean pass.
+EXPECTED_ZERO = {
+    "LITTLE.left", "PEEK.pinnedSameSite", "PEEK.todayOther", "PEEK.afterPromote", "PEEK.afterClose",
+    "PEEK.discardedInSidebar", "ARCHIVE.stillFreshArchived", "ARCHIVE.github", "ARCHIVE.nomatch",
+    "MOTION.reduceMotion", "HISTORY.matchNone", "HISTORY.afterClear", "CLEARDATA.siteAfter",
+    "CLEARDATA.recentLeft", "CLEARDATA.otherAfter", "DOWNLOADS.inProgress", "DOWNLOADS.filterNone",
+    "PINNED.resetCount", "PINNED.unpinCleared",
+    "REALPROFILE.blockedWrites",  # nothing tried to write a preference
+}
+
+
+def main(argv):
+    expect = None
+    if len(argv) >= 2 and argv[0] == "--expect":
+        expect, argv = argv[1], argv[2:]
+    bad = 0
+    seen = set()
+    for path in argv:
+        name = path.split("/")[-1]
+        lines = [l.rstrip("\n") for l in open(path, errors="replace") if l.startswith("SELFTEST-")]
+        tags = set()
+        for l in lines:
+            tag = l.split()[0][len("SELFTEST-"):]
+            tags.add(tag)
+            if tag.endswith("-DEBUG"):
+                continue
+            for k, v in re.findall(r"(\w+)=(\S+)", l):
+                if v == "0" and f"{tag}.{k}" not in EXPECTED_ZERO:
+                    print(f"FAIL {name}: {tag}.{k}=0  | {l[:200]}")
+                    bad += 1
+        if "REALPROFILE" not in tags:
+            print(f"FAIL {name}: no SELFTEST-REALPROFILE line (the run ended early: crash, hang or timeout)")
+            bad += 1
+        seen |= {t for t in tags if not t.endswith("-DEBUG")}
+        print(f"{name}: {len(lines)} lines, {len(tags)} checks")
+    if expect:
+        wanted = {l.strip() for l in open(expect) if l.strip() and not l.startswith("#")}
+        for t in sorted(wanted - seen):
+            print(f"FAIL SELFTEST-{t} didn't run in any half")
+            bad += 1
+        for t in sorted(seen - wanted):
+            print(f"FAIL SELFTEST-{t} ran but isn't in {expect.split('/')[-1]}: add it there")
+            bad += 1
+        print(f"{len(seen & wanted)} of {len(wanted)} checks ran")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

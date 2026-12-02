@@ -112,7 +112,17 @@ static BOOL OpenLinksTestMode() {
   return [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"openlinks"];
 }
 
+// NOTARC_SELFTEST_SHARD=1 or 2: run one half of the self-test, so scripts/selftest.sh can run both halves side by side
+// and the suite stays under 3 minutes (Omar, Dec 2 2026). 1 = the timed checks; 2 = the late chain (call, capture,
+// PiP, thumbnails), Arc Max, filter lists, easel tools and the serial checks at the end. Unset: the whole suite in one
+// run, as before (scripts/test-session-restore.sh and releases need that).
+static int SelfTestShard() {
+  static int shard = [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_SHARD"] intValue];
+  return shard;
+}
+
 static BOOL gCrashTestDone = NO;
+static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Folder checks printed
 static BOOL gMaxTestDone = NO;    // self-test: the Arc Max checks (#58, #59) printed
 // Self-test fixture extension (#66): popup and options pages with known titles, no scripts.
 static NSString* gTestExtensionID;  // installed and loaded at launch in every test run
@@ -751,7 +761,12 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       });
       return;
     }
-    if (!self.selfTestReload) [self runSelfTestActions];
+    if (!self.selfTestReload && SelfTestShard() != 2) [self runSelfTestActions];
+    if (SelfTestShard() == 2) {  // the second half: no hang check runs here, and filter lists and easel tools follow the
+      gCrashTestDone = YES;      // late chain as soon as it's done
+      WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
+      WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runEaselToolsSelfTest]; });
+    }
     if (self.selfTestReload) {
       // Phase 2 (run by scripts/test-session-restore.sh): report what came back, then quit cleanly.
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -772,8 +787,8 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         }];
       });
     }
-    if (!self.selfTestReload)  // Call controls (#47): fake camera + mic only (--use-fake-device-for-media-stream).
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (!self.selfTestReload && SelfTestShard() != 1)  // Call controls (#47): fake camera + mic only (--use-fake-device-for-media-stream).
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 5 : 120) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
        WaitUntil(^{ return gCrashTestDone; }, 40, ^{  // the hang check must have the visible tab to itself
         MainWindowController* w = self.window;
         [w openInNewTab:@"https://example.org/call-controls"];
@@ -892,10 +907,11 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
        });
       });
     // Arc Max (#58, #59): after the late page checks, so its background tab never shares the screen with them.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 135 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      WaitUntil(^{ return gLateTestsDone; }, 40, ^{ [self runMaxSelfTest]; });
-    });
-    if (!self.selfTestReload)
+    if (SelfTestShard() != 1)
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 5 : 135) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        WaitUntil(^{ return gLateTestsDone; }, SelfTestShard() == 2 ? 120 : 40, ^{ [self runMaxSelfTest]; });
+      });
+    if (!self.selfTestReload && !SelfTestShard())  // for scripts/test-session-restore.sh, which runs the whole suite
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 165 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [self.window openInNewTab:@"https://example.org/session-restore-marker"];
         [self.window saveSidebarNow];
@@ -903,8 +919,13 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         [self.window setTestCookie:@"notarc_session_login" value:@"1" url:@"https://example.org/" session:YES done:nil];
         [self.window setTestCookie:@"notarc_saved_login" value:@"1" url:@"https://example.org/" session:NO done:nil];
       });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 170 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-     WaitUntil(^{ return (BOOL)((gLateTestsDone && gMaxTestDone && gAdBlockTestDone && gEaselToolsDone) || self.selfTestReload); }, 45, ^{
+    // The end: the whole suite waits for its late checks at 170 s; the first half ends once its last timed checks (the
+    // hang check, Live Folders at about 150 s) printed; the second half starts its serial checks once its late checks did.
+    int shard = SelfTestShard();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (shard == 1 ? 150 : shard == 2 ? 5 : 170) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+     WaitUntil(^{ return (BOOL)(shard == 1 ? gCrashTestDone && gLiveFoldersDone
+                                           : (gLateTestsDone && gMaxTestDone && gAdBlockTestDone && gEaselToolsDone) || self.selfTestReload); },
+               shard == 2 ? 150 : 45, ^{
       void (^finish)(void) = ^{
         // Last check of every run: nothing above touched the user's real profile or settings.
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
@@ -915,7 +936,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         std::fflush(stdout);
         [self.window closeAllBrowsers];
       };
-      if (self.selfTestReload) { finish(); return; }
+      if (self.selfTestReload || shard == 1) { finish(); return; }  // the serial checks below are the second half's
       // Window buttons and the pill's Boost brush, the floating video and mini player, the page fills its card
       // (white bar/border fix), then multiple windows; the last two resize or move the window.
       [self runWindowButtonsSelfTest:^{
@@ -4178,6 +4199,309 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               markdown, menuEnabled, copied, markdownType, exported, offForPages, generalUntouched);
 }
 
+// Filter lists (#53), the page part of the ad blocker checks: see runRemainingSelfTestActions for when it runs.
+- (void)runFilterListsSelfTest {
+  MainWindowController* w = self.window;
+  namespace cb = content_blocker;
+  FilterListManager* mgr = FilterListManager.shared;
+  ManageAdBlockersWindowController* dlg = ManageAdBlockersWindowController.shared;  // built, never shown
+  NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-selftest-filters.txt"];
+  NSString* fixture = @"[Adblock Plus 2.0]\n! Title: NotArc Test List\n! a comment\n"
+                       "||ads.fixture.example^\n"
+                       "||track.fixture.example^$third-party\n"
+                       "||cdn.fixture.example^$script,domain=news.example|~sports.news.example\n"
+                       "@@||ok.ads.fixture.example^\n"
+                       "@@||allowed-page.example^$document\n"
+                       "##.notarc-generic-ad\n"
+                       "example.org##.notarc-site-ad\n"
+                       "example.org#@#.notarc-generic-unhidden\n"
+                       "##.notarc-generic-unhidden\n"
+                       "~example.org##.notarc-not-on-example\n"
+                       "||popup.fixture.example^$popup\n/banner/*\nexample.com#?#div:has-text(Ad)\n##+js(noop)\n";
+  [fixture writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  NSString* url = [NSURL fileURLWithPath:path].absoluteString;
+  BOOL suggestedOff = NO;
+  int suggestions = 0;
+  for (FilterList* l in mgr.lists)
+    if (l.suggested && !l.enabled && !l.updated && ([l.title isEqualToString:@"EasyList"] || [l.title isEqualToString:@"EasyPrivacy"]))
+      ++suggestions;
+  suggestedOff = suggestions == 2;
+  BOOL parsed = cb::CountSupportedRules(fixture.UTF8String) == 10 && cb::ListTitle(fixture.UTF8String) == "NotArc Test List";
+  SettingSetBool(kSettingBlockAds, YES);
+  SettingSetBool(kSettingAdBlockBuiltIn, NO);  // only the fixture's made-up hosts while the page check runs
+  ApplyContentBlockerSettings();
+  BOOL rejects = ![dlg addListFromField:@"javascript:alert(1)"] && ![dlg addListFromField:@"ftp://lists.example/x.txt"];
+  BOOL added = [dlg addListFromField:url];
+  WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() > 0); }, 10, ^{
+    FilterList* mine = nil;
+    for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) mine = l;
+    BOOL subscribed = added && mine.enabled && mine.rules == 10 && mine.updated && [mine.title isEqualToString:@"NotArc Test List"] &&
+                      cb::FilterRuleCount() == 10;
+    BOOL network = cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false, "script") &&
+                   cb::ShouldBlock("https://x.ads.fixture.example/i.png", "https://news.example/", false, "image") &&
+                   !cb::ShouldBlock("https://ads.fixture.example/", "https://ads.fixture.example/", true) &&
+                   !cb::ShouldBlock("https://popup.fixture.example/", "https://news.example/", false);
+    BOOL thirdParty = cb::ShouldBlock("https://track.fixture.example/p", "https://news.example/", false) &&
+                      !cb::ShouldBlock("https://track.fixture.example/p", "https://www.fixture.example/", false);
+    BOOL domainOpt = cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://www.news.example/", false, "script") &&
+                     !cb::ShouldBlock("https://cdn.fixture.example/logo.png", "https://news.example/", false, "image") &&
+                     !cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://other.example/", false, "script") &&
+                     !cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://sports.news.example/", false, "script");
+    BOOL exception = !cb::ShouldBlock("https://ok.ads.fixture.example/x", "https://news.example/", false) &&
+                     !cb::ShouldBlock("https://ads.fixture.example/x", "https://allowed-page.example/", false) &&
+                     cb::CosmeticCSS("https://allowed-page.example/").empty();
+    std::string onSite = cb::CosmeticCSS("https://www.example.org/a"), elsewhere = cb::CosmeticCSS("https://other.example/");
+    auto has = [](const std::string& css, const char* cls) { return css.find(std::string(cls) + "{display:none") != std::string::npos; };
+    BOOL cosmetic = has(onSite, ".notarc-generic-ad") && has(onSite, ".notarc-site-ad") &&
+                    !has(onSite, ".notarc-generic-unhidden") && !has(onSite, ".notarc-not-on-example") &&
+                    has(elsewhere, ".notarc-generic-ad") && !has(elsewhere, ".notarc-site-ad") &&
+                    has(elsewhere, ".notarc-generic-unhidden") && has(elsewhere, ".notarc-not-on-example");
+    BOOL builtInOff = !cb::ShouldBlock("https://doubleclick.net/x", "https://news.example/", false);
+    [dlg toggleBuiltIn];
+    BOOL builtInToggle = SettingBool(kSettingAdBlockBuiltIn) && cb::ShouldBlock("https://doubleclick.net/x", "https://news.example/", false);
+    [dlg toggleBuiltIn];
+    builtInToggle = builtInToggle && !SettingBool(kSettingAdBlockBuiltIn);
+    [w setAdBlocking:NO forHost:@"news.example"];
+    BOOL siteOff = !cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false) &&
+                   cb::CosmeticCSS("https://news.example/").empty();
+    [dlg reload];
+    NSArray<NSString*>* rows = dlg.rowSummaries;
+    BOOL dialog = [rows containsObject:@"builtin=0"] && [rows containsObject:@"list=NotArc Test List|on=1|rules=10|updated=1|suggested=0"] &&
+                  [rows containsObject:@"list=EasyList|on=0|rules=0|updated=0|suggested=1"] &&
+                  [rows containsObject:@"list=EasyPrivacy|on=0|rules=0|updated=0|suggested=1"] && [rows containsObject:@"site=news.example"];
+    if (!dialog) std::printf("SELFTEST-ADBLOCKLISTS-DEBUG rows=%s\n", [rows componentsJoinedByString:@","].UTF8String);
+    [dlg removeSiteException:@"news.example"];
+    BOOL siteBack = ![dlg.rowSummaries containsObject:@"site=news.example"] &&
+                    cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false);
+    BOOL daily = ![[mgr listsDueForRefreshAt:[NSDate date]] containsObject:url] &&
+                 [[mgr listsDueForRefreshAt:[NSDate dateWithTimeIntervalSinceNow:25 * 3600]] containsObject:url];
+    [[fixture stringByAppendingString:@"||more.fixture.example^\n"] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [mgr updateList:url done:^(BOOL ok) {
+      WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() == 11); }, 10, ^{
+        FilterList* again = nil;
+        for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) again = l;
+        BOOL updated = ok && again.rules == 11 && cb::ShouldBlock("https://more.fixture.example/x", "https://news.example/", false);
+        BOOL noDownloads = YES;  // the suggestions were never fetched
+        for (FilterList* l in mgr.lists) if (l.suggested && l.updated) noDownloads = NO;
+        std::printf("SELFTEST-ADBLOCKLISTS parsed=%d suggestedOff=%d rejects=%d subscribed=%d network=%d thirdParty=%d "
+                    "domainOpt=%d exception=%d cosmetic=%d builtInOff=%d builtInToggle=%d siteOff=%d dialog=%d siteBack=%d "
+                    "daily=%d updateNow=%d noDownloads=%d\n", parsed, suggestedOff, rejects, subscribed, network, thirdParty,
+                    domainOpt, exception, cosmetic, builtInOff, builtInToggle, siteOff, dialog, siteBack, daily, updated,
+                    noDownloads);
+        std::fflush(stdout);
+        // Cosmetic hiding on a real page: the style sheet goes in on page load and comes out when the list is off.
+        {
+          [w openInNewTab:@"https://example.org/adblock-cosmetic"];
+          ArcItem* t = w.shownItem;
+          NSString* probe = @"(function(){if(!document.getElementById('__notarc_adblock__'))return;"
+                             "var d=document.getElementById('nab')||document.createElement('div');d.id='nab';"
+                             "d.innerHTML='<p class=\"notarc-generic-ad\">a</p><p class=\"notarc-site-ad\">b</p>"
+                             "<p class=\"notarc-generic-unhidden\">c</p><p class=\"notarc-control\">d</p>';"
+                             "document.body.appendChild(d);document.title='cosm:'+[].map.call(d.children,function(e){"
+                             "return getComputedStyle(e).display}).join('|');})()";
+          __block BOOL loaded = NO;
+          WaitUntil(^{
+            if (t.liveTitle.length && t.browserId) {
+              loaded = YES;
+              [w runJS:probe inItem:t];
+            }
+            return (BOOL)[t.liveTitle hasPrefix:@"cosm:"];
+          }, 20, ^{
+            if (w.shownItem != t) [w showItem:t];
+            NSString* on = t.liveTitle ?: @"-";
+            BOOL hidden = [on hasPrefix:@"cosm:none|none|"];  // generic rule + this site's rule
+            BOOL kept = [on hasSuffix:@"|block|block"];       // "#@#" exception for this site + an unlisted class
+            [mgr setList:url enabled:NO];
+            WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() == 0); }, 10, ^{
+              [w applyAdBlockCosmeticsToBrowser:t.browserId url:t.url];  // what the next page load does
+              [w runJS:@"document.title='off:'+!!document.getElementById('__notarc_adblock__')+'|'+"
+                        "getComputedStyle(document.querySelector('.notarc-generic-ad')).display" inItem:t];
+              WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"off:"]; }, 5, ^{
+                BOOL removed = [t.liveTitle isEqualToString:@"off:false|block"];
+                if (!hidden || !kept || !removed)
+                  std::printf("SELFTEST-ADBLOCKCOSMETIC-DEBUG loaded=%d on=[%s] off=[%s]\n", loaded, on.UTF8String,
+                              t.liveTitle.UTF8String);
+                [mgr removeList:url];
+                BOOL gone = YES;
+                for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) gone = NO;
+                [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+                SettingSetObject(kSettingAdBlockLists, nil);
+                SettingSetObject(kSettingAdBlockBuiltIn, nil);
+                SettingSetBool(kSettingBlockAds, NO);
+                ApplyContentBlockerSettings();
+                std::printf("SELFTEST-ADBLOCKCOSMETIC hidden=%d kept=%d removed=%d listRemoved=%d off=%d\n", hidden, kept,
+                            removed, gone, !cb::Enabled() && SettingBool(kSettingAdBlockBuiltIn));
+                gAdBlockTestDone = YES;
+              });
+            });
+          });
+        }
+      });
+    }];
+  });
+}
+
+// Easel tools (#49): see runRemainingSelfTestActions for when it runs.
+- (void)runEaselToolsSelfTest {
+  MainWindowController* w = self.window;
+  NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NotArcEaselClipSelfTest"];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  NSString* html = [dir stringByAppendingPathComponent:@"clip.html"];
+  NSString* (^page)(NSString*) = ^(NSString* lower) {
+    return [NSString stringWithFormat:@"<html><head><title>clip</title></head><body style=\"margin:0\"><div style=\""
+                                      @"height:300px;background:#00c040\"></div><div style=\"height:1700px;background:%@\">"
+                                      @"</div></body></html>", lower];
+  };
+  [page(@"#0040ff") writeToFile:html atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  NSString* pageURL = [NSURL fileURLWithPath:html].absoluteString;
+  [w openInNewTab:pageURL];
+  ArcItem* tab = w.shownItem;
+  // Drawing.
+  ArcItem* easel = [w createEaselWithID:nil];
+  EaselView* ev = [w easelView];
+  BOOL toolbar = ev.toolbar.superview != nil && !ev.toolbar.hidden && ev.toolbar.frame.size.width > 200;
+  NSArray<NSString*>* pal = [EaselView palette];
+  ev.color = pal[5];
+  ev.tool = @"arrow";
+  [ev testDragFrom:NSMakePoint(60, 100) to:NSMakePoint(260, 180) steps:6];
+  EaselObject* arrow = ev.objects.lastObject;
+  BOOL arrowOK = [arrow.kind isEqualToString:@"arrow"] && arrow.points.count == 2 && [arrow.color isEqualToString:pal[5]] &&
+                 NSEqualRects(arrow.frame, NSMakeRect(50, 90, 220, 100));
+  ev.tool = @"rect";
+  [ev testDragFrom:NSMakePoint(60, 220) to:NSMakePoint(200, 300) steps:4];
+  EaselObject* rect = ev.objects.lastObject;
+  BOOL rectOK = [rect.kind isEqualToString:@"rect"] && NSEqualRects(rect.frame, NSMakeRect(50, 210, 160, 100));
+  ev.tool = @"ellipse";
+  [ev testDragFrom:NSMakePoint(240, 220) to:NSMakePoint(380, 300) steps:4];
+  EaselObject* ellipse = ev.objects.lastObject;
+  BOOL ellipseOK = [ellipse.kind isEqualToString:@"ellipse"] && NSEqualRects(ellipse.frame, NSMakeRect(230, 210, 160, 100));
+  ev.tool = @"pen";
+  NSUInteger before = ev.objects.count;
+  [ev testDragFrom:NSMakePoint(60, 360) to:NSMakePoint(300, 380) steps:12];
+  EaselObject* pen = ev.objects.lastObject;
+  [ev testDragFrom:NSMakePoint(500, 500) to:NSMakePoint(500, 500) steps:1];  // a click draws nothing
+  BOOL penOK = ev.objects.count == before + 1 && [pen.kind isEqualToString:@"pen"] && pen.points.count >= 8 &&
+               [ev.tool isEqualToString:@"pen"];
+  NSEvent* (^key)(NSString*, unsigned short) = ^(NSString* ch, unsigned short code) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                        windowNumber:w.window.windowNumber context:nil characters:ch charactersIgnoringModifiers:ch
+                           isARepeat:NO keyCode:code];
+  };
+  [ev keyDown:key(@"\e", 53)];
+  BOOL escape = [ev.tool isEqualToString:@"select"];
+  [ev keyDown:key(@"r", 15)];
+  escape = escape && [ev.tool isEqualToString:@"rect"];
+  [ev keyDown:key(@"\e", 53)];
+  [ev selectObject:rect];
+  ev.color = pal[2];
+  BOOL colour = [rect.color isEqualToString:pal[2]] && [arrow.color isEqualToString:pal[5]];
+  NSView* rectView = [ev viewForObject:rect];
+  NSView* (^hit)(NSPoint) = ^(NSPoint pt) { return [ev hitTest:[ev.superview convertPoint:pt fromView:ev]]; };
+  BOOL hitThrough = hit(NSMakePoint(130, 260)) != rectView && hit(NSMakePoint(60, 260)) == rectView;
+  // Resizing by the corner handles.
+  NSRect rf = rect.frame;
+  [ev testDragFrom:NSMakePoint(NSMaxX(rf) - 5, NSMaxY(rf) - 5) to:NSMakePoint(NSMaxX(rf) + 55, NSMaxY(rf) + 35) steps:5];
+  BOOL resized = NSEqualRects(rect.frame, NSMakeRect(50, 210, 215, 135)) && NSEqualRects(rectView.frame, rect.frame);
+  EaselObject* txt = [ev addText:@"Plan" at:NSMakePoint(420, 100)];
+  [w.window makeFirstResponder:ev];
+  NSRect tf = txt.frame;
+  [ev testDragFrom:NSMakePoint(NSMaxX(tf) - 5, NSMaxY(tf) - 5) to:NSMakePoint(NSMaxX(tf) + 75, NSMaxY(tf) + 15) steps:3];
+  BOOL textResized = NSEqualRects(txt.frame, NSMakeRect(420, 100, NSMaxX(tf) + 75 - 420, NSMaxY(tf) + 15 - 100));
+  NSBitmapImageRep* pr = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:200 pixelsHigh:100 bitsPerSample:8
+      samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  EaselObject* pic = [ev addImagePNG:[pr representationUsingType:NSBitmapImageFileTypePNG properties:@{}] link:@"https://example.org/pic"];
+  NSRect pf = pic.frame;
+  [ev testDragFrom:NSMakePoint(NSMaxX(pf) - 5, NSMaxY(pf) - 5) to:NSMakePoint(NSMaxX(pf) + 95, NSMaxY(pf) - 5) steps:4];
+  BOOL aspect = NSEqualPoints(pic.frame.origin, pf.origin) && pic.frame.size.width == pf.size.width + 95 &&
+                fabs(pic.frame.size.width / pic.frame.size.height - pf.size.width / pf.size.height) < 0.02;
+  if (!aspect) std::printf("SELFTEST-EASELDRAW-DEBUG pic=%s before=%s\n", NSStringFromRect(pic.frame).UTF8String, NSStringFromRect(pf).UTF8String);
+  [ev selectObject:pen];
+  [w.window makeFirstResponder:ev];
+  NSUInteger n0 = ev.objects.count;
+  [ev keyDown:key([NSString stringWithFormat:@"%C", (unichar)NSDeleteCharacter], 51)];
+  BOOL deleted = ev.objects.count == n0 - 1 && ![ev.objects containsObject:pen];
+  NSArray* kinds = [ev.objects valueForKey:@"kind"];
+  NSString* rectFrame = NSStringFromRect(rect.frame);
+  [w showItem:tab];
+  BOOL barHidden = ev.toolbar.hidden;
+  [w showItem:easel];
+  EaselView* ev2 = [w easelView];
+  BOOL saved = [[ev2.objects valueForKey:@"kind"] isEqual:kinds] && ev2.objects.count == 5 &&
+               [NSStringFromRect(ev2.objects[1].frame) isEqualToString:rectFrame] && [ev2.objects[1].color isEqualToString:pal[2]] &&
+               ev2.objects[0].points.count == 2 && [ev2.tool isEqualToString:@"select"];
+  std::printf("SELFTEST-EASELDRAW toolbar=%d arrow=%d rect=%d ellipse=%d pen=%d escape=%d colour=%d hitThrough=%d "
+              "resized=%d textResized=%d aspect=%d deleted=%d barHidden=%d saved=%d\n", toolbar, arrowOK, rectOK,
+              ellipseOK, penOK, escape, colour, hitThrough, resized, textResized, aspect, deleted, barHidden, saved);
+  [w closeTab:nil];  // the drawing easel; the clip below goes into a fresh one
+  // Live web clip.
+  WaitUntil(^{ if (w.shownItem != tab) [w showItem:tab]; return (BOOL)([tab.liveTitle isEqualToString:@"clip"] && ![w isLoading]); }, 20, ^{
+    [w runJS:@"window.scrollTo(0,300);document.title='scrolled'" inItem:tab];
+    WaitUntil(^{ return [tab.liveTitle isEqualToString:@"scrolled"]; }, 5, ^{
+      if (w.shownItem != tab) [w showItem:tab];
+      [w liveClipArea:NSMakeRect(20, 20, 200, 120) done:^(EaselObject* clip) {
+        ArcItem* clipEasel = w.shownItem;
+        EaselView* cv = [w easelView];
+        BOOL clipped = clip && [clip.kind isEqualToString:@"clip"] && [clip.link isEqualToString:pageURL] &&
+                       NSEqualRects(clip.region, NSMakeRect(20, 20, 200, 120)) && clip.viewport.width > 220 &&
+                       [NSFileManager.defaultManager fileExistsAtPath:[cv.directory stringByAppendingPathComponent:clip.image ?: @"-"]];
+        BOOL scrolled = fabs(clip.scroll.y - 300) < 2;
+        NSInteger started0 = EaselClipRendersStarted();
+        [w showItem:tab];
+        [w showItem:clipEasel];
+        BOOL notOnSwitch = EaselClipRendersStarted() == started0;  // fresh clip: opening again doesn't re-render
+        [page(@"#ff2020") writeToFile:html atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:@"Refresh Live Clips" action:@selector(refreshLiveClipsFromMenu:) keyEquivalent:@""];
+        BOOL menu = [(id<NSMenuItemValidation>)w validateMenuItem:mi];
+        NSString* oldImage = clip.image;
+        NSInteger done0 = w.clipRefreshesFinished;
+        [w refreshLiveClipsFromMenu:nil];
+        WaitUntil(^{ return (BOOL)(w.clipRefreshesFinished > done0); }, 30, ^{
+          if (w.shownItem != clipEasel) [w showItem:clipEasel];  // other timed checks switch tabs concurrently
+          EaselView* cv2 = [w easelView];
+          EaselObject* c = cv2.liveClips.firstObject;
+          NSData* png = [NSData dataWithContentsOfFile:[cv2.directory stringByAppendingPathComponent:c.image ?: @"-"]];
+          NSBitmapImageRep* rep = png ? [NSBitmapImageRep imageRepWithData:png] : nil;
+          NSColor* px = rep ? [[rep colorAtX:rep.pixelsWide / 2 y:rep.pixelsHigh / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+          BOOL refreshed = c && ![c.image isEqualToString:oldImage] && rep.pixelsWide >= 200 && c.refreshedAt.timeIntervalSinceNow > -30;
+          // Red, from the scrolled part of the page (unscrolled, the region would be green).
+          BOOL live = px && px.redComponent - px.blueComponent > 0.3 && px.redComponent - px.greenComponent > 0.3;
+          if (!live) std::printf("SELFTEST-EASELCLIP-DEBUG px=%s size=%ldx%ld\n", px.description.UTF8String ?: "-", (long)rep.pixelsWide, (long)rep.pixelsHigh);
+          // Opening an easel refreshes clips older than a minute.
+          c.refreshedAt = [NSDate dateWithTimeIntervalSinceNow:-3600];
+          [cv2 save];
+          [w showItem:tab];
+          NSInteger s1 = EaselClipRendersStarted();
+          [w showItem:clipEasel];
+          BOOL onOpen = EaselClipRendersStarted() == s1 + 1;
+          NSInteger done1 = w.clipRefreshesFinished;
+          WaitUntil(^{ return (BOOL)(w.clipRefreshesFinished > done1); }, 30, ^{
+            // Area and full-page captures straight into the easel (the Capture code from #48).
+            [w showItem:tab];
+            [w captureToEaselMode:@"area" rect:NSMakeRect(10, 10, 100, 50) done:^(EaselObject* a) {
+              BOOL area = a && [a.kind isEqualToString:@"image"] && [a.link isEqualToString:pageURL] && w.shownItem == clipEasel &&
+                          a.frame.size.width > 90 && a.frame.size.width < 340;
+              [w showItem:tab];
+              [w captureToEaselMode:@"full" rect:NSZeroRect done:^(EaselObject* f) {
+                BOOL full = f && [f.kind isEqualToString:@"image"] && f.frame.size.height > f.frame.size.width &&
+                            [w easelView].objects.count == 3 && w.shownItem == clipEasel;
+                std::printf("SELFTEST-EASELCLIP clipped=%d scrolled=%d notOnSwitch=%d menu=%d refreshed=%d live=%d onOpen=%d "
+                            "area=%d full=%d closed=%d\n", clipped, scrolled, notOnSwitch, menu, refreshed, live, onOpen,
+                            area, full, EaselClipRenderersActive() <= 1);
+                [w showItem:clipEasel];
+                [w closeTab:nil];
+                [w showItem:tab];
+                [w closeTab:nil];
+                [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+                gEaselToolsDone = YES;
+              }];
+            }];
+          });
+        });
+      }];
+    });
+  });
+}
+
 - (void)runRemainingSelfTestActions {
   {
     [self.window openInNewTab:@"example.com"];            // command bar: bare host -> https
@@ -6202,148 +6526,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // re-reads it, and on a page its cosmetic rules hide matching elements. Settings are memory-only.
     // Runs after the call/capture/PiP chain so its tab never takes the screen from the hang or call checks, and while
     // it runs blocking is on for every page; the multi-window check at the end waits for it.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-     WaitUntil(^{ return gLateTestsDone; }, 50, ^{
-      MainWindowController* w = self.window;
-      namespace cb = content_blocker;
-      FilterListManager* mgr = FilterListManager.shared;
-      ManageAdBlockersWindowController* dlg = ManageAdBlockersWindowController.shared;  // built, never shown
-      NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-selftest-filters.txt"];
-      NSString* fixture = @"[Adblock Plus 2.0]\n! Title: NotArc Test List\n! a comment\n"
-                           "||ads.fixture.example^\n"
-                           "||track.fixture.example^$third-party\n"
-                           "||cdn.fixture.example^$script,domain=news.example|~sports.news.example\n"
-                           "@@||ok.ads.fixture.example^\n"
-                           "@@||allowed-page.example^$document\n"
-                           "##.notarc-generic-ad\n"
-                           "example.org##.notarc-site-ad\n"
-                           "example.org#@#.notarc-generic-unhidden\n"
-                           "##.notarc-generic-unhidden\n"
-                           "~example.org##.notarc-not-on-example\n"
-                           "||popup.fixture.example^$popup\n/banner/*\nexample.com#?#div:has-text(Ad)\n##+js(noop)\n";
-      [fixture writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-      NSString* url = [NSURL fileURLWithPath:path].absoluteString;
-      BOOL suggestedOff = NO;
-      int suggestions = 0;
-      for (FilterList* l in mgr.lists)
-        if (l.suggested && !l.enabled && !l.updated && ([l.title isEqualToString:@"EasyList"] || [l.title isEqualToString:@"EasyPrivacy"]))
-          ++suggestions;
-      suggestedOff = suggestions == 2;
-      BOOL parsed = cb::CountSupportedRules(fixture.UTF8String) == 10 && cb::ListTitle(fixture.UTF8String) == "NotArc Test List";
-      SettingSetBool(kSettingBlockAds, YES);
-      SettingSetBool(kSettingAdBlockBuiltIn, NO);  // only the fixture's made-up hosts while the page check runs
-      ApplyContentBlockerSettings();
-      BOOL rejects = ![dlg addListFromField:@"javascript:alert(1)"] && ![dlg addListFromField:@"ftp://lists.example/x.txt"];
-      BOOL added = [dlg addListFromField:url];
-      WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() > 0); }, 10, ^{
-        FilterList* mine = nil;
-        for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) mine = l;
-        BOOL subscribed = added && mine.enabled && mine.rules == 10 && mine.updated && [mine.title isEqualToString:@"NotArc Test List"] &&
-                          cb::FilterRuleCount() == 10;
-        BOOL network = cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false, "script") &&
-                       cb::ShouldBlock("https://x.ads.fixture.example/i.png", "https://news.example/", false, "image") &&
-                       !cb::ShouldBlock("https://ads.fixture.example/", "https://ads.fixture.example/", true) &&
-                       !cb::ShouldBlock("https://popup.fixture.example/", "https://news.example/", false);
-        BOOL thirdParty = cb::ShouldBlock("https://track.fixture.example/p", "https://news.example/", false) &&
-                          !cb::ShouldBlock("https://track.fixture.example/p", "https://www.fixture.example/", false);
-        BOOL domainOpt = cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://www.news.example/", false, "script") &&
-                         !cb::ShouldBlock("https://cdn.fixture.example/logo.png", "https://news.example/", false, "image") &&
-                         !cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://other.example/", false, "script") &&
-                         !cb::ShouldBlock("https://cdn.fixture.example/ad.js", "https://sports.news.example/", false, "script");
-        BOOL exception = !cb::ShouldBlock("https://ok.ads.fixture.example/x", "https://news.example/", false) &&
-                         !cb::ShouldBlock("https://ads.fixture.example/x", "https://allowed-page.example/", false) &&
-                         cb::CosmeticCSS("https://allowed-page.example/").empty();
-        std::string onSite = cb::CosmeticCSS("https://www.example.org/a"), elsewhere = cb::CosmeticCSS("https://other.example/");
-        auto has = [](const std::string& css, const char* cls) { return css.find(std::string(cls) + "{display:none") != std::string::npos; };
-        BOOL cosmetic = has(onSite, ".notarc-generic-ad") && has(onSite, ".notarc-site-ad") &&
-                        !has(onSite, ".notarc-generic-unhidden") && !has(onSite, ".notarc-not-on-example") &&
-                        has(elsewhere, ".notarc-generic-ad") && !has(elsewhere, ".notarc-site-ad") &&
-                        has(elsewhere, ".notarc-generic-unhidden") && has(elsewhere, ".notarc-not-on-example");
-        BOOL builtInOff = !cb::ShouldBlock("https://doubleclick.net/x", "https://news.example/", false);
-        [dlg toggleBuiltIn];
-        BOOL builtInToggle = SettingBool(kSettingAdBlockBuiltIn) && cb::ShouldBlock("https://doubleclick.net/x", "https://news.example/", false);
-        [dlg toggleBuiltIn];
-        builtInToggle = builtInToggle && !SettingBool(kSettingAdBlockBuiltIn);
-        [w setAdBlocking:NO forHost:@"news.example"];
-        BOOL siteOff = !cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false) &&
-                       cb::CosmeticCSS("https://news.example/").empty();
-        [dlg reload];
-        NSArray<NSString*>* rows = dlg.rowSummaries;
-        BOOL dialog = [rows containsObject:@"builtin=0"] && [rows containsObject:@"list=NotArc Test List|on=1|rules=10|updated=1|suggested=0"] &&
-                      [rows containsObject:@"list=EasyList|on=0|rules=0|updated=0|suggested=1"] &&
-                      [rows containsObject:@"list=EasyPrivacy|on=0|rules=0|updated=0|suggested=1"] && [rows containsObject:@"site=news.example"];
-        if (!dialog) std::printf("SELFTEST-ADBLOCKLISTS-DEBUG rows=%s\n", [rows componentsJoinedByString:@","].UTF8String);
-        [dlg removeSiteException:@"news.example"];
-        BOOL siteBack = ![dlg.rowSummaries containsObject:@"site=news.example"] &&
-                        cb::ShouldBlock("https://ads.fixture.example/a.js", "https://news.example/", false);
-        BOOL daily = ![[mgr listsDueForRefreshAt:[NSDate date]] containsObject:url] &&
-                     [[mgr listsDueForRefreshAt:[NSDate dateWithTimeIntervalSinceNow:25 * 3600]] containsObject:url];
-        [[fixture stringByAppendingString:@"||more.fixture.example^\n"] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        [mgr updateList:url done:^(BOOL ok) {
-          WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() == 11); }, 10, ^{
-            FilterList* again = nil;
-            for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) again = l;
-            BOOL updated = ok && again.rules == 11 && cb::ShouldBlock("https://more.fixture.example/x", "https://news.example/", false);
-            BOOL noDownloads = YES;  // the suggestions were never fetched
-            for (FilterList* l in mgr.lists) if (l.suggested && l.updated) noDownloads = NO;
-            std::printf("SELFTEST-ADBLOCKLISTS parsed=%d suggestedOff=%d rejects=%d subscribed=%d network=%d thirdParty=%d "
-                        "domainOpt=%d exception=%d cosmetic=%d builtInOff=%d builtInToggle=%d siteOff=%d dialog=%d siteBack=%d "
-                        "daily=%d updateNow=%d noDownloads=%d\n", parsed, suggestedOff, rejects, subscribed, network, thirdParty,
-                        domainOpt, exception, cosmetic, builtInOff, builtInToggle, siteOff, dialog, siteBack, daily, updated,
-                        noDownloads);
-            std::fflush(stdout);
-            // Cosmetic hiding on a real page: the style sheet goes in on page load and comes out when the list is off.
-            {
-              [w openInNewTab:@"https://example.org/adblock-cosmetic"];
-              ArcItem* t = w.shownItem;
-              NSString* probe = @"(function(){if(!document.getElementById('__notarc_adblock__'))return;"
-                                 "var d=document.getElementById('nab')||document.createElement('div');d.id='nab';"
-                                 "d.innerHTML='<p class=\"notarc-generic-ad\">a</p><p class=\"notarc-site-ad\">b</p>"
-                                 "<p class=\"notarc-generic-unhidden\">c</p><p class=\"notarc-control\">d</p>';"
-                                 "document.body.appendChild(d);document.title='cosm:'+[].map.call(d.children,function(e){"
-                                 "return getComputedStyle(e).display}).join('|');})()";
-              __block BOOL loaded = NO;
-              WaitUntil(^{
-                if (t.liveTitle.length && t.browserId) {
-                  loaded = YES;
-                  [w runJS:probe inItem:t];
-                }
-                return (BOOL)[t.liveTitle hasPrefix:@"cosm:"];
-              }, 20, ^{
-                if (w.shownItem != t) [w showItem:t];
-                NSString* on = t.liveTitle ?: @"-";
-                BOOL hidden = [on hasPrefix:@"cosm:none|none|"];  // generic rule + this site's rule
-                BOOL kept = [on hasSuffix:@"|block|block"];       // "#@#" exception for this site + an unlisted class
-                [mgr setList:url enabled:NO];
-                WaitUntil(^{ return (BOOL)(!mgr.busy && cb::FilterRuleCount() == 0); }, 10, ^{
-                  [w applyAdBlockCosmeticsToBrowser:t.browserId url:t.url];  // what the next page load does
-                  [w runJS:@"document.title='off:'+!!document.getElementById('__notarc_adblock__')+'|'+"
-                            "getComputedStyle(document.querySelector('.notarc-generic-ad')).display" inItem:t];
-                  WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"off:"]; }, 5, ^{
-                    BOOL removed = [t.liveTitle isEqualToString:@"off:false|block"];
-                    if (!hidden || !kept || !removed)
-                      std::printf("SELFTEST-ADBLOCKCOSMETIC-DEBUG loaded=%d on=[%s] off=[%s]\n", loaded, on.UTF8String,
-                                  t.liveTitle.UTF8String);
-                    [mgr removeList:url];
-                    BOOL gone = YES;
-                    for (FilterList* l in mgr.lists) if ([l.url isEqualToString:url]) gone = NO;
-                    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
-                    SettingSetObject(kSettingAdBlockLists, nil);
-                    SettingSetObject(kSettingAdBlockBuiltIn, nil);
-                    SettingSetBool(kSettingBlockAds, NO);
-                    ApplyContentBlockerSettings();
-                    std::printf("SELFTEST-ADBLOCKCOSMETIC hidden=%d kept=%d removed=%d listRemoved=%d off=%d\n", hidden, kept,
-                                removed, gone, !cb::Enabled() && SettingBool(kSettingAdBlockBuiltIn));
-                    gAdBlockTestDone = YES;
-                  });
-                });
-              });
-            }
-          });
-        }];
+    if (!SelfTestShard())  // the second half (NOTARC_SELFTEST_SHARD=2) starts it right after its late chain
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        WaitUntil(^{ return gLateTestsDone; }, 50, ^{ [self runFilterListsSelfTest]; });
       });
-     });
-    });
     // Boosts: a Boost for example.org applies on page load (colour overlay, zap, case, custom CSS and JS), a zap
     // picked in the page is added, turning it off removes it from the page, and it's saved.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -6635,6 +6821,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                 LiveFolderSetTestPages(nil);
                 [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
                 std::printf("SELFTEST-LIVEYOUTUBE input=%d resolved=%d filled=%d fromVideo=%d\n", input, resolved, filled, fromVideo);
+                gLiveFoldersDone = YES;
               });
             }];
           }];
@@ -6693,167 +6880,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // colours, Delete and Esc, all saved; then a live web clip of a local test page that refreshes off-screen (menu and
     // easel opening, never a tab switch), and area / full-page captures into the easel. Runs after the capture chain
     // (it needs the shown tab to itself); the multi-window check waits for gEaselToolsDone.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 135 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-     WaitUntil(^{ return gLateTestsDone; }, 60, ^{
-      MainWindowController* w = self.window;
-      NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NotArcEaselClipSelfTest"];
-      [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-      NSString* html = [dir stringByAppendingPathComponent:@"clip.html"];
-      NSString* (^page)(NSString*) = ^(NSString* lower) {
-        return [NSString stringWithFormat:@"<html><head><title>clip</title></head><body style=\"margin:0\"><div style=\""
-                                          @"height:300px;background:#00c040\"></div><div style=\"height:1700px;background:%@\">"
-                                          @"</div></body></html>", lower];
-      };
-      [page(@"#0040ff") writeToFile:html atomically:YES encoding:NSUTF8StringEncoding error:nil];
-      NSString* pageURL = [NSURL fileURLWithPath:html].absoluteString;
-      [w openInNewTab:pageURL];
-      ArcItem* tab = w.shownItem;
-      // Drawing.
-      ArcItem* easel = [w createEaselWithID:nil];
-      EaselView* ev = [w easelView];
-      BOOL toolbar = ev.toolbar.superview != nil && !ev.toolbar.hidden && ev.toolbar.frame.size.width > 200;
-      NSArray<NSString*>* pal = [EaselView palette];
-      ev.color = pal[5];
-      ev.tool = @"arrow";
-      [ev testDragFrom:NSMakePoint(60, 100) to:NSMakePoint(260, 180) steps:6];
-      EaselObject* arrow = ev.objects.lastObject;
-      BOOL arrowOK = [arrow.kind isEqualToString:@"arrow"] && arrow.points.count == 2 && [arrow.color isEqualToString:pal[5]] &&
-                     NSEqualRects(arrow.frame, NSMakeRect(50, 90, 220, 100));
-      ev.tool = @"rect";
-      [ev testDragFrom:NSMakePoint(60, 220) to:NSMakePoint(200, 300) steps:4];
-      EaselObject* rect = ev.objects.lastObject;
-      BOOL rectOK = [rect.kind isEqualToString:@"rect"] && NSEqualRects(rect.frame, NSMakeRect(50, 210, 160, 100));
-      ev.tool = @"ellipse";
-      [ev testDragFrom:NSMakePoint(240, 220) to:NSMakePoint(380, 300) steps:4];
-      EaselObject* ellipse = ev.objects.lastObject;
-      BOOL ellipseOK = [ellipse.kind isEqualToString:@"ellipse"] && NSEqualRects(ellipse.frame, NSMakeRect(230, 210, 160, 100));
-      ev.tool = @"pen";
-      NSUInteger before = ev.objects.count;
-      [ev testDragFrom:NSMakePoint(60, 360) to:NSMakePoint(300, 380) steps:12];
-      EaselObject* pen = ev.objects.lastObject;
-      [ev testDragFrom:NSMakePoint(500, 500) to:NSMakePoint(500, 500) steps:1];  // a click draws nothing
-      BOOL penOK = ev.objects.count == before + 1 && [pen.kind isEqualToString:@"pen"] && pen.points.count >= 8 &&
-                   [ev.tool isEqualToString:@"pen"];
-      NSEvent* (^key)(NSString*, unsigned short) = ^(NSString* ch, unsigned short code) {
-        return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
-                            windowNumber:w.window.windowNumber context:nil characters:ch charactersIgnoringModifiers:ch
-                               isARepeat:NO keyCode:code];
-      };
-      [ev keyDown:key(@"\e", 53)];
-      BOOL escape = [ev.tool isEqualToString:@"select"];
-      [ev keyDown:key(@"r", 15)];
-      escape = escape && [ev.tool isEqualToString:@"rect"];
-      [ev keyDown:key(@"\e", 53)];
-      [ev selectObject:rect];
-      ev.color = pal[2];
-      BOOL colour = [rect.color isEqualToString:pal[2]] && [arrow.color isEqualToString:pal[5]];
-      NSView* rectView = [ev viewForObject:rect];
-      NSView* (^hit)(NSPoint) = ^(NSPoint pt) { return [ev hitTest:[ev.superview convertPoint:pt fromView:ev]]; };
-      BOOL hitThrough = hit(NSMakePoint(130, 260)) != rectView && hit(NSMakePoint(60, 260)) == rectView;
-      // Resizing by the corner handles.
-      NSRect rf = rect.frame;
-      [ev testDragFrom:NSMakePoint(NSMaxX(rf) - 5, NSMaxY(rf) - 5) to:NSMakePoint(NSMaxX(rf) + 55, NSMaxY(rf) + 35) steps:5];
-      BOOL resized = NSEqualRects(rect.frame, NSMakeRect(50, 210, 215, 135)) && NSEqualRects(rectView.frame, rect.frame);
-      EaselObject* txt = [ev addText:@"Plan" at:NSMakePoint(420, 100)];
-      [w.window makeFirstResponder:ev];
-      NSRect tf = txt.frame;
-      [ev testDragFrom:NSMakePoint(NSMaxX(tf) - 5, NSMaxY(tf) - 5) to:NSMakePoint(NSMaxX(tf) + 75, NSMaxY(tf) + 15) steps:3];
-      BOOL textResized = NSEqualRects(txt.frame, NSMakeRect(420, 100, NSMaxX(tf) + 75 - 420, NSMaxY(tf) + 15 - 100));
-      NSBitmapImageRep* pr = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:200 pixelsHigh:100 bitsPerSample:8
-          samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-      EaselObject* pic = [ev addImagePNG:[pr representationUsingType:NSBitmapImageFileTypePNG properties:@{}] link:@"https://example.org/pic"];
-      NSRect pf = pic.frame;
-      [ev testDragFrom:NSMakePoint(NSMaxX(pf) - 5, NSMaxY(pf) - 5) to:NSMakePoint(NSMaxX(pf) + 95, NSMaxY(pf) - 5) steps:4];
-      BOOL aspect = NSEqualPoints(pic.frame.origin, pf.origin) && pic.frame.size.width == pf.size.width + 95 &&
-                    fabs(pic.frame.size.width / pic.frame.size.height - pf.size.width / pf.size.height) < 0.02;
-      if (!aspect) std::printf("SELFTEST-EASELDRAW-DEBUG pic=%s before=%s\n", NSStringFromRect(pic.frame).UTF8String, NSStringFromRect(pf).UTF8String);
-      [ev selectObject:pen];
-      [w.window makeFirstResponder:ev];
-      NSUInteger n0 = ev.objects.count;
-      [ev keyDown:key([NSString stringWithFormat:@"%C", (unichar)NSDeleteCharacter], 51)];
-      BOOL deleted = ev.objects.count == n0 - 1 && ![ev.objects containsObject:pen];
-      NSArray* kinds = [ev.objects valueForKey:@"kind"];
-      NSString* rectFrame = NSStringFromRect(rect.frame);
-      [w showItem:tab];
-      BOOL barHidden = ev.toolbar.hidden;
-      [w showItem:easel];
-      EaselView* ev2 = [w easelView];
-      BOOL saved = [[ev2.objects valueForKey:@"kind"] isEqual:kinds] && ev2.objects.count == 5 &&
-                   [NSStringFromRect(ev2.objects[1].frame) isEqualToString:rectFrame] && [ev2.objects[1].color isEqualToString:pal[2]] &&
-                   ev2.objects[0].points.count == 2 && [ev2.tool isEqualToString:@"select"];
-      std::printf("SELFTEST-EASELDRAW toolbar=%d arrow=%d rect=%d ellipse=%d pen=%d escape=%d colour=%d hitThrough=%d "
-                  "resized=%d textResized=%d aspect=%d deleted=%d barHidden=%d saved=%d\n", toolbar, arrowOK, rectOK,
-                  ellipseOK, penOK, escape, colour, hitThrough, resized, textResized, aspect, deleted, barHidden, saved);
-      [w closeTab:nil];  // the drawing easel; the clip below goes into a fresh one
-      // Live web clip.
-      WaitUntil(^{ if (w.shownItem != tab) [w showItem:tab]; return (BOOL)([tab.liveTitle isEqualToString:@"clip"] && ![w isLoading]); }, 20, ^{
-        [w runJS:@"window.scrollTo(0,300);document.title='scrolled'" inItem:tab];
-        WaitUntil(^{ return [tab.liveTitle isEqualToString:@"scrolled"]; }, 5, ^{
-          if (w.shownItem != tab) [w showItem:tab];
-          [w liveClipArea:NSMakeRect(20, 20, 200, 120) done:^(EaselObject* clip) {
-            ArcItem* clipEasel = w.shownItem;
-            EaselView* cv = [w easelView];
-            BOOL clipped = clip && [clip.kind isEqualToString:@"clip"] && [clip.link isEqualToString:pageURL] &&
-                           NSEqualRects(clip.region, NSMakeRect(20, 20, 200, 120)) && clip.viewport.width > 220 &&
-                           [NSFileManager.defaultManager fileExistsAtPath:[cv.directory stringByAppendingPathComponent:clip.image ?: @"-"]];
-            BOOL scrolled = fabs(clip.scroll.y - 300) < 2;
-            NSInteger started0 = EaselClipRendersStarted();
-            [w showItem:tab];
-            [w showItem:clipEasel];
-            BOOL notOnSwitch = EaselClipRendersStarted() == started0;  // fresh clip: opening again doesn't re-render
-            [page(@"#ff2020") writeToFile:html atomically:YES encoding:NSUTF8StringEncoding error:nil];
-            NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:@"Refresh Live Clips" action:@selector(refreshLiveClipsFromMenu:) keyEquivalent:@""];
-            BOOL menu = [(id<NSMenuItemValidation>)w validateMenuItem:mi];
-            NSString* oldImage = clip.image;
-            NSInteger done0 = w.clipRefreshesFinished;
-            [w refreshLiveClipsFromMenu:nil];
-            WaitUntil(^{ return (BOOL)(w.clipRefreshesFinished > done0); }, 30, ^{
-              if (w.shownItem != clipEasel) [w showItem:clipEasel];  // other timed checks switch tabs concurrently
-              EaselView* cv2 = [w easelView];
-              EaselObject* c = cv2.liveClips.firstObject;
-              NSData* png = [NSData dataWithContentsOfFile:[cv2.directory stringByAppendingPathComponent:c.image ?: @"-"]];
-              NSBitmapImageRep* rep = png ? [NSBitmapImageRep imageRepWithData:png] : nil;
-              NSColor* px = rep ? [[rep colorAtX:rep.pixelsWide / 2 y:rep.pixelsHigh / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
-              BOOL refreshed = c && ![c.image isEqualToString:oldImage] && rep.pixelsWide >= 200 && c.refreshedAt.timeIntervalSinceNow > -30;
-              // Red, from the scrolled part of the page (unscrolled, the region would be green).
-              BOOL live = px && px.redComponent - px.blueComponent > 0.3 && px.redComponent - px.greenComponent > 0.3;
-              if (!live) std::printf("SELFTEST-EASELCLIP-DEBUG px=%s size=%ldx%ld\n", px.description.UTF8String ?: "-", (long)rep.pixelsWide, (long)rep.pixelsHigh);
-              // Opening an easel refreshes clips older than a minute.
-              c.refreshedAt = [NSDate dateWithTimeIntervalSinceNow:-3600];
-              [cv2 save];
-              [w showItem:tab];
-              NSInteger s1 = EaselClipRendersStarted();
-              [w showItem:clipEasel];
-              BOOL onOpen = EaselClipRendersStarted() == s1 + 1;
-              NSInteger done1 = w.clipRefreshesFinished;
-              WaitUntil(^{ return (BOOL)(w.clipRefreshesFinished > done1); }, 30, ^{
-                // Area and full-page captures straight into the easel (the Capture code from #48).
-                [w showItem:tab];
-                [w captureToEaselMode:@"area" rect:NSMakeRect(10, 10, 100, 50) done:^(EaselObject* a) {
-                  BOOL area = a && [a.kind isEqualToString:@"image"] && [a.link isEqualToString:pageURL] && w.shownItem == clipEasel &&
-                              a.frame.size.width > 90 && a.frame.size.width < 340;
-                  [w showItem:tab];
-                  [w captureToEaselMode:@"full" rect:NSZeroRect done:^(EaselObject* f) {
-                    BOOL full = f && [f.kind isEqualToString:@"image"] && f.frame.size.height > f.frame.size.width &&
-                                [w easelView].objects.count == 3 && w.shownItem == clipEasel;
-                    std::printf("SELFTEST-EASELCLIP clipped=%d scrolled=%d notOnSwitch=%d menu=%d refreshed=%d live=%d onOpen=%d "
-                                "area=%d full=%d closed=%d\n", clipped, scrolled, notOnSwitch, menu, refreshed, live, onOpen,
-                                area, full, EaselClipRenderersActive() <= 1);
-                    [w showItem:clipEasel];
-                    [w closeTab:nil];
-                    [w showItem:tab];
-                    [w closeTab:nil];
-                    [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
-                    gEaselToolsDone = YES;
-                  }];
-                }];
-              });
-            });
-          }];
-        });
+    if (!SelfTestShard())  // the second half (NOTARC_SELFTEST_SHARD=2) starts it right after its late chain
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 135 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        WaitUntil(^{ return gLateTestsDone; }, 60, ^{ [self runEaselToolsSelfTest]; });
       });
-     });
-    });
     // Import Everything from Arc (#150, Nov 10 fixes): Arc's logins (cookies) are copied into each Space's CEF profile
     // with every field kept, a second import brings Arc's newer values, errors come back in plain words, and the
     // launch offer shows whenever Arc data exists and nothing was imported yet. Fake Arc files and a throwaway key only.

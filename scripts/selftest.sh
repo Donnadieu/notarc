@@ -1,0 +1,51 @@
+#!/bin/bash
+# The self-test suite, in under 3 minutes: runs the two halves of the hidden self-test side by side
+# (NOTARC_SELFTEST_SHARD=1 and 2), each in its own throwaway home and temp folder, then checks every line.
+#
+#   scripts/selftest.sh [path/to/NotArc.app] [passes]
+#
+# Fails when a check prints a 0, a half ends early (no SELFTEST-REALPROFILE line), a check listed in
+# scripts/selftest-checks.txt didn't run, or a pass takes longer than NOTARC_SELFTEST_LIMIT seconds (default 180).
+# NOTARC_SELFTEST_SHARDS=1 runs the whole suite in one process instead (the old way, about 5 minutes).
+# NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end).
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+APP="${1:-$HERE/../build/Release/NotArc.app}"
+PASSES="${2:-1}"
+LIMIT="${NOTARC_SELFTEST_LIMIT:-180}"
+SHARDS="${NOTARC_SELFTEST_SHARDS:-2}"
+LOGDIR="${NOTARC_SELFTEST_LOGDIR:-$(mktemp -d -t notarc-selftest)}"
+BIN="$APP/Contents/MacOS/NotArc"
+[ -x "$BIN" ] || { echo "no NotArc at $APP"; exit 2; }
+mkdir -p "$LOGDIR"
+WORK=$(mktemp -d -t notarc-selftest-homes)
+trap 'rm -rf "$WORK"' EXIT
+RC=0
+for p in $(seq 1 "$PASSES"); do
+  STAMP=$(date +%H%M%S)
+  START=$(date +%s)
+  PIDS=(); LOGS=()
+  for s in $(seq 1 "$SHARDS"); do
+    HOME_DIR="$WORK/p$p-s$s"
+    python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
+    mkdir -p "$HOME_DIR/tmp"
+    LOG="$LOGDIR/selftest-$STAMP-p$p-s$s.log"
+    SHARD=""; [ "$SHARDS" -gt 1 ] && SHARD="$s"
+    # A hard stop well past the limit, so a hung half can't hold the Mac.
+    CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_SHARD="$SHARD" \
+      perl -e 'alarm 360; exec @ARGV' "$BIN" --selftest > "$LOG" 2>&1 &
+    PIDS+=($!); LOGS+=("$LOG")
+  done
+  EXITS=""
+  for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
+  SECS=$(( $(date +%s) - START ))
+  echo "pass $p: ${SHARDS} side by side, exits:$EXITS, $SECS s"
+  python3 "$HERE/check-selftest.py" --expect "$HERE/selftest-checks.txt" "${LOGS[@]}" || RC=1
+  if [ "$SECS" -gt "$LIMIT" ]; then
+    echo "FAIL SELFTEST-TIME secs=$SECS limit=$LIMIT: the suite must finish in $LIMIT s (Omar's 3-minute rule)"; RC=1
+  else
+    echo "SELFTEST-TIME secs=$SECS limit=$LIMIT ok"
+  fi
+done
+echo "logs: $LOGDIR"
+exit $RC
