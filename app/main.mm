@@ -114,8 +114,8 @@ static BOOL OpenLinksTestMode() {
 
 // NOTARC_SELFTEST_SHARD=1 or 2: run one half of the self-test, so scripts/selftest.sh can run both halves side by side
 // and the suite stays under 3 minutes (Omar, Dec 2 2026). 1 = the timed checks; 2 = the late chain (call, capture,
-// PiP, thumbnails), Arc Max, filter lists, easel tools and the serial checks at the end. Unset: the whole suite in one
-// run, as before (scripts/test-session-restore.sh and releases need that).
+// PiP, thumbnails), Arc Max, filter lists, easel tools and the serial checks at the end, plus the session-restore marker
+// (scripts/test-session-restore.sh runs the second half first). Unset: the whole suite in one run, as before.
 static int SelfTestShard() {
   static int shard = [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_SHARD"] intValue];
   return shard;
@@ -911,8 +911,10 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 5 : 135) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         WaitUntil(^{ return gLateTestsDone; }, SelfTestShard() == 2 ? 120 : 40, ^{ [self runMaxSelfTest]; });
       });
-    if (!self.selfTestReload && !SelfTestShard())  // for scripts/test-session-restore.sh, which runs the whole suite
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 165 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    // For scripts/test-session-restore.sh (its first run is the second half): the marker tab and two logins. The second
+    // half opens it before its late chain starts; the windows check at the end puts it back on screen before saving.
+    if (!self.selfTestReload && SelfTestShard() != 1)
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 3 : 165) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [self.window openInNewTab:@"https://example.org/session-restore-marker"];
         [self.window saveSidebarNow];
         // Logins must survive a restart: one session-only and one dated cookie, checked by the reload phase.
