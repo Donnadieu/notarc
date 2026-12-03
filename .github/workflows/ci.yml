@@ -64,7 +64,7 @@ jobs:
           tar -xjf cef.tar.bz2 -C third_party/std
           rm cef.tar.bz2
       - name: Keep CEF
-        if: steps.cef.outputs.cache-hit != 'true' && matrix.parts == '1'
+        if: steps.cef.outputs.cache-hit != 'true' && strategy.job-index == 0
         uses: actions/cache/save@v4
         with:
           path: third_party/std/${{ env.CEF_NAME }}
@@ -97,7 +97,7 @@ jobs:
             -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -S . -B build >/dev/null
           s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"; ccache -s | grep -iE "hits|misses" | head -3
       - name: Keep the build
-        if: steps.built.outputs.cache-hit != 'true' && matrix.parts == '1'
+        if: steps.built.outputs.cache-hit != 'true' && strategy.job-index == 0
         uses: actions/cache/save@v4
         with:
           path: |
