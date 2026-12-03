@@ -120,6 +120,13 @@ static int SelfTestShard() {
   static int shard = [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_SHARD"] intValue];
   return shard;
 }
+// NOTARC_SELFTEST_SHARDS=3 (CI, where a Mac is about 1.4 times slower): the second half's serial checks are split
+// with a third part, which starts them at once (see runFloatingVideoThenPageFit). Unset: 2.
+static int SelfTestShards() {
+  static int shards = MAX(2, [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_SHARDS"] intValue]);
+  return shards;
+}
+static BOOL SelfTestLateChecksHere() { return SelfTestShard() == 0 || SelfTestShard() == 2; }
 
 static BOOL gCrashTestDone = NO;
 static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Folder checks printed
@@ -761,7 +768,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       });
       return;
     }
-    if (!self.selfTestReload && SelfTestShard() != 2) [self runSelfTestActions];
+    if (!self.selfTestReload && SelfTestShard() < 2) [self runSelfTestActions];
     if (SelfTestShard() == 2) {  // the second half: no hang check runs here, and filter lists and easel tools follow the
       gCrashTestDone = YES;      // late chain as soon as it's done
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
@@ -787,7 +794,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         }];
       });
     }
-    if (!self.selfTestReload && SelfTestShard() != 1)  // Call controls (#47): fake camera + mic only (--use-fake-device-for-media-stream).
+    if (!self.selfTestReload && SelfTestLateChecksHere())  // Call controls (#47): fake camera + mic only (--use-fake-device-for-media-stream).
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 5 : 120) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
        WaitUntil(^{ return gCrashTestDone; }, 40, ^{  // the hang check must have the visible tab to itself
         MainWindowController* w = self.window;
@@ -803,8 +810,8 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
             BOOL shown = w.callControlsShown;
             [w toggleCallMic:t];
             [w toggleCallCamera:t];
-            [w runJS:@"setTimeout(()=>{const s=window.__s;document.title='tracks:'+(s?s.getAudioTracks()[0].enabled+','+"
-                     @"s.getVideoTracks()[0].enabled:'none')},300)" inItem:t];
+            [w runJS:@"setTimeout(()=>{try{const s=window.__s;document.title='tracks:'+(s?s.getAudioTracks()[0].enabled+','+"
+                     @"s.getVideoTracks()[0].enabled:'none')}catch(e){document.title='tracks:error:'+e.message}},300)" inItem:t];
             // 10 s: on CI the first read after turning the fake camera off took longer than 5 (title still call:on).
             WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"tracks:"]; }, 10, ^{
               BOOL off = [t.liveTitle isEqualToString:@"tracks:false,false"] && t.micMuted && t.cameraOff;
@@ -909,13 +916,13 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
        });
       });
     // Arc Max (#58, #59): after the late page checks, so its background tab never shares the screen with them.
-    if (SelfTestShard() != 1)
+    if (SelfTestLateChecksHere())
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 5 : 135) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         WaitUntil(^{ return gLateTestsDone; }, SelfTestShard() == 2 ? 120 : 40, ^{ [self runMaxSelfTest]; });
       });
     // For scripts/test-session-restore.sh (its first run is the second half): the marker tab and two logins. The second
     // half opens it before its late chain starts; the windows check at the end puts it back on screen before saving.
-    if (!self.selfTestReload && SelfTestShard() != 1)
+    if (!self.selfTestReload && SelfTestLateChecksHere())
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (SelfTestShard() == 2 ? 3 : 165) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [self.window openInNewTab:@"https://example.org/session-restore-marker"];
         [self.window saveSidebarNow];
@@ -926,8 +933,10 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     // The end: the whole suite waits for its late checks at 170 s; the first half ends once its last timed checks (the
     // hang check, Live Folders at about 150 s) printed; the second half starts its serial checks once its late checks did.
     int shard = SelfTestShard();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (shard == 1 ? 150 : shard == 2 ? 5 : 170) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    // A third part (NOTARC_SELFTEST_SHARDS=3) starts the serial checks after 3 s; the second half then ends at its gate.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (shard == 1 ? 150 : shard == 2 ? 5 : shard == 3 ? 3 : 170) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
      WaitUntil(^{ return (BOOL)(shard == 1 ? gCrashTestDone && gLiveFoldersDone
+                                : shard == 3 ? YES
                                            : (gLateTestsDone && gMaxTestDone && gAdBlockTestDone && gEaselToolsDone) || self.selfTestReload); },
                shard == 2 ? 150 : 45, ^{
       void (^finish)(void) = ^{
@@ -941,6 +950,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         [self.window closeAllBrowsers];
       };
       if (self.selfTestReload || shard == 1) { finish(); return; }  // the serial checks below are the second half's
+      // (with three parts, runFloatingVideoThenPageFit splits them between the second and the third)
       // Window buttons and the pill's Boost brush, the floating video and mini player, the page fills its card
       // (white bar/border fix), then multiple windows; the last two resize or move the window.
       [self runWindowButtonsSelfTest:^{
@@ -3303,7 +3313,12 @@ static int StartLoopbackPongServer(void) {
 #pragma clang diagnostic pop
 
 - (void)runFloatingVideoThenPageFit:(void (^)(void))done {
-  [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:done]; }]; }]; }]; }]; }]; }]; }]; }]; }]; }]; }]; }];
+  // With three parts (NOTARC_SELFTEST_SHARDS=3, CI) the third runs Favorites to site permissions (about 65 s) and the
+  // second, after its late checks, media permissions to page fit (about 45 s); otherwise all of it, in this order.
+  int part = SelfTestShards() == 3 ? SelfTestShard() : 0;
+  void (^media)(void) = ^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:done]; }]; }]; }]; }]; }]; }]; };
+  if (part == 2) { media(); return; }
+  [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ if (part == 3) done(); else media(); }]; }]; }]; }]; }]; }];
 }
 
 // Favorites drag and drop like Arc: a short click opens, press and drag lifts the tile and the others slide aside
@@ -4049,7 +4064,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         // The point of this design (#176 was reverted for it): starting a copy and receiving it cost the main thread
         // almost nothing, unlike the synchronous window copy (10-110 ms each).
         TabThumbnailStats s = TabThumbnailStatsGet();
-        BOOL fast = s.started > 0 && s.maxKickoffMs < 5 && s.maxDeliverMs < 5;
+        // NOTARC_SELFTEST_CPU_SCALE (CI only, 3) scales this budget: a virtual Mac took 1.2 to 13 ms to start a copy
+        // where a real Mac takes under 1 (Dec 2 2026). Never set on a Mac.
+        double budget = 5 * MAX(1.0, [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_CPU_SCALE"] doubleValue]);
+        BOOL fast = s.started > 0 && s.maxKickoffMs < budget && s.maxDeliverMs < budget;
         BOOL flipNoCopy = flipMs.count == kFlips && s.started == startedBeforeFlips;
         BOOL switchFast = s.switches >= kFlips && s.maxSwitchHookMs < 1;
         double flipMax = 0, flipSum = 0;

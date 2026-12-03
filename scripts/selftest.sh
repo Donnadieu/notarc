@@ -9,8 +9,9 @@
 # NOTARC_SELFTEST_SHARDS=1 runs the whole suite in one process instead (the old way, about 5 minutes).
 # NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end), each with a .times
 # copy whose lines start with the seconds since that half started: to find where the time goes.
-# NOTARC_SELFTEST_HALF=k runs only half k (CI runs each half on its own Mac); then the check that every listed
-# check ran waits for both halves' logs: scripts/check-selftest.py --expect scripts/selftest-checks.txt <all logs>.
+# NOTARC_SELFTEST_HALF="k ..." runs only those parts (CI runs them on two Macs); then the check that every listed
+# check ran waits for all the parts' logs: scripts/check-selftest.py --expect scripts/selftest-checks.txt <all logs>.
+# NOTARC_SELFTEST_SHARDS=3 splits the second half's serial checks with a third part (CI: NOTARC_SELFTEST_HALF="2 3").
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="${1:-$HERE/../build/Release/NotArc.app}"
@@ -46,7 +47,7 @@ for p in $(seq 1 "$PASSES"); do
   for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
   SECS=$(( $(date +%s) - START ))
   if [ -n "${NOTARC_SELFTEST_HALF:-}" ]; then
-    echo "pass $p: half $NOTARC_SELFTEST_HALF of $SHARDS, exit:$EXITS, $SECS s"
+    echo "pass $p: part(s) $NOTARC_SELFTEST_HALF of $SHARDS, exits:$EXITS, $SECS s"
     python3 "$HERE/check-selftest.py" --expect-some "$HERE/selftest-checks.txt" "${LOGS[@]}" || RC=1
   else
     echo "pass $p: ${SHARDS} side by side, exits:$EXITS, $SECS s"

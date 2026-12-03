@@ -3,13 +3,15 @@ name: ci
 # Omar, Dec 2 2026: "Any test suite should take about 3 minutes, never longer than 3 minutes. Locally 3 minutes, and
 # 2 to 3 minutes in CI." Each half fails past 180 s of self-test; each job fails past 4 minutes on a warm cache.
 #
-# The two halves run on two Macs: side by side on one 3-core runner they took 182 s and timed checks (FLOATRESIZE,
-# CALLCONTROLS, THUMBNAIL, FAVDRAG, EXTPOPUP) failed for lack of CPU. The `selftest` job then checks that every check
-# in scripts/selftest-checks.txt ran in one of the two halves; it is the one to require.
+# The suite runs as 3 parts on two Macs (a CI Mac is about 1.4 times slower than a real one): part 1, the timed checks,
+# alone; parts 2 and 3 (the late and serial checks, split by NOTARC_SELFTEST_SHARDS=3) side by side. Both halves side
+# by side on one 3-core runner took 182 s and timed checks failed for lack of CPU. The `selftest` job then checks that
+# every check in scripts/selftest-checks.txt ran in one of the parts; it is the one to require.
 #
 # CI links the stock CEF build from cef-builds.spotifycdn.com, cached by its pinned version. That build has no H.264 or
 # AAC (releases use scripts/build-cef-codecs.sh, a few hours on a Mac), so here only SELFTEST-VIDEOCODECS's codec fields
-# may be 0 (NOTARC_STOCK_CEF=1). Every other check runs as it does on the Mac.
+# may be 0 (NOTARC_STOCK_CEF=1). THUMBNAIL's 5 ms main-thread budget is 3 times that here (NOTARC_SELFTEST_CPU_SCALE):
+# a virtual Mac took 1.2 to 13 ms to start a copy where a real one takes under 1. Every other check runs as on a Mac.
 on:
   pull_request:
     paths-ignore: ["**.md", "docs/**", "site/**", "assets/brand/**"]
@@ -27,13 +29,17 @@ env:
   CEF_SHA1: 038a6ce70a814181f6a507d40155c81e80b328e3
 jobs:
   half:
-    name: selftest (half ${{ matrix.half }})
+    name: selftest (${{ matrix.name }})
     runs-on: macos-26
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        half: [1, 2]
+        include:
+          - name: part 1
+            parts: "1"
+          - name: parts 2 and 3
+            parts: "2 3"
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
@@ -54,7 +60,7 @@ jobs:
           tar -xjf cef.tar.bz2 -C third_party/std
           rm cef.tar.bz2
       - name: Keep CEF
-        if: steps.cef.outputs.cache-hit != 'true' && matrix.half == 1
+        if: steps.cef.outputs.cache-hit != 'true' && matrix.parts == '1'
         uses: actions/cache/save@v4
         with:
           path: third_party/std/${{ env.CEF_NAME }}
@@ -84,7 +90,7 @@ jobs:
             -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -S . -B build >/dev/null
           s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"; ccache -s | grep -iE "hits|misses" | head -3
       - name: Keep the build
-        if: steps.built.outputs.cache-hit != 'true' && matrix.half == 1
+        if: steps.built.outputs.cache-hit != 'true' && matrix.parts == '1'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -94,10 +100,12 @@ jobs:
       - name: Reduce Motion off, as on most Macs
         # The runner image has it on; with it on the Favorites slide (FAVDRAG) is checked as "jumps, no animation".
         run: defaults write com.apple.universalaccess reduceMotion -bool false 2>&1 || true
-      - name: Self-test, half ${{ matrix.half }}
+      - name: Self-test, ${{ matrix.name }}
         env:
           NOTARC_STOCK_CEF: "1"
-          NOTARC_SELFTEST_HALF: ${{ matrix.half }}
+          NOTARC_SELFTEST_SHARDS: "3"
+          NOTARC_SELFTEST_HALF: ${{ matrix.parts }}
+          NOTARC_SELFTEST_CPU_SCALE: "3"
           NOTARC_CALL_DEBUG: "1"
           NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
         run: scripts/selftest.sh build/Release/NotArc.app
@@ -105,7 +113,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: selftest-logs-${{ matrix.half }}
+          name: selftest-logs-${{ strategy.job-index }}
           path: ${{ runner.temp }}/selftest-logs
       - name: The job's clock
         # The 3-minute limit is on the self-test itself (selftest.sh fails a half past 180 s). The whole job is about
@@ -115,7 +123,7 @@ jobs:
           CLOCK_COLD: ${{ steps.cef.outputs.cache-hit != 'true' || steps.built.outputs.cache-matched-key == '' }}
         run: |
           secs=$(( $(date +%s) - CLOCK_T0 ))
-          echo "ci half ${{ matrix.half }} took $((secs / 60)) min $((secs % 60)) s (self-test limit 3 min, job limit 4 min)"
+          echo "ci ${{ matrix.name }} took $((secs / 60)) min $((secs % 60)) s (self-test limit 3 min, job limit 4 min)"
           if [ "$secs" -gt 240 ]; then
             if [ "$CLOCK_COLD" = "true" ]; then
               echo "::warning::past 4 minutes on a cold cache (CEF download or a build from scratch); the next run is warm"
