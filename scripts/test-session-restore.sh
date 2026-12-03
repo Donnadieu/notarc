@@ -1,5 +1,5 @@
 #!/bin/bash
-# Session restore after a crash: run the self-test once (leaves SelfTestSidebar.json with a marker tab
+# Session restore after a crash: run the self-test's second half once (leaves SelfTestSidebar.json with a marker tab
 # open and shown), then start the reload phase, kill it with SIGKILL (a crash), start it again and
 # check that it noticed the crash, reloaded the open tabs and reopened the marker tab.
 # Uses only the self-test files; never touches your real sidebar or profiles.
@@ -11,7 +11,9 @@ if [ -z "${CFFIXED_USER_HOME:-}" ]; then
   export CFFIXED_USER_HOME="$LOG/home"
   python3 "$(dirname "$0")/make-test-home.py" "$CFFIXED_USER_HOME" >/dev/null || exit 1
 fi
-perl -e 'alarm 280; exec @ARGV' "$APP" --selftest > "$LOG/phase1.log" 2>&1
+# The first run is the self-test's second half (NOTARC_SELFTEST_SHARD=2, about 2.5 minutes): it drags the Favorites,
+# opens the marker tab and sets the two logins. The whole suite (NOTARC_RESTORE_SHARD= empty) takes about 5 minutes.
+NOTARC_SELFTEST_SHARD="${NOTARC_RESTORE_SHARD-2}" perl -e 'alarm 280; exec @ARGV' "$APP" --selftest > "$LOG/phase1.log" 2>&1
 "$APP" --selftest-reload > "$LOG/crash.log" 2>&1 &
 PID=$!
 sleep 6

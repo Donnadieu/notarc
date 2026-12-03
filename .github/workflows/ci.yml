@@ -1,0 +1,158 @@
+name: ci
+# Builds NotArc and runs the hidden self-test (scripts/selftest.sh) on every pull request and every push to main.
+# Omar, Dec 2 2026: "Any test suite should take about 3 minutes, never longer than 3 minutes. Locally 3 minutes, and
+# 2 to 3 minutes in CI." The self-test fails past 180 s, and each job fails past 3 minutes on a warm cache.
+#
+# The suite runs as 4 parts (NOTARC_SELFTEST_SHARDS=4, the default of scripts/selftest.sh) on two Macs, two parts side
+# by side on each: 1 (timed checks before 75 s) with 2 (late checks, then the second half of the serial ones), 3 (the
+# first half of the serial checks) with 4 (timed checks from 75 s, the hang check and Live Folders). Part 4 beside part
+# 2 failed PASSWORDS and AUTOFILL: the hang check's frozen page holds one of the 3 cores for about 70 s, and part 2's
+# video checks wanted the rest. As 2 halves, one took 161 to 249 s on
+# a CI Mac and its timed checks failed for lack of CPU. The `selftest` job then checks that every check in
+# scripts/selftest-checks.txt ran in one of the parts; it is the one to require.
+#
+# CI links the stock CEF build from cef-builds.spotifycdn.com, cached by its pinned version. That build has no H.264 or
+# AAC (releases use scripts/build-cef-codecs.sh, a few hours on a Mac), so here only SELFTEST-VIDEOCODECS's codec fields
+# may be 0 (NOTARC_STOCK_CEF=1), and THUMBNAIL's two main-thread budgets (start a copy under 5 ms, a tab switch's
+# share under 1 ms) are printed but not judged (NOTARC_CI_VM=1): a virtual Mac took 1.2 to 18 ms to start a copy where a
+# real one takes under 1. Every other check runs as on a Mac.
+on:
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "site/**", "assets/brand/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "site/**", "assets/brand/**"]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+env:
+  CEF_NAME: cef_binary_156.0.7+g47dbc1d+chromium-156.0.8078.17_macosarm64_minimal
+  CEF_SHA1: 038a6ce70a814181f6a507d40155c81e80b328e3
+jobs:
+  half:
+    name: selftest (${{ matrix.name }})
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: parts 1 and 2
+            parts: "1 2"
+          - name: parts 3 and 4
+            parts: "3 4"
+    steps:
+      - name: Start the clock
+        run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Restore CEF
+        id: cef
+        uses: actions/cache/restore@v4
+        with:
+          path: third_party/std/${{ env.CEF_NAME }}
+          key: ${{ env.CEF_NAME }}
+      - name: Download CEF (first run only)
+        if: steps.cef.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p third_party/std
+          url="https://cef-builds.spotifycdn.com/$(python3 -c 'import urllib.parse,os; print(urllib.parse.quote(os.environ["CEF_NAME"]))').tar.bz2"
+          curl -fsSL --retry 3 -o cef.tar.bz2 "$url"
+          echo "$CEF_SHA1  cef.tar.bz2" | shasum -a 1 -c -
+          tar -xjf cef.tar.bz2 -C third_party/std
+          rm cef.tar.bz2
+      - name: Keep CEF
+        if: steps.cef.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/std/${{ env.CEF_NAME }}
+          key: ${{ env.CEF_NAME }}
+      - name: Link CEF
+        run: ln -sfn "std/$CEF_NAME" third_party/cef
+      - name: Restore the build
+        id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build
+            .ccache
+          key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
+          restore-keys: build-${{ env.CEF_NAME }}-
+      - name: Build
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          # ccache from its own release (2 MB, checked) instead of brew, which took 20 s with its dependencies.
+          curl -fsSL --retry 3 -o ccache.tgz https://github.com/ccache/ccache/releases/download/v4.11.3/ccache-4.11.3-darwin.tar.gz
+          echo "6f187a79fc57864d900aff28f9c3f93d020ed7a849be2f2ead6799959ccf30b0  ccache.tgz" | shasum -a 256 -c - >/dev/null
+          tar -xzf ccache.tgz && rm ccache.tgz && export PATH="$PWD/ccache-4.11.3-darwin:$PATH"
+          # ccache: a checkout gives every file a new date, so ninja alone recompiles all of app/ (2.5 min on a cold
+          # runner); ccache knows the unchanged ones by content.
+          export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD" CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -S . -B build >/dev/null
+          s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"; ccache -s | grep -iE "hits|misses" | head -3
+      - name: Keep the build
+        if: steps.built.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build
+            .ccache
+          key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
+      - name: Reduce Motion off, as on most Macs
+        # The runner image has it on; with it on the Favorites slide (FAVDRAG) is checked as "jumps, no animation".
+        run: defaults write com.apple.universalaccess reduceMotion -bool false 2>&1 || true
+      - name: Self-test, ${{ matrix.name }}
+        env:
+          NOTARC_STOCK_CEF: "1"
+          NOTARC_SELFTEST_SHARDS: "4"
+          NOTARC_SELFTEST_HALF: ${{ matrix.parts }}
+          NOTARC_CI_VM: "1"
+          NOTARC_CALL_DEBUG: "1"
+          NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
+        run: scripts/selftest.sh build/Release/NotArc.app
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-logs-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/selftest-logs
+      - name: The 3-minute guard
+        # The self-test fails past 180 s itself (selftest.sh); this fails the whole job past 3 minutes on a warm cache.
+        env:
+          CLOCK_COLD: ${{ steps.cef.outputs.cache-hit != 'true' || steps.built.outputs.cache-matched-key == '' }}
+        run: |
+          secs=$(( $(date +%s) - CLOCK_T0 ))
+          echo "ci ${{ matrix.name }} took $((secs / 60)) min $((secs % 60)) s (limit 3 min)"
+          if [ "$secs" -gt 180 ]; then
+            if [ "$CLOCK_COLD" = "true" ]; then
+              echo "::warning::past 3 minutes on a cold cache (CEF download or a build from scratch); the next run is warm"
+            else
+              echo "::error::the job ran past 3 minutes. A slow suite is a bug: find the slowest check in the .times logs and make it fast."
+              exit 1
+            fi
+          fi
+  selftest:
+    needs: half
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: selftest-logs-*
+          path: logs
+          merge-multiple: true
+      - name: Both halves green, and every listed check ran in one of them
+        env:
+          NOTARC_STOCK_CEF: "1"
+          NOTARC_CI_VM: "1"
+          HALVES: ${{ needs.half.result }}
+        run: |
+          python3 scripts/check-selftest.py --expect scripts/selftest-checks.txt logs/*.log
+          [ "$HALVES" = "success" ] || { echo "::error::a half failed: $HALVES"; exit 1; }

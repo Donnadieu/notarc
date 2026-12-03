@@ -7,3 +7,5 @@ AGENTS.md
 CLAUDE.md
 .claude/
 .env*
+.ccache/
+ccache-*-darwin/
