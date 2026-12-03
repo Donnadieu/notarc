@@ -8,6 +8,7 @@ Fails (exit 1) when a SELFTEST-* field is 0 and 0 isn't its right answer, when a
 splitting the suite can never drop a check without anyone noticing). A check that ran but isn't in the file fails too:
 add its name to scripts/selftest-checks.txt.
 """
+import os
 import re
 import sys
 
@@ -20,6 +21,15 @@ EXPECTED_ZERO = {
     "PINNED.resetCount", "PINNED.unpinCleared",
     "REALPROFILE.blockedWrites",  # nothing tried to write a preference
 }
+
+# CI links the stock CEF build, which has no H.264/AAC (release builds use scripts/build-cef-codecs.sh), so there the
+# codec fields may be 0. The fixtures field must still be 1: the check itself ran. Never set on the Mac.
+STOCK_CEF_ZERO = {
+    f"VIDEOCODECS.{k}" for k in ("mp4Type", "mseType", "mp4Played", "mp4Frames", "mp4Sound", "msePlayed",
+                                  "mseFrames", "mseSound", "noError")
+}
+if os.environ.get("NOTARC_STOCK_CEF") == "1":
+    EXPECTED_ZERO |= STOCK_CEF_ZERO
 
 
 def main(argv):
