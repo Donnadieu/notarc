@@ -1134,6 +1134,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
           [w maxPageTextOfItem:t done:^(NSDictionary* page) {
             BOOL pageText = [page[@"text"] containsString:@"Hello bold and link."] && [page[@"title"] isEqualToString:@"Max Test Page"] &&
                             ![page[@"text"] containsString:@"hidden words"];
+            if (!pageText)
+              std::printf("SELFTEST-MAX-DEBUG title=[%s] text=[%s]\n", [page[@"title"] description].UTF8String,
+                          [[page[@"text"] description] stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String);
             __block NSString* seenPrompt = nil;
             MaxSetTestModel(@"available", ^(NSString* ins, NSString* p, MaxReply reply) {
               seenPrompt = p;
