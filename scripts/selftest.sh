@@ -7,7 +7,8 @@
 # Fails when a check prints a 0, a half ends early (no SELFTEST-REALPROFILE line), a check listed in
 # scripts/selftest-checks.txt didn't run, or a pass takes longer than NOTARC_SELFTEST_LIMIT seconds (default 180).
 # NOTARC_SELFTEST_SHARDS=1 runs the whole suite in one process instead (the old way, about 5 minutes).
-# NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end).
+# NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end), each with a .times
+# copy whose lines start with the seconds since that half started: to find where the time goes.
 # NOTARC_SELFTEST_HALF=k runs only half k (CI runs each half on its own Mac); then the check that every listed
 # check ran waits for both halves' logs: scripts/check-selftest.py --expect scripts/selftest-checks.txt <all logs>.
 set -u
@@ -36,7 +37,9 @@ for p in $(seq 1 "$PASSES"); do
     SHARD=""; [ "$SHARDS" -gt 1 ] && SHARD="$s"
     # A hard stop well past the limit, so a hung half can't hold the Mac.
     CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_SHARD="$SHARD" \
-      perl -e 'alarm 360; exec @ARGV' "$BIN" --selftest > "$LOG" 2>&1 &
+      perl -e 'alarm 360; exec @ARGV' "$BIN" --selftest 2>&1 | STAMPS="${LOG%.log}.times" perl -MTime::HiRes=time -ne \
+      'BEGIN { $| = 1; $t = time; open(T, ">", $ENV{STAMPS}) or die; select((select(T), $| = 1)[0]) }
+       print; printf T "%6.1f %s", time - $t, $_' > "$LOG" &
     PIDS+=($!); LOGS+=("$LOG")
   done
   EXITS=""

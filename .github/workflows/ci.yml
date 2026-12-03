@@ -65,24 +65,34 @@ jobs:
         id: built
         uses: actions/cache/restore@v4
         with:
-          path: build
+          path: |
+            build
+            .ccache
           key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
           restore-keys: build-${{ env.CEF_NAME }}-
       - name: Build
         run: |
           command -v ninja >/dev/null || brew install ninja
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -S . -B build >/dev/null
-          s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"
+          command -v ccache >/dev/null || brew install ccache
+          # ccache: a checkout gives every file a new date, so ninja alone recompiles all of app/ (2.5 min on a cold
+          # runner); ccache knows the unchanged ones by content.
+          export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD" CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -S . -B build >/dev/null
+          s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"; ccache -s | grep -iE "hits|misses" | head -3
       - name: Keep the build
         if: steps.built.outputs.cache-hit != 'true' && matrix.half == 1
         uses: actions/cache/save@v4
         with:
-          path: build
+          path: |
+            build
+            .ccache
           key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
       - name: Self-test, half ${{ matrix.half }}
         env:
           NOTARC_STOCK_CEF: "1"
           NOTARC_SELFTEST_HALF: ${{ matrix.half }}
+          NOTARC_CALL_DEBUG: "1"
           NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
         run: scripts/selftest.sh build/Release/NotArc.app
       - name: Keep the logs
