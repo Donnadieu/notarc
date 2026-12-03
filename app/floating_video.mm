@@ -330,6 +330,14 @@ static NSPoint ScreenPoint(NSEvent* e) {
   else w = byX ?: byY ?: w;
   NSScreen* screen = _video.parentWindow ? _video.parentWindow.screen : _video.screen;
   w = [self clampedWidth:w onScreen:screen];
+  if (screen) {
+    // At the screen's edge the size stops growing: the edge across from the one dragged stays where it is. Shifting
+    // the float back on screen instead moved that edge (40 pt on a 1024 x 768 screen, CI, Dec 2 2026).
+    NSRect vis = screen.visibleFrame;
+    CGFloat roomW = edges & kEdgeLeft ? NSMaxX(start) - NSMinX(vis) : edges & kEdgeRight ? NSMaxX(vis) - NSMinX(start) : CGFLOAT_MAX;
+    CGFloat roomH = edges & kEdgeBottom ? NSMaxY(start) - NSMinY(vis) : edges & kEdgeTop ? NSMaxY(vis) - NSMinY(start) : CGFLOAT_MAX;
+    w = floor(MIN(w, MAX(NSWidth(start), MIN(roomW, roomH / MAX(0.1, _aspect)))));
+  }
   CGFloat h = round(w * _aspect);
   NSRect r = NSMakeRect(edges & kEdgeLeft ? NSMaxX(start) - w : NSMinX(start), edges & kEdgeBottom ? NSMaxY(start) - h : NSMinY(start), w, h);
   r = [self keptOnScreen:r screen:screen];

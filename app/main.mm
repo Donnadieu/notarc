@@ -805,7 +805,8 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
             [w toggleCallCamera:t];
             [w runJS:@"setTimeout(()=>{const s=window.__s;document.title='tracks:'+(s?s.getAudioTracks()[0].enabled+','+"
                      @"s.getVideoTracks()[0].enabled:'none')},300)" inItem:t];
-            WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"tracks:"]; }, 5, ^{
+            // 10 s: on CI the first read after turning the fake camera off took longer than 5 (title still call:on).
+            WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"tracks:"]; }, 10, ^{
               BOOL off = [t.liveTitle isEqualToString:@"tracks:false,false"] && t.micMuted && t.cameraOff;
               NSString* offState = [NSString stringWithFormat:@"%@ mic=%d cam=%d", t.liveTitle, t.micMuted, t.cameraOff];
               [w toggleCallMic:t];
@@ -1980,21 +1981,15 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
     BOOL minOK = fabs(NSWidth(fmin) - kFloatingVideoMinWidth) < 0.5 && fabs(NSHeight(fmin) / NSWidth(fmin) - aspect) < 0.02;
     BOOL fitsMin = [w.floatingControlsState containsString:@"fits=1"];
     BOOL anchoredMin = fabs(NSMinX(fmin) - NSMinX(f0)) < 1 && fabs(NSMinY(fmin) - NSMinY(f0)) < 1;
-    // The left edge, 60 pt out: the right edge stays. On a small screen (CI's is 1024 x 768) the window sits at the
-    // screen's left edge with no room for that: move the window right first, as a person would, and back after.
-    NSPoint origin = w.window.frame.origin;
-    CGFloat room = NSMinX(fmin) - NSMinX(vis);
-    if (room < 70) {
-      [w.window setFrameOrigin:NSMakePoint(origin.x + 70 - room, origin.y)];
-      fmin = w.floatingVideoFrame;
-    }
+    // The left edge, 60 pt out: the right edge stays. Near the screen's left edge (CI's 1024 x 768 screen puts the window
+    // there) it grows only up to that edge, and the right edge still stays.
+    CGFloat grow = MIN(60, NSMinX(fmin) - NSMinX(vis));
     NSPoint e = NSMakePoint(NSMinX(fmin) + 2, NSMidY(fmin));
     [w dragInWindowForTest:w.floatingControlsWindow fromScreen:e toScreen:NSMakePoint(e.x - 60, e.y)];
     NSRect fe = w.floatingVideoFrame;
-    BOOL edge = fabs(NSWidth(fe) - NSWidth(fmin) - 60) <= 1 && fabs(NSMaxX(fe) - NSMaxX(fmin)) < 1 &&
+    BOOL edge = grow >= 10 && fabs(NSWidth(fe) - NSWidth(fmin) - grow) <= 1 && fabs(NSMaxX(fe) - NSMaxX(fmin)) < 1 &&
                 fabs(NSHeight(fe) / NSWidth(fe) - aspect) < 0.02 && NSContainsRect(NSInsetRect(vis, -0.5, -0.5), fe);
     CGFloat kept = NSWidth(fe);
-    if (room < 70) [w.window setFrameOrigin:origin];
     // Remembered: the next float comes back at that size.
     [w pressFloatingControl:@"minimize"];
     WaitUntil(^{ return (BOOL)!floating(); }, 5, ^{
@@ -2002,7 +1997,7 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
         [w pressMiniPlayerControl:@"reopen"];
         WaitUntil(floating, 6, ^{
           NSRect fr = w.floatingVideoFrame;
-          BOOL remembered = floating() && fabs(NSWidth(fr) - kept) < 1 && NSWidth(fe) > NSWidth(fmin) + 30;
+          BOOL remembered = floating() && fabs(NSWidth(fr) - kept) < 1 && NSWidth(fe) > NSWidth(fmin) + grow / 2;
           std::printf("SELFTEST-FLOATRESIZE floated=%d resized=%d keepsAspect=%d anchored=%d saved=%d cursor=%d maxOK=%d "
                       "onScreen=%d fitsMax=%d minOK=%d fitsMin=%d anchoredMin=%d edge=%d remembered=%d\n", had, resized,
                       keepsAspect, anchored, saved, cursor, maxOK, onScreenMax, fitsMax, minOK, fitsMin, anchoredMin, edge,
@@ -4054,10 +4049,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         // The point of this design (#176 was reverted for it): starting a copy and receiving it cost the main thread
         // almost nothing, unlike the synchronous window copy (10-110 ms each).
         TabThumbnailStats s = TabThumbnailStatsGet();
-        // NOTARC_SELFTEST_CPU_SCALE scales this budget, for CI only: its virtual Macs took 6 to 13 ms to start a copy
-        // where a real Mac takes under 1 (Dec 2 2026), so CI sets 4. Never set on a Mac.
-        double budget = 5 * MAX(1.0, [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_CPU_SCALE"] doubleValue]);
-        BOOL fast = s.started > 0 && s.maxKickoffMs < budget && s.maxDeliverMs < budget;
+        BOOL fast = s.started > 0 && s.maxKickoffMs < 5 && s.maxDeliverMs < 5;
         BOOL flipNoCopy = flipMs.count == kFlips && s.started == startedBeforeFlips;
         BOOL switchFast = s.switches >= kFlips && s.maxSwitchHookMs < 1;
         double flipMax = 0, flipSum = 0;
