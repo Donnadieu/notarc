@@ -1,7 +1,11 @@
 name: ci
 # Builds NotArc and runs the hidden self-test (scripts/selftest.sh) on every pull request and every push to main.
 # Omar, Dec 2 2026: "Any test suite should take about 3 minutes, never longer than 3 minutes. Locally 3 minutes, and
-# 2 to 3 minutes in CI." selftest.sh fails past 180 s; the last step fails when the whole job (warm cache) takes longer.
+# 2 to 3 minutes in CI." Each half fails past 180 s of self-test, and each job fails past 3 minutes on a warm cache.
+#
+# The two halves run on two Macs: side by side on one 3-core runner they took 182 s and timed checks (FLOATRESIZE,
+# CALLCONTROLS, THUMBNAIL, FAVDRAG, EXTPOPUP) failed for lack of CPU. The `selftest` job then checks that every check
+# in scripts/selftest-checks.txt ran in one of the two halves; it is the one to require.
 #
 # CI links the stock CEF build from cef-builds.spotifycdn.com, cached by its pinned version. That build has no H.264 or
 # AAC (releases use scripts/build-cef-codecs.sh, a few hours on a Mac), so here only SELFTEST-VIDEOCODECS's codec fields
@@ -22,16 +26,21 @@ env:
   CEF_NAME: cef_binary_156.0.7+g47dbc1d+chromium-156.0.8078.17_macosarm64_minimal
   CEF_SHA1: 038a6ce70a814181f6a507d40155c81e80b328e3
 jobs:
-  selftest:
+  half:
+    name: selftest (half ${{ matrix.half }})
     runs-on: macos-26
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Restore CEF
         id: cef
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: third_party/std/${{ env.CEF_NAME }}
           key: ${{ env.CEF_NAME }}
@@ -44,11 +53,17 @@ jobs:
           echo "$CEF_SHA1  cef.tar.bz2" | shasum -a 1 -c -
           tar -xjf cef.tar.bz2 -C third_party/std
           rm cef.tar.bz2
+      - name: Keep CEF
+        if: steps.cef.outputs.cache-hit != 'true' && matrix.half == 1
+        uses: actions/cache/save@v4
+        with:
+          path: third_party/std/${{ env.CEF_NAME }}
+          key: ${{ env.CEF_NAME }}
       - name: Link CEF
         run: ln -sfn "std/$CEF_NAME" third_party/cef
       - name: Restore the build
         id: built
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: build
           key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
@@ -58,23 +73,30 @@ jobs:
           command -v ninja >/dev/null || brew install ninja
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -S . -B build >/dev/null
           s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"
-      - name: Self-test
+      - name: Keep the build
+        if: steps.built.outputs.cache-hit != 'true' && matrix.half == 1
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
+      - name: Self-test, half ${{ matrix.half }}
         env:
           NOTARC_STOCK_CEF: "1"
+          NOTARC_SELFTEST_HALF: ${{ matrix.half }}
           NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
         run: scripts/selftest.sh build/Release/NotArc.app
       - name: Keep the logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: selftest-logs
+          name: selftest-logs-${{ matrix.half }}
           path: ${{ runner.temp }}/selftest-logs
       - name: The 3-minute guard
         env:
           CLOCK_COLD: ${{ steps.cef.outputs.cache-hit != 'true' || steps.built.outputs.cache-matched-key == '' }}
         run: |
           secs=$(( $(date +%s) - CLOCK_T0 ))
-          echo "ci selftest job took $((secs / 60)) min $((secs % 60)) s (limit 3 min)"
+          echo "ci half ${{ matrix.half }} took $((secs / 60)) min $((secs % 60)) s (limit 3 min)"
           if [ "$secs" -gt 180 ]; then
             if [ "$CLOCK_COLD" = "true" ]; then
               echo "::warning::past 3 minutes on a cold cache (CEF download or a build from scratch); the next run is warm"
@@ -83,3 +105,21 @@ jobs:
               exit 1
             fi
           fi
+  selftest:
+    needs: half
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: selftest-logs-*
+          path: logs
+          merge-multiple: true
+      - name: Both halves green, and every listed check ran in one of them
+        env:
+          NOTARC_STOCK_CEF: "1"
+          HALVES: ${{ needs.half.result }}
+        run: |
+          python3 scripts/check-selftest.py --expect scripts/selftest-checks.txt logs/*.log
+          [ "$HALVES" = "success" ] || { echo "::error::a half failed: $HALVES"; exit 1; }

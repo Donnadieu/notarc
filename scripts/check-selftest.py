@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the logs of one self-test pass (one log per half, or one for the whole suite).
 
-  scripts/check-selftest.py [--expect scripts/selftest-checks.txt] <log>...
+  scripts/check-selftest.py [--expect|--expect-some scripts/selftest-checks.txt] <log>...
 
 Fails (exit 1) when a SELFTEST-* field is 0 and 0 isn't its right answer, when a log has no SELFTEST-REALPROFILE line
 (the run crashed, hung or timed out), or when a check named in the --expect file printed in none of the logs (so
@@ -33,9 +33,10 @@ if os.environ.get("NOTARC_STOCK_CEF") == "1":
 
 
 def main(argv):
-    expect = None
-    if len(argv) >= 2 and argv[0] == "--expect":
-        expect, argv = argv[1], argv[2:]
+    expect, some = None, False
+    if len(argv) >= 2 and argv[0] in ("--expect", "--expect-some"):
+        # --expect-some: one half's logs only, so a listed check may be missing (the other half runs it).
+        expect, some, argv = argv[1], argv[0] == "--expect-some", argv[2:]
     bad = 0
     seen = set()
     for path in argv:
@@ -58,7 +59,7 @@ def main(argv):
         print(f"{name}: {len(lines)} lines, {len(tags)} checks")
     if expect:
         wanted = {l.strip() for l in open(expect) if l.strip() and not l.startswith("#")}
-        for t in sorted(wanted - seen):
+        for t in sorted(set() if some else wanted - seen):
             print(f"FAIL SELFTEST-{t} didn't run in any half")
             bad += 1
         for t in sorted(seen - wanted):

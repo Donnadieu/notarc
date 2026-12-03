@@ -8,6 +8,8 @@
 # scripts/selftest-checks.txt didn't run, or a pass takes longer than NOTARC_SELFTEST_LIMIT seconds (default 180).
 # NOTARC_SELFTEST_SHARDS=1 runs the whole suite in one process instead (the old way, about 5 minutes).
 # NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end).
+# NOTARC_SELFTEST_HALF=k runs only half k (CI runs each half on its own Mac); then the check that every listed
+# check ran waits for both halves' logs: scripts/check-selftest.py --expect scripts/selftest-checks.txt <all logs>.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="${1:-$HERE/../build/Release/NotArc.app}"
@@ -25,7 +27,8 @@ for p in $(seq 1 "$PASSES"); do
   STAMP=$(date +%H%M%S)
   START=$(date +%s)
   PIDS=(); LOGS=()
-  for s in $(seq 1 "$SHARDS"); do
+  HALVES=$(seq 1 "$SHARDS"); [ -n "${NOTARC_SELFTEST_HALF:-}" ] && HALVES="$NOTARC_SELFTEST_HALF"
+  for s in $HALVES; do
     HOME_DIR="$WORK/p$p-s$s"
     python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
     mkdir -p "$HOME_DIR/tmp"
@@ -39,8 +42,13 @@ for p in $(seq 1 "$PASSES"); do
   EXITS=""
   for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
   SECS=$(( $(date +%s) - START ))
-  echo "pass $p: ${SHARDS} side by side, exits:$EXITS, $SECS s"
-  python3 "$HERE/check-selftest.py" --expect "$HERE/selftest-checks.txt" "${LOGS[@]}" || RC=1
+  if [ -n "${NOTARC_SELFTEST_HALF:-}" ]; then
+    echo "pass $p: half $NOTARC_SELFTEST_HALF of $SHARDS, exit:$EXITS, $SECS s"
+    python3 "$HERE/check-selftest.py" --expect-some "$HERE/selftest-checks.txt" "${LOGS[@]}" || RC=1
+  else
+    echo "pass $p: ${SHARDS} side by side, exits:$EXITS, $SECS s"
+    python3 "$HERE/check-selftest.py" --expect "$HERE/selftest-checks.txt" "${LOGS[@]}" || RC=1
+  fi
   if [ "$SECS" -gt "$LIMIT" ]; then
     echo "FAIL SELFTEST-TIME secs=$SECS limit=$LIMIT: the suite must finish in $LIMIT s (Omar's 3-minute rule)"; RC=1
   else
