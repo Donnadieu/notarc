@@ -127,6 +127,18 @@ static int SelfTestShards() {
   return shards;
 }
 static BOOL SelfTestLateChecksHere() { return SelfTestShard() == 0 || SelfTestShard() == 2; }
+// The first half's timed checks each start at their own second. With four parts (NOTARC_SELFTEST_SHARDS=4, CI) the
+// first part runs those before 75 s and the fourth those from 75 s, 50 s earlier: a CI Mac has 3 slower cores, and all
+// of them at once in one process ran out of time (up to 249 s) and made timed checks fail.
+static void SelfTestSlot(double secs, dispatch_queue_t queue, dispatch_block_t block) {
+  int shard = SelfTestShard();
+  if (SelfTestShards() == 4 && (shard == 1 || shard == 4)) {
+    BOOL late = secs >= 75;
+    if ((shard == 4) != late) return;
+    if (late) secs -= 50;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), queue, block);
+}
 
 static BOOL gCrashTestDone = NO;
 static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Folder checks printed
@@ -768,7 +780,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       });
       return;
     }
-    if (!self.selfTestReload && SelfTestShard() < 2) [self runSelfTestActions];
+    if (!self.selfTestReload && (SelfTestShard() < 2 || SelfTestShard() == 4)) [self runSelfTestActions];
     if (SelfTestShard() == 2) {  // the second half: no hang check runs here, and filter lists and easel tools follow the
       gCrashTestDone = YES;      // late chain as soon as it's done
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
@@ -936,9 +948,13 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     // hang check, Live Folders at about 150 s) printed; the second half starts its serial checks once its late checks did.
     int shard = SelfTestShard();
     // A third part (NOTARC_SELFTEST_SHARDS=3) starts the serial checks after 3 s; the second half then ends at its gate.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (shard == 1 ? 150 : shard == 2 ? 5 : shard == 3 ? 3 : 170) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-     WaitUntil(^{ return (BOOL)(shard == 1 ? gCrashTestDone && gLiveFoldersDone
-                                : shard == 3 ? YES
+    // With four parts the first ends after its last timed checks (before 75 s) and the fourth waits for the hang check
+    // and Live Folders, as the first does otherwise.
+    BOOL four = SelfTestShards() == 4;
+    int endAt = shard == 1 ? (four ? 95 : 150) : shard == 4 ? 100 : shard == 2 ? 5 : shard == 3 ? 3 : 170;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, endAt * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+     WaitUntil(^{ return (BOOL)((shard == 1 && !four) || shard == 4 ? gCrashTestDone && gLiveFoldersDone
+                                : shard == 1 || shard == 3 ? YES
                                            : (gLateTestsDone && gMaxTestDone && gAdBlockTestDone && gEaselToolsDone) || self.selfTestReload); },
                shard == 2 ? 150 : 45, ^{
       void (^finish)(void) = ^{
@@ -951,7 +967,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         std::fflush(stdout);
         [self.window closeAllBrowsers];
       };
-      if (self.selfTestReload || shard == 1) { finish(); return; }  // the serial checks below are the second half's
+      if (self.selfTestReload || shard == 1 || shard == 4) { finish(); return; }  // the serial checks below are the second half's
       // (with three parts, runFloatingVideoThenPageFit splits them between the second and the third)
       // Window buttons and the pill's Boost brush, the floating video and mini player, the page fills its card
       // (white bar/border fix), then multiple windows; the last two resize or move the window.
@@ -3317,7 +3333,7 @@ static int StartLoopbackPongServer(void) {
 - (void)runFloatingVideoThenPageFit:(void (^)(void))done {
   // With three parts (NOTARC_SELFTEST_SHARDS=3, CI) the third runs Favorites to site permissions (about 65 s) and the
   // second, after its late checks, media permissions to page fit (about 45 s); otherwise all of it, in this order.
-  int part = SelfTestShards() == 3 ? SelfTestShard() : 0;
+  int part = SelfTestShards() >= 3 ? SelfTestShard() : 0;
   void (^media)(void) = ^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:done]; }]; }]; }]; }]; }]; }]; };
   if (part == 2) { media(); return; }
   [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ if (part == 3) done(); else media(); }]; }]; }]; }]; }]; }];
@@ -4532,14 +4548,14 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   {
     [self.window openInNewTab:@"example.com"];            // command bar: bare host -> https
     [self.window openInNewTab:@"arc browser reverse engineering"];  // command bar: search
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(6, dispatch_get_main_queue(), ^{
       [self.window navigateCurrentTab:@"https://www.wikipedia.org"];  // replaces the search tab
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(12, dispatch_get_main_queue(), ^{
       [self.window openInNewTab:@"https://news.ycombinator.com"];
       [self.window closeCurrentTab];  // must not quit the app
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(16, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcItem* folder = [w createFolderNamed:@"SelfTest Folder"];
       ArcItem* example = [w tabWithURLPrefix:@"https://example.com"];
@@ -4551,7 +4567,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   pinned, !cycle);
       [w saveSidebarNow];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(15, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInSplit:@"https://example.com" horizontal:NO];
       [w openInSplit:@"https://example.org" horizontal:NO];
@@ -4586,7 +4602,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w closeSplitPane:nil];
       std::printf("SELFTEST-SPLIT afterSecondClose=%lu\n", (unsigned long)[w paneFrames].count);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 17 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(17, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openLittleWindow:@"https://example.com/little-moved"];
       [w openLittleWindow:@"https://example.org/little-closed"];
@@ -4622,7 +4638,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         });
       }
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 18 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(18, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUInteger archivedBefore = [w archivedTabs].count;
       [w moveLittleWindowToMain:0];
@@ -4633,7 +4649,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   (unsigned long)[w littleWindowCount], (long)([w archivedTabs].count - archivedBefore),
                   last.reason.UTF8String, last.url.UTF8String);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 18500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(18.5, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcItem* pinned = [w currentPinnedSection].children.firstObject;
       while (pinned.isFolder) pinned = pinned.children.firstObject;
@@ -4659,7 +4675,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-PEEK afterClose=%d discardedInSidebar=%d\n", [w isPeeking],
                   [w tabWithURLPrefix:@"https://example.net/discarded"] != nil);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 21 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(21, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUInteger before = w.spaces.count;
       ArcSpace* original = w.currentSpace;
@@ -4750,7 +4766,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   ((ArchivedTab*)[w archivedTabs].lastObject).reason.UTF8String);
       [w saveSidebarNow];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 23 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(23, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w toggleSidebar:nil];
       BOOL hidden = [w sidebarHidden];
@@ -4791,7 +4807,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // the published release (nothing is installed).
     // Downloads: a real small file into a temp folder, twice, so the second gets a numbered name.
     // Pinned tabs keep their saved URL: navigate away, close (stays pinned, back to saved URL), reset, replace.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 42 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(42, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/pin-home"];
       ArcItem* t = w.shownItem;
@@ -4820,7 +4836,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         });
       });
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 44 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(44, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL before = w.sidebarHidden;
       // Arc layout: 273 pt sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
@@ -5209,7 +5225,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   inFocus, out, fsCapable, cardOK, fullInFocus, cardBack, pillOK, rowsOK);
     });
     // Clear Cookies and Refresh (this site only), then Clear Browsing Data (last hour).
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 46 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(46, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/clear-test"];
       ArcItem* clearTab = w.shownItem;
@@ -5250,7 +5266,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Clean links and folder duplication.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 48 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(48, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL clean1 = [CleanLinkURL(@"https://a.example/p?id=7&utm_source=x&fbclid=y&UTM_Medium=z#top")
           isEqualToString:@"https://a.example/p?id=7#top"];
@@ -5268,7 +5284,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-CLEANDUP clean=%d stripAll=%d keepOthers=%d folderDup=%d\n", clean1, clean2, clean3, dup);
     });
     // Undo Close Tab: comes back at the same place, leaves the Archive; Redo closes it again.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(50, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/undo-a"];
       ArcItem* a = w.shownItem;
@@ -5306,7 +5322,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-UNDO closed=%d canUndo=%d restoredSamePlace=%d redo=%d\n", gone, canUndo, back, redone);
     });
     // Space themes: colours tint the sidebar per Space, survive a save/load round trip, icon shows in the picker.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 52 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(52, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcSpace* sp = w.currentSpace;
       [w setTheme:@[ @"#5EC8F2", @"#2F6FDE" ] intensity:0.7 forSpace:sp];
@@ -5357,7 +5373,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 
     });
     // Hover card on a sidebar tab.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 54 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(54, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://www.example.com/hover?x=1"];
       ArcItem* t = w.shownItem;
@@ -5373,7 +5389,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Media: a tab playing audio gets a speaker in the sidebar and drives the media bar from another tab.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 56 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(56, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/media-test"];
       ArcItem* m = w.shownItem;
@@ -5452,7 +5468,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // Crashed page: chrome://crash kills the renderer; the tab shows the crashed view and Reload brings it back.
     // Frozen page: a busy loop plus a key press trips the hang monitor; Exit Page ends it.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 75 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{  // after MEDIA
+    SelfTestSlot(75, dispatch_get_main_queue(), ^{  // after MEDIA
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.net/crash-test"];  // own site = own process, so the hang can't stall other checks
       ArcItem* c = w.shownItem;
@@ -5505,7 +5521,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // Omar, Nov 11 (V69): the address pill's hover row is Arc's: this profile's pinned extensions (their own icons),
     // the puzzle (More) for the rest, Copy URL, then the site control center; no Boost brush (V74, Nov 12).
     // Pin / Unpin round-trips, and clicking a pinned icon opens its popup under that icon.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 53 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(53, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSString* fx = gTestExtensionID ?: @"-";
       NSString* (^order)(void) = ^NSString*(void) {
@@ -5544,7 +5560,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // Options and chrome://extensions open in tabs and a stubbed Chrome Web Store page reports whether Chromium's own
     // Web Store install API is there (info only).
     // Each wait is capped so this finishes before the hang check (75 s) needs the visible tab to itself.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 57 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(57, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSMenu* menu = [w extensionPickerMenuForURL:nil];
       NSMenuItem* row = [menu itemWithTitle:@"NotArc Test Extension"];
@@ -5643,7 +5659,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // CRX packages signed here), tampered/wrong-ID/Manifest V2 packages refused, then the picker: listing, on/off,
     // relaunch offer, Remove, the pill button, the menu bar items and the Settings switch.
     // The packages are signed off the main thread (RSA keys + zip), so timed checks elsewhere aren't held up.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 58 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    SelfTestSlot(58, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
      NSString *goodID = nil, *otherID = nil, *oldID = nil;
      NSData* good = BuildTestCRX(TestExtensionFiles(@"Picker Test", 3), &goodID);
      NSData* other = BuildTestCRX(TestExtensionFiles(@"Someone Else", 3), &otherID);
@@ -5788,7 +5804,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
      });
     });
     // Multi-select: select three tabs, copy their links, put them in a new folder, archive two others at once.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(60, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       for (int i = 5; i >= 1; --i)
         [w openInNewTab:[NSString stringWithFormat:@"https://example.org/multi-%d", i] background:YES];
@@ -5849,7 +5865,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // #42: Cmd+Option+click on a link opens it in a Little Window; Close Little Windows; the global Cmd+Option+N key is
     // never registered by a test run.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 75 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(75, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSEventModifierFlags cmdOpt = NSEventModifierFlagCommand | NSEventModifierFlagOption;
       BOOL rule = OpensLittleWindowForClick(cmdOpt, YES) && !OpensLittleWindowForClick(NSEventModifierFlagCommand, YES) &&
@@ -5871,7 +5887,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // #44 Email peeking: Gmail's Atom feed (fixture), the sender match, code extraction; a code is copied (test
     // pasteboard), a link-only email opens in a Peek, a signed-out answer explains itself. No network.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(80, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSDateFormatter* iso = [NSDateFormatter new];
       iso.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
@@ -5912,7 +5928,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // #70 Context menus: which NotArc items a right-click on a link, image, selection or the page gets; the image and
     // page actions copy to the test pasteboard; selected text searches. "Copy Image" fetches with the tab's sign-in.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 85 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(85, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       auto titles = [](bool link, bool image, bool sel, bool edit) {
         NSMutableArray* out = [NSMutableArray array];
@@ -5950,7 +5966,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // #37: drag a sidebar tab onto the page -> it joins the shown page in a split on that side; Maximize Pane fills
     // the card with the focused pane and focusing another pane restores the split. Drop-side geometry is pure.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(90, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcSpace* sp = w.currentSpace;
       [w openInNewTab:@"https://example.org/drag-split-b"];
@@ -5982,7 +5998,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // #78 Web notifications: a page's new Notification() reaches NotArc (shim injected at load start) and is shown
     // only for sites allowed in Site Settings; tests record instead of posting to Notification Center.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 95 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(95, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/notify-test"];
       ArcItem* t = w.shownItem;
@@ -6003,7 +6019,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // #56 Calendar: meeting-link finder, which meeting shows (in progress or within 10 min, never all-day), the bar
     // with Join, off when the setting is off. #57 Favorite previews: kinds by site, Gmail rows from the feed fixture,
     // calendar rows. Events are fed in; the test never asks macOS for Calendar access.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(100, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL links = [MeetingLinkInText(@"Join: https://us02web.zoom.us/j/123456789?pwd=abc (passcode 1)") hasPrefix:@"https://us02web.zoom.us/j/123456789"] &&
                    [MeetingLinkInText(@"meet.google.com https://meet.google.com/abc-defg-hij") isEqualToString:@"https://meet.google.com/abc-defg-hij"] &&
@@ -6058,7 +6074,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-FAVPREVIEW kinds=%d gmail=%d calendar=%d\n", kinds, gmail, calRows);
     });
     // Little Window -> another Space via its Move to Space menu.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 62 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(62, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcSpace* start = w.currentSpace;
       NSUInteger target = NSNotFound;
@@ -6080,7 +6096,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Closing a Peek offers Undo: toast shown, Undo reopens the same page; opening as a tab offers nothing.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 64 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(64, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openPeek:@"https://example.net/peek-undo"];
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -6098,7 +6114,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Toolbar with full URL and Space header toggle (settings restored afterwards so runs stay independent).
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 66 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(66, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/toolbar-test?q=1"];
       ArcItem* t = w.shownItem;
@@ -6125,7 +6141,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Command bar suggestions: open tabs (any Space), Spaces, history, menu actions, top sites, learned ranking.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 68 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(68, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/suggest-alpha"];
       [w openInNewTab:@"https://example.com/suggest-beta"];
@@ -6253,7 +6269,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // Site prompts: notification permission asked once, remembered; mic denied (never reaches macOS);
     // a mailto: link asks before opening Mail and is cancelled.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 70 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(70, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.org/site-prompts"];
       ArcItem* t = w.shownItem;
@@ -6300,7 +6316,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // PDFs open in the built-in viewer (not downloaded).
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(80, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUInteger downloadsBefore = [DownloadManager shared].entries.count;
       [w openInNewTab:@"https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"];
@@ -6320,7 +6336,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // Passwords and autofill (#67): encryption round trip against a Chromium vector, import from fake Arc and Chrome
     // profiles and a CSV, then on a local login page: save prompt, update, Never, the fill menu (only after a click),
     // filling login / address / card fields, Fill Password, and the Passwords window. Throwaway key, no Keychain.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 95 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(95, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSFileManager* fm = NSFileManager.defaultManager;
       PasswordStore* store = [PasswordStore shared];
@@ -6558,7 +6574,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     // Boosts: a Boost for example.org applies on page load (colour overlay, zap, case, custom CSS and JS), a zap
     // picked in the page is added, turning it off removes it from the page, and it's saved.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(100, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w deleteBoostForHost:@"example.org"];
       [w setBoostForHost:@"example.org" configure:^(Boost* b) {
@@ -6660,7 +6676,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // Live Folders: a feed (local RSS file, so no network) fills the folder; a refresh adds new entries, drops ones that
     // left the feed and keeps a closed one from coming back; tabs can't be dragged in; GitHub/Atom parsing and input
     // parsing work; it's saved with the sidebar.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 130 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(130, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSString* feed = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-selftest-feed.xml"];
       NSString* (^rss)(NSArray*) = ^(NSArray* ids) {
@@ -6733,7 +6749,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // from local fixture files (LiveFolderSetTestPages), never the network: signed out shows the sign-in entry; signed in
     // fills the folder from GitHub's search page (server-rendered links) and its embedded page data; a new pull request
     // comes in unread; a YouTube @handle resolves to its channel id and fills from the channel feed.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 145 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(145, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-selftest-live"];
       [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -6857,7 +6873,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // Easels: capturing a page adds a PNG card (with its link) to a new easel, text boxes can be added and moved,
     // everything is saved and reloads when switching back, deleting works, and closing/reopening restores it.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(120, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.org/easel-src"];
       ArcItem* src = w.shownItem;
@@ -6913,7 +6929,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // Import Everything from Arc (#150, Nov 10 fixes): Arc's logins (cookies) are copied into each Space's CEF profile
     // with every field kept, a second import brings Arc's newer values, errors come back in plain words, and the
     // launch offer shows whenever Arc data exists and nothing was imported yet. Fake Arc files and a throwaway key only.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 105 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(105, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSFileManager* fm = NSFileManager.defaultManager;
       NSData* tk = ArcCookieKey(@"selftest-arc-safe-storage");
@@ -7003,7 +7019,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // Notes: a new note shows the editor (no web view), typing names it from its first line and saves rich text,
     // switching away and back reloads it, closing archives it and reopening from the archive brings the text back.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 110 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(110, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       ArcItem* note = [w createNoteWithID:nil];
       BOOL editor = w.shownItem == note && [w noteEditorText] != nil && note.browserId == 0;
@@ -7030,7 +7046,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [self runNoteFormatSelfTest];
     });
     // Site settings popover: rows reflect remembered answers; changing one is stored; clear cookies works from it.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(90, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.org/site-settings"];
       ArcItem* t = w.shownItem;
@@ -7075,7 +7091,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       });
     });
     // Paste and Go, Ctrl+Tab to the recent tab, Cmd+9 = last tab.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 34 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(34, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [NSPasteboard.generalPasteboard clearContents];
       [NSPasteboard.generalPasteboard setString:@"  https://example.org/pasted \n" forType:NSPasteboardTypeString];
@@ -7092,7 +7108,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       BOOL last = w.shownItem == w.currentSpace.allTabs.lastObject;
       std::printf("SELFTEST-QUICK pasteAndGo=%d recentTab=%d recentAgain=%d cmd9Last=%d\n", pasted, backToA, backToB, last);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(40, dispatch_get_main_queue(), ^{
       DownloadManager* dm = [DownloadManager shared];
       NSString* dir = [[ArchiveStorePath(YES) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"SelfTestDownloads"];
       [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
@@ -7126,7 +7142,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
       });
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 38 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(38, dispatch_get_main_queue(), ^{
       BOOL order = UpdaterCompareVersions(@"v0.10.0", @"0.9.3") == 1 && UpdaterCompareVersions(@"0.4", @"0.4.0") == 0 &&
                    UpdaterCompareVersions(@"0.4.0", @"0.4.1") == -1;
       NSDictionary* fake = @{@"tag_name" : @"v9.0.0", @"prerelease" : @NO, @"assets" : @[
@@ -7151,7 +7167,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         }];
       }];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 36 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(36, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUInteger visits = w.historyVisits.count;
       NSUInteger example = [w historyWindowCountForQuery:@"example"];
@@ -7287,7 +7303,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-HISTORY visits=%lu matchExample=%lu matchNone=%lu titled=%d afterClear=%lu\n",
                   (unsigned long)visits, (unsigned long)example, (unsigned long)none, titled, (unsigned long)afterClear);
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 32 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(32, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/menu-c"];
       [w openInNewTab:@"https://example.com/menu-b"];
@@ -7403,7 +7419,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     // Settings window panes (#72), app icon choice (#74) and per-site Developer Mode (#68). Settings are memory-only in
     // test runs; everything changed here is put back before the block ends. Never opens DevTools or shows a window.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 27 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(27, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       // App icon at launch (#74): the default NotArc icon is already in place before anything below changes it.
       CGFloat launchDiff = AppIconDifference(NSApp.applicationIconImage, AppIconImage(kAppIconBundle));
@@ -7609,7 +7625,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         });
       }
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 29 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(29, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
       BOOL defaultsOK = SettingDouble(kSettingAutoArchiveHours) == 12 && SettingBool(kSettingPeekPinnedLinks) &&
@@ -7649,7 +7665,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                     ((ArchivedTab*)[w archivedTabs].lastObject).reason.UTF8String);
       });
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(25, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       [w openInNewTab:@"https://example.com/split-base"];  // Favorites can't hold splits, so start from Today
       ArcItem* base = w.shownItem;
@@ -7708,7 +7724,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w closePeek];
       });
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 19 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SelfTestSlot(19, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       // Pretend 13h passed: every Today tab except the one on screen should be auto-archived.
       NSUInteger before = [w archivedTabs].count;

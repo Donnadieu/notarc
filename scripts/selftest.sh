@@ -1,23 +1,26 @@
 #!/bin/bash
-# The self-test suite, in under 3 minutes: runs the two halves of the hidden self-test side by side
-# (NOTARC_SELFTEST_SHARD=1 and 2), each in its own throwaway home and temp folder, then checks every line.
+# The self-test suite, in under 3 minutes: runs the four parts of the hidden self-test side by side
+# (NOTARC_SELFTEST_SHARD=1 to 4), each in its own throwaway home and temp folder, then checks every line.
+# Parts: 1 timed checks before 75 s, 4 timed checks from 75 s (the hang check, Live Folders), 2 late checks then the
+# second half of the serial checks, 3 the first half of the serial checks. NOTARC_SELFTEST_SHARDS=2 runs two halves.
 #
 #   scripts/selftest.sh [path/to/NotArc.app] [passes]
 #
 # Fails when a check prints a 0, a half ends early (no SELFTEST-REALPROFILE line), a check listed in
 # scripts/selftest-checks.txt didn't run, or a pass takes longer than NOTARC_SELFTEST_LIMIT seconds (default 180).
 # NOTARC_SELFTEST_SHARDS=1 runs the whole suite in one process instead (the old way, about 5 minutes).
+# This Mac, Dec 2 2026: 4 parts 109 s, 2 halves 155 to 165 s, one process about 285 s.
 # NOTARC_SELFTEST_LOGDIR keeps the logs there (default: a new temp folder, printed at the end), each with a .times
 # copy whose lines start with the seconds since that half started: to find where the time goes.
 # NOTARC_SELFTEST_HALF="k ..." runs only those parts (CI runs them on two Macs); then the check that every listed
 # check ran waits for all the parts' logs: scripts/check-selftest.py --expect scripts/selftest-checks.txt <all logs>.
-# NOTARC_SELFTEST_SHARDS=3 splits the second half's serial checks with a third part (CI: NOTARC_SELFTEST_HALF="2 3").
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="${1:-$HERE/../build/Release/NotArc.app}"
 PASSES="${2:-1}"
 LIMIT="${NOTARC_SELFTEST_LIMIT:-180}"
-SHARDS="${NOTARC_SELFTEST_SHARDS:-2}"
+SHARDS="${NOTARC_SELFTEST_SHARDS:-4}"
+export NOTARC_SELFTEST_SHARDS="$SHARDS"
 LOGDIR="${NOTARC_SELFTEST_LOGDIR:-$(mktemp -d -t notarc-selftest)}"
 BIN="$APP/Contents/MacOS/NotArc"
 [ -x "$BIN" ] || { echo "no NotArc at $APP"; exit 2; }
