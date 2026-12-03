@@ -31,6 +31,11 @@ STOCK_CEF_ZERO = {
 if os.environ.get("NOTARC_STOCK_CEF") == "1":
     EXPECTED_ZERO |= STOCK_CEF_ZERO
 
+# CI's virtual Macs can't measure THUMBNAIL's 5 ms main-thread budget (they took 1.2 to 18 ms where a real Mac takes
+# under 1, Dec 2 2026): there `fast` is printed and not judged. Every other THUMBNAIL field still counts. Never set on a Mac.
+if os.environ.get("NOTARC_CI_VM") == "1":
+    EXPECTED_ZERO |= {"THUMBNAIL.fast"}
+
 
 def main(argv):
     expect, some = None, False

@@ -805,7 +805,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
           [w runJS:@"navigator.mediaDevices.getUserMedia({audio:true,video:true}).then(s=>{window.__s=s;document.title='call:on'},"
                    @"e=>document.title='call:'+e.name)" inItem:t];
-          WaitUntil(^{ return (BOOL)(w.callItem == t); }, 10, ^{
+          // The call bar shows as soon as the devices start; the page gets its stream a moment later (on CI, after the
+          // 300 ms track read: "tracks:none"). Wait for both, as the mute buttons are for a call in progress.
+          WaitUntil(^{ return (BOOL)(w.callItem == t && [t.liveTitle isEqualToString:@"call:on"]); }, 10, ^{
             BOOL detected = w.callItem == t && t.usingMic && t.usingCamera;
             BOOL shown = w.callControlsShown;
             [w toggleCallMic:t];
@@ -4064,10 +4066,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         // The point of this design (#176 was reverted for it): starting a copy and receiving it cost the main thread
         // almost nothing, unlike the synchronous window copy (10-110 ms each).
         TabThumbnailStats s = TabThumbnailStatsGet();
-        // NOTARC_SELFTEST_CPU_SCALE (CI only, 3) scales this budget: a virtual Mac took 1.2 to 13 ms to start a copy
-        // where a real Mac takes under 1 (Dec 2 2026). Never set on a Mac.
-        double budget = 5 * MAX(1.0, [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_CPU_SCALE"] doubleValue]);
-        BOOL fast = s.started > 0 && s.maxKickoffMs < budget && s.maxDeliverMs < budget;
+        BOOL fast = s.started > 0 && s.maxKickoffMs < 5 && s.maxDeliverMs < 5;
         BOOL flipNoCopy = flipMs.count == kFlips && s.started == startedBeforeFlips;
         BOOL switchFast = s.switches >= kFlips && s.maxSwitchHookMs < 1;
         double flipMax = 0, flipSum = 0;
@@ -7623,7 +7622,6 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       int shown = w.shownItem.browserId;
       [w openInNewTab:@"https://example.com/settings-base"];
       shown = w.shownItem.browserId;
-      NSUInteger todayBefore = w.currentSpace.unpinned.children.count;
       BOOL shiftHandled = [w handleOpenURL:@"https://example.net/s" fromBrowser:shown disposition:CEF_WOD_NEW_WINDOW
                                userGesture:YES];
       BOOL shiftWentToTab = shiftHandled && ![w isPeeking];
@@ -7641,9 +7639,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-SETTINGS-DEBUG little=%lu keyWasOther=%d keyNow=%s\n", (unsigned long)before,
                     keyBefore && keyBefore != w.window, NSApp.keyWindow == w.window ? "main" : NSApp.keyWindow ? "other" : "none");
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
-        std::printf("SELFTEST-SETTINGS defaults=%d searchEngine=%d restored=%d shiftPeekOffOpensTab=%d todayDelta=%ld "
+        // The shift-clicked link is a tab in Today. (Counting Today's tabs failed once on CI: a timed check running
+        // alongside closed one of its own within the same half second.)
+        BOOL inToday = NO;
+        for (ArcItem* it in w.currentSpace.unpinned.children) inToday = inToday || [it.url hasPrefix:@"https://example.net/s"];
+        std::printf("SELFTEST-SETTINGS defaults=%d searchEngine=%d restored=%d shiftPeekOffOpensTab=%d todayTab=%d "
                     "idleLittleClosed=%lu lastReason=%s\n", defaultsOK, ddg, restored, shiftWentToTab,
-                    (long)(w.currentSpace.unpinned.children.count - todayBefore), (unsigned long)idleClosed,
+                    inToday, (unsigned long)idleClosed,
                     ((ArchivedTab*)[w archivedTabs].lastObject).reason.UTF8String);
       });
     });
