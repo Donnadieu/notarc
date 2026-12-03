@@ -13,8 +13,9 @@ name: ci
 #
 # CI links the stock CEF build from cef-builds.spotifycdn.com, cached by its pinned version. That build has no H.264 or
 # AAC (releases use scripts/build-cef-codecs.sh, a few hours on a Mac), so here only SELFTEST-VIDEOCODECS's codec fields
-# may be 0 (NOTARC_STOCK_CEF=1), and THUMBNAIL's 5 ms main-thread budget is printed but not judged (NOTARC_CI_VM=1): a
-# virtual Mac took 1.2 to 18 ms to start a copy where a real one takes under 1. Every other check runs as on a Mac.
+# may be 0 (NOTARC_STOCK_CEF=1), and THUMBNAIL's two main-thread budgets (start a copy under 5 ms, a tab switch's
+# share under 1 ms) are printed but not judged (NOTARC_CI_VM=1): a virtual Mac took 1.2 to 18 ms to start a copy where a
+# real one takes under 1. Every other check runs as on a Mac.
 on:
   pull_request:
     paths-ignore: ["**.md", "docs/**", "site/**", "assets/brand/**"]
@@ -85,7 +86,10 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           command -v ninja >/dev/null || brew install ninja
-          command -v ccache >/dev/null || brew install ccache
+          # ccache from its own release (2 MB, checked) instead of brew, which took 20 s with its dependencies.
+          curl -fsSL --retry 3 -o ccache.tgz https://github.com/ccache/ccache/releases/download/v4.11.3/ccache-4.11.3-darwin.tar.gz
+          echo "6f187a79fc57864d900aff28f9c3f93d020ed7a849be2f2ead6799959ccf30b0  ccache.tgz" | shasum -a 256 -c - >/dev/null
+          tar -xzf ccache.tgz && rm ccache.tgz && export PATH="$PWD/ccache-4.11.3-darwin:$PATH"
           # ccache: a checkout gives every file a new date, so ninja alone recompiles all of app/ (2.5 min on a cold
           # runner); ccache knows the unchanged ones by content.
           export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD" CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime

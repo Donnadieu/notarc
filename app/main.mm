@@ -6322,9 +6322,15 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w openInNewTab:@"https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"];
       ArcItem* t = w.shownItem;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // Asks the page what it is until it answers, up to 10 s: a busy CI Mac hadn't run the script after 2 s once
+        // (title still "dummy.pdf").
         [w showItem:t];
-        [w runJS:@"document.title = 'pdf:' + document.contentType + ':' + document.querySelectorAll('embed,iframe').length" inItem:t];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        __block int tick = 0;
+        WaitUntil(^{
+          if (tick++ % 4 == 0)  // once a second
+            [w runJS:@"document.title = 'pdf:' + document.contentType + ':' + document.querySelectorAll('embed,iframe').length" inItem:t];
+          return (BOOL)(tick > 1 && [t.liveTitle hasPrefix:@"pdf:"]);
+        }, 10, ^{
           NSString* title = t.liveTitle ?: @"-";
           BOOL notDownloaded = [DownloadManager shared].entries.count == downloadsBefore;
           BOOL stayed = [t.url hasSuffix:@"dummy.pdf"];

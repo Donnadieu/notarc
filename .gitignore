@@ -8,3 +8,4 @@ CLAUDE.md
 .claude/
 .env*
 .ccache/
+ccache-*-darwin/
