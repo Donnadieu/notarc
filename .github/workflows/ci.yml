@@ -9,7 +9,8 @@ name: ci
 #
 # CI links the stock CEF build from cef-builds.spotifycdn.com, cached by its pinned version. That build has no H.264 or
 # AAC (releases use scripts/build-cef-codecs.sh, a few hours on a Mac), so here only SELFTEST-VIDEOCODECS's codec fields
-# may be 0 (NOTARC_STOCK_CEF=1). Every other check runs as it does on the Mac.
+# may be 0 (NOTARC_STOCK_CEF=1). THUMBNAIL's main-thread budget is 4 times the Mac's (NOTARC_SELFTEST_CPU_SCALE=4): a
+# virtual Mac took 6 to 13 ms to start a copy where a real one takes under 1. Every other check runs as on the Mac.
 on:
   pull_request:
     paths-ignore: ["**.md", "docs/**", "site/**", "assets/brand/**"]
@@ -88,11 +89,15 @@ jobs:
             build
             .ccache
           key: build-${{ env.CEF_NAME }}-${{ hashFiles('CMakeLists.txt', 'app/**') }}
+      - name: Reduce Motion off, as on most Macs
+        # The runner image has it on; with it on the Favorites slide (FAVDRAG) is checked as "jumps, no animation".
+        run: defaults write com.apple.universalaccess reduceMotion -bool false 2>&1 || true
       - name: Self-test, half ${{ matrix.half }}
         env:
           NOTARC_STOCK_CEF: "1"
           NOTARC_SELFTEST_HALF: ${{ matrix.half }}
           NOTARC_CALL_DEBUG: "1"
+          NOTARC_SELFTEST_CPU_SCALE: "4"
           NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
         run: scripts/selftest.sh build/Release/NotArc.app
       - name: Keep the logs

@@ -807,13 +807,14 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                      @"s.getVideoTracks()[0].enabled:'none')},300)" inItem:t];
             WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"tracks:"]; }, 5, ^{
               BOOL off = [t.liveTitle isEqualToString:@"tracks:false,false"] && t.micMuted && t.cameraOff;
+              NSString* offState = [NSString stringWithFormat:@"%@ mic=%d cam=%d", t.liveTitle, t.micMuted, t.cameraOff];
               [w toggleCallMic:t];
               [w runJS:@"setTimeout(()=>{document.title='mic2:'+window.__s.getAudioTracks()[0].enabled},300)" inItem:t];
               WaitUntil(^{ return (BOOL)[t.liveTitle hasPrefix:@"mic2:"]; }, 5, ^{
                 BOOL back = [t.liveTitle isEqualToString:@"mic2:true"] && !t.micMuted;
                 [w runJS:@"window.__s.getTracks().forEach(x=>x.stop())" inItem:t];
                 WaitUntil(^{ return (BOOL)(w.callItem == nil); }, 8, ^{
-                  if (getenv("NOTARC_CALL_DEBUG")) std::printf("CALL-DEBUG %s\n", t.liveTitle.UTF8String ?: "-");
+                  if (getenv("NOTARC_CALL_DEBUG")) std::printf("CALL-DEBUG off=%s end=%s\n", offState.UTF8String, t.liveTitle.UTF8String ?: "-");
                   std::printf("SELFTEST-CALLCONTROLS detected=%d shown=%d muted=%d unmuted=%d ended=%d\n", detected, shown, off,
                               back, w.callItem == nil && !w.callControlsShown);
                   [w setSitePermission:@"microphone" value:nil forOrigin:@"https://example.org"];
@@ -1979,13 +1980,21 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
     BOOL minOK = fabs(NSWidth(fmin) - kFloatingVideoMinWidth) < 0.5 && fabs(NSHeight(fmin) / NSWidth(fmin) - aspect) < 0.02;
     BOOL fitsMin = [w.floatingControlsState containsString:@"fits=1"];
     BOOL anchoredMin = fabs(NSMinX(fmin) - NSMinX(f0)) < 1 && fabs(NSMinY(fmin) - NSMinY(f0)) < 1;
-    // The left edge, 60 pt out: the right edge stays.
+    // The left edge, 60 pt out: the right edge stays. On a small screen (CI's is 1024 x 768) the window sits at the
+    // screen's left edge with no room for that: move the window right first, as a person would, and back after.
+    NSPoint origin = w.window.frame.origin;
+    CGFloat room = NSMinX(fmin) - NSMinX(vis);
+    if (room < 70) {
+      [w.window setFrameOrigin:NSMakePoint(origin.x + 70 - room, origin.y)];
+      fmin = w.floatingVideoFrame;
+    }
     NSPoint e = NSMakePoint(NSMinX(fmin) + 2, NSMidY(fmin));
     [w dragInWindowForTest:w.floatingControlsWindow fromScreen:e toScreen:NSMakePoint(e.x - 60, e.y)];
     NSRect fe = w.floatingVideoFrame;
     BOOL edge = fabs(NSWidth(fe) - NSWidth(fmin) - 60) <= 1 && fabs(NSMaxX(fe) - NSMaxX(fmin)) < 1 &&
                 fabs(NSHeight(fe) / NSWidth(fe) - aspect) < 0.02 && NSContainsRect(NSInsetRect(vis, -0.5, -0.5), fe);
     CGFloat kept = NSWidth(fe);
+    if (room < 70) [w.window setFrameOrigin:origin];
     // Remembered: the next float comes back at that size.
     [w pressFloatingControl:@"minimize"];
     WaitUntil(^{ return (BOOL)!floating(); }, 5, ^{
@@ -3362,7 +3371,10 @@ static int StartLoopbackPongServer(void) {
   BOOL spot = w.favoritesDropIndexForTest == 0 && [mid containsString:@"spot=1"];
   NSRect firstTo = [w favoriteTargetRectForTest:first];
   BOOL slides = first && NSMinX(firstTo) > NSMinX(firstFrom) + 10;
-  BOOL animating = [mid containsString:@"animating=1"] && !NSEqualRects([w favoriteShownRectForTest:first], firstTo);
+  // With Reduce Motion on (CI's Macs have it on) the tiles jump to their places, so nothing may animate.
+  BOOL animating = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+                       ? [mid containsString:@"animating=0"] && NSEqualRects([w favoriteShownRectForTest:first], firstTo)
+                       : [mid containsString:@"animating=1"] && !NSEqualRects([w favoriteShownRectForTest:first], firstTo);
   WaitUntil(^{ return NSEqualRects([w favoriteShownRectForTest:first], [w favoriteTargetRectForTest:first]); }, 2, ^{
     BOOL settled = NSEqualRects([w favoriteShownRectForTest:first], [w favoriteTargetRectForTest:first]) &&
                    [w.favoritesGridStateForTest containsString:@"animating=0"];
@@ -4042,7 +4054,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         // The point of this design (#176 was reverted for it): starting a copy and receiving it cost the main thread
         // almost nothing, unlike the synchronous window copy (10-110 ms each).
         TabThumbnailStats s = TabThumbnailStatsGet();
-        BOOL fast = s.started > 0 && s.maxKickoffMs < 5 && s.maxDeliverMs < 5;
+        // NOTARC_SELFTEST_CPU_SCALE scales this budget, for CI only: its virtual Macs took 6 to 13 ms to start a copy
+        // where a real Mac takes under 1 (Dec 2 2026), so CI sets 4. Never set on a Mac.
+        double budget = 5 * MAX(1.0, [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_CPU_SCALE"] doubleValue]);
+        BOOL fast = s.started > 0 && s.maxKickoffMs < budget && s.maxDeliverMs < budget;
         BOOL flipNoCopy = flipMs.count == kFlips && s.started == startedBeforeFlips;
         BOOL switchFast = s.switches >= kFlips && s.maxSwitchHookMs < 1;
         double flipMax = 0, flipSum = 0;
