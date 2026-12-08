@@ -8837,6 +8837,43 @@ static ArcItem* NewSection(NSString* title) {
     [out addObject:[NSString stringWithFormat:@"%@%@", b.tag == (NSInteger)[_spaces indexOfObject:_space] ? @"*" : @"", b.toolTip]];
   return out;
 }
+// Tests: where the bottom bar's pieces sit, in the bar's own points (centre x of the Library button, the "+" button and
+// each Space dot, and each dot's drawn width), plus the Library icon's name.
+- (NSDictionary*)spaceBarLayoutForTest {
+  [_spaceBar layoutSubtreeIfNeeded];
+  NSMutableArray *dots = [NSMutableArray array], *sizes = [NSMutableArray array];
+  for (NSButton* b in _spaceIcons.subviews) {
+    NSRect r = [b convertRect:b.bounds toView:_spaceBar];
+    [dots addObject:@(NSMidX(r))];
+    NSImage* img = b.image && b.symbolConfiguration ? [b.image imageWithSymbolConfiguration:b.symbolConfiguration] : b.image;
+    [sizes addObject:@(img ? img.size.width : b.font.pointSize)];
+  }
+  NSButton* plus = nil;
+  for (NSView* v in _spaceBar.subviews)
+    if ([v isKindOfClass:NSButton.class] && [((NSButton*)v).toolTip hasPrefix:@"New Tab"]) plus = (NSButton*)v;
+  return @{
+    @"lib" : @(NSMidX(_libraryButton.frame)),
+    @"plus" : @(plus ? NSMidX(plus.frame) : 0),
+    @"dots" : dots,
+    @"sizes" : sizes,
+    @"icon" : _libraryButton.image.accessibilityDescription ?: @"",
+  };
+}
+// Tests: the window's two tones and its see-through frame. The empty page card's own fill (alpha, 0 = none), how much
+// of the Space colour covers the blur (1 = none of the desktop shows), and whether the blur is live behind the window.
+- (NSDictionary*)windowToneForTest {
+  NSVisualEffectView* blur = nil;
+  for (NSView* v in self.window.contentView.subviews)
+    if ([v isKindOfClass:NSVisualEffectView.class]) { blur = (NSVisualEffectView*)v; break; }
+  CGColorRef fill = _content.layer.backgroundColor;
+  return @{
+    @"cardFill" : @(fill ? CGColorGetAlpha(fill) : 0),
+    @"frameCover" : @(_themeView.hidden ? 0 : _themeGradient.opacity),
+    @"blur" : @(blur && blur.blendingMode == NSVisualEffectBlendingModeBehindWindow && blur.state == NSVisualEffectStateActive &&
+                !blur.hidden),
+    @"defaultTheme" : @([self usingDefaultTheme]),
+  };
+}
 - (void)clickSpaceBarIcon:(NSUInteger)index {  // tests
   if (index < _spaceIcons.views.count) [(NSButton*)_spaceIcons.views[index] performClick:nil];
 }

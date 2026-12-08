@@ -173,6 +173,11 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
     } else if ([cmd isEqual:@"newspace"]) {
       ArcSpace* s = [c createSpaceNamed:arg.length ? arg : @"Empty"];
       if (s) [c switchToSpace:s];
+    } else if ([cmd isEqual:@"newwindow"]) {  // a brand-new window (File > New Window); later commands act on it
+      MainWindowController* w = [c openNewWindowShowing:nil];
+      [w.window setFrame:NSMakeRect(kOffscreen + 5000, kOffscreen, gSize.width, gSize.height) display:YES];
+      self.controller = w;
+      c = w;
     } else if ([cmd isEqual:@"fav-drag"] && args.count >= 2) {  // fav-drag <tile> <slot>: hold a Favorite mid-drag
       [c favoritesHoldDragForShots:(NSUInteger)[args[0] integerValue] slot:[args[1] integerValue]];
     } else if ([cmd isEqual:@"fav-hover"]) {  // fav-hover <title> (none clears): a Favorite tile's hover look
@@ -398,6 +403,9 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
       SEL s = NSSelectorFromString(arg);
       if ([c respondsToSelector:s]) [NSApp sendAction:s to:c from:nil];
       else std::printf("VISUAL no action %s\n", arg.UTF8String);
+    } else if ([cmd isEqual:@"sidebar-width"]) {  // sidebar-width <pt>: as if the sidebar's edge were dragged there
+      [c setSidebarWidth:arg.doubleValue];
+      std::printf("VISUAL sidebar-width %.0f\n", c.sidebarWidth);
     } else if ([cmd isEqual:@"setting"] && args.count >= 2) {
       SettingSetBool(args[0], args[1].boolValue);
     } else if ([cmd isEqual:@"cmdbar"] || [cmd isEqual:@"cmdbar-current"]) {

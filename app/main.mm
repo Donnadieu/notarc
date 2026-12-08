@@ -2048,6 +2048,52 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
   });
 }
 
+// Arc's bottom bar (Omar, Dec 8: in NotArc the Space dots stayed put when he resized the sidebar). Like Arc, the dots
+// sit centred between the Library icon and "+", spread apart as the sidebar widens and close up (and shrink) as it
+// narrows; Arc's default width puts them 34 pt apart. The Library icon is Arc's archive box. And Arc's two tones: an
+// empty page card has its own fill over the Space colour, and the desktop shows faintly through the frame's blur.
+- (void)runSpaceDotsSelfTest:(void (^)(void))done {
+  MainWindowController* w = self.window;
+  CGFloat start = w.sidebarWidth;
+  NSMutableArray<NSDictionary*>* L = [NSMutableArray array];
+  NSMutableArray<NSNumber*>* widths = [NSMutableArray array];
+  for (NSNumber* x in @[ @220, @(kSidebarDefaultWidth), @340 ]) {
+    [w setSidebarWidth:x.doubleValue];
+    [widths addObject:@(w.sidebarWidth)];
+    [L addObject:[w spaceBarLayoutForTest]];
+  }
+  [w setSidebarWidth:start];
+  NSUInteger n = [L[0][@"dots"] count];
+  BOOL centred = n >= 2, inside = n >= 2;
+  NSMutableArray<NSNumber*>* pitch = [NSMutableArray array];
+  NSMutableString* dbg = [NSMutableString string];
+  for (NSUInteger i = 0; i < L.count; ++i) {
+    NSArray<NSNumber*>* dots = L[i][@"dots"];
+    CGFloat lib = [L[i][@"lib"] doubleValue], plus = [L[i][@"plus"] doubleValue];
+    CGFloat first = dots.firstObject.doubleValue, last = dots.lastObject.doubleValue;
+    CGFloat p = dots.count >= 2 ? (last - first) / (dots.count - 1) : 0;
+    [pitch addObject:@(p)];
+    if (dots.count < 2 || fabs((first + last) / 2 - (lib + plus) / 2) > 1.5) centred = NO;
+    if (dots.count < 2 || first - lib < 14 || plus - last < 14) inside = NO;
+    [dbg appendFormat:@"w=%.0f lib=%.1f plus=%.1f first=%.1f last=%.1f pitch=%.1f size=%.1f; ", widths[i].doubleValue, lib, plus,
+                      first, last, p, [[L[i][@"sizes"] firstObject] doubleValue]];
+  }
+  BOOL spreads = n >= 2 && pitch[1].doubleValue - pitch[0].doubleValue >= 4 && pitch[2].doubleValue - pitch[1].doubleValue >= 4;
+  BOOL arcPitch = n >= 2 && fabs(pitch[1].doubleValue - 34) <= 1.5;
+  BOOL shrinks = n >= 2 && [[L[0][@"sizes"] firstObject] doubleValue] < [[L[1][@"sizes"] firstObject] doubleValue] - 0.5;
+  BOOL icon = [L[1][@"icon"] hasSuffix:@"(archive box)"];
+  std::printf("SELFTEST-SPACEDOTS dots=%d centred=%d spreads=%d shrinks=%d arcPitch=%d inside=%d icon=%d\n", n >= 2, centred,
+              spreads, shrinks, arcPitch, inside, icon);
+  std::printf("SELFTEST-SPACEDOTS-DEBUG %s icon=%s\n", dbg.UTF8String, [L[1][@"icon"] UTF8String]);
+  NSDictionary* tone = [w windowToneForTest];
+  BOOL cardFill = [tone[@"cardFill"] doubleValue] > 0.03;
+  BOOL seeThrough = [tone[@"frameCover"] doubleValue] > 0.3 && [tone[@"frameCover"] doubleValue] < 0.95;
+  std::printf("SELFTEST-WINDOWTONE cardFill=%d seeThrough=%d blur=%d\n", cardFill, seeThrough, [tone[@"blur"] boolValue]);
+  if (!(cardFill && seeThrough)) std::printf("SELFTEST-WINDOWTONE-DEBUG %s\n", tone.description.UTF8String);
+  std::fflush(stdout);
+  done();
+}
+
 // Sidebar resize (Omar, Nov 13: dragging its right edge did nothing). Real drags on the edge of the hidden window: the
 // width follows the pointer within Arc's limits, the cursor changes on the edge, everything fits at every width, and
 // the width is kept per window (the main window's in the settings, the others' in Windows.json).
@@ -3339,7 +3385,7 @@ static int StartLoopbackPongServer(void) {
   int part = SelfTestShards() >= 3 ? SelfTestShard() : 0;
   void (^media)(void) = ^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:done]; }]; }]; }]; }]; }]; }]; };
   if (part == 2) { media(); return; }
-  [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ if (part == 3) done(); else media(); }]; }]; }]; }]; }]; }];
+  [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSpaceDotsSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ if (part == 3) done(); else media(); }]; }]; }]; }]; }]; }]; }];
 }
 
 // Favorites drag and drop like Arc: a short click opens, press and drag lifts the tile and the others slide aside
@@ -3893,6 +3939,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"buttons"]) {  // quick local loop
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       [self runWindowButtonsSelfTest:^{
+        std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+        std::fflush(stdout);
+        [self.window closeAllBrowsers];
+      }];
+    });
+    return;
+  }
+  if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"spacedots"]) {  // quick local loop
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      [self runSpaceDotsSelfTest:^{
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
         std::fflush(stdout);
         [self.window closeAllBrowsers];
