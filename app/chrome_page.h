@@ -12,6 +12,10 @@
 
 BOOL ChromePagesEnabled(void);  // user default "chromePages", --chrome-pages, or NOTARC_CHROME_PAGES=1 with --selftest; off by default
 
+// Removes Chromium's own saved session (the profile's Sessions folder) before that profile starts. NotArc restores
+// tabs itself; Chromium's copy reopened every Chrome-style page as a window of its own after a crash (Dec 8 2026).
+void ForgetChromeSessions(NSString* profilePath);
+
 @interface ChromePageHost : NSObject
 - (instancetype)initWithClient:(CefRefPtr<CefClient>)client
                            url:(NSString*)url

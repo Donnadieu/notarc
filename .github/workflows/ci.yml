@@ -44,6 +44,9 @@ jobs:
             parts: "1 2"
           - name: parts 3 and 4
             parts: "3 4"
+          # Quit or crash with tabs open, start again: one window (scripts/test-relaunch.sh, about 40 s).
+          - name: relaunch
+            parts: relaunch
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
@@ -108,6 +111,7 @@ jobs:
         # The runner image has it on; with it on the Favorites slide (FAVDRAG) is checked as "jumps, no animation".
         run: defaults write com.apple.universalaccess reduceMotion -bool false 2>&1 || true
       - name: Self-test, ${{ matrix.name }}
+        if: matrix.parts != 'relaunch'
         env:
           NOTARC_STOCK_CEF: "1"
           NOTARC_SELFTEST_SHARDS: "4"
@@ -116,8 +120,19 @@ jobs:
           NOTARC_CALL_DEBUG: "1"
           NOTARC_SELFTEST_LOGDIR: ${{ runner.temp }}/selftest-logs
         run: scripts/selftest.sh build/Release/NotArc.app
+      - name: Relaunch check
+        if: matrix.parts == 'relaunch'
+        env:
+          NOTARC_RELAUNCH_LOGDIR: ${{ runner.temp }}/relaunch-logs
+        run: scripts/test-relaunch.sh build/Release/NotArc.app
+      - name: Keep the relaunch logs
+        if: always() && matrix.parts == 'relaunch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: relaunch-logs
+          path: ${{ runner.temp }}/relaunch-logs/*.log
       - name: Keep the logs
-        if: always()
+        if: always() && matrix.parts != 'relaunch'
         uses: actions/upload-artifact@v4
         with:
           name: selftest-logs-${{ strategy.job-index }}

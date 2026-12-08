@@ -72,6 +72,9 @@ Without `CFFIXED_USER_HOME` it refuses to start (exit 3). macOS saves preference
 home even with `CFFIXED_USER_HOME` set, so test runs keep every preference write in memory (`app/test_isolation.mm`),
 and the last line, `SELFTEST-REALPROFILE`, fails if your real NotArc preferences or data files changed during the run.
 
+`scripts/test-relaunch.sh` (about 40 s, its own CI leg) quits NotArc with tabs open, or kills it like a crash, starts it
+again and checks that one window comes back with the tabs in its sidebar, with NotArc's own pages and Chrome-style pages.
+
 The self-test is isolated from your own browsing: it uses separate "SelfTest" profiles and sidebar files, keeps
 setting changes in memory only, uses a throwaway key instead of the Keychain (so no Keychain prompts), and a fake
 camera and microphone. Keep it that way when you add checks.

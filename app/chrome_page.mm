@@ -22,6 +22,17 @@ BOOL ChromePagesEnabled(void) {
   return on;
 }
 
+// Each Chrome-style page is a Chrome browser window to Chromium (one per CEF window), so Chromium's session service
+// saves them all in the profile's Sessions folder. When NotArc didn't quit cleanly (a crash, a force quit, the Mac
+// shutting down), Chromium restored that session at the next start: every open tab came back as a window of its own,
+// beside NotArc's own window and sidebar (Omar, Dec 8 2026: "The tabs open like new windows."). NotArc restores tabs
+// itself (the sidebar's open tabs), so Chromium's copy is dropped before the profile starts. On a clean quit the pages
+// close one by one first, so Chromium's session was already empty and nothing came back.
+void ForgetChromeSessions(NSString* profilePath) {
+  if (!profilePath.length) return;
+  [[NSFileManager defaultManager] removeItemAtPath:[profilePath stringByAppendingPathComponent:@"Sessions"] error:nil];
+}
+
 namespace {
 
 class PageViewDelegate : public CefBrowserViewDelegate {
