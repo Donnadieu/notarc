@@ -2104,7 +2104,72 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
                 [[tone.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String,
                 [[toneLight.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String);
   std::fflush(stdout);
-  done();
+  [self runSeeThroughSelfTest:done];
+}
+
+// The frame is really see-through (Omar, Dec 8: 0.30.13 promised it, but his window showed no desktop through it).
+// In 0.30.13 the Sidebar material's own dark tint let ~20% of the blur through and the default Space colour covered
+// 84% of that, so ~3% of the desktop reached the screen. Like Arc, a clear share must show through: the default dark
+// Space, a light one, and a themed Space at full strength in both modes, with the blur under everything, live. (A
+// probe window on the real desktop matched this model: Sidebar let ~22% of a red/green backdrop through, FullScreenUI
+// ~56%, opaque window or not. Hidden test windows are 1% opaque, so the suite can't read the real composite itself.)
+- (void)runSeeThroughSelfTest:(void (^)(void))done {
+  MainWindowController* w = self.window;
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  NSArray<NSString*>* colors = sp.themeColors;
+  double intensity = sp.themeIntensity;
+  NSMutableDictionary<NSString*, NSDictionary*>* got = [NSMutableDictionary dictionary];
+  NSArray<NSArray*>* cases = @[ @[ @"darkDefault", @"dark", @NO ], @[ @"lightDefault", @"light", @NO ],
+                                @[ @"darkThemed", @"dark", @YES ], @[ @"lightThemed", @"light", @YES ] ];
+  __block NSUInteger i = 0;
+  __block void (^step)(void);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-retain-cycles"
+  step = ^{
+    if (i < cases.count) {
+      NSArray* c = cases[i];
+      if ([c[2] boolValue]) [w setTheme:@[ @"#5EC8F2", @"#2F6FDE" ] intensity:1.0 forSpace:sp];
+      else [w setTheme:nil intensity:0.5 forSpace:sp];
+      [w setColorScheme:c[1] forSpace:sp];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        got[c[0]] = [w frameSeeThroughForTest];
+        ++i;
+        step();
+      });
+      return;
+    }
+    [w setTheme:colors intensity:intensity forSpace:sp];
+    [w setColorScheme:scheme forSpace:sp];
+    NSDictionary* d = got[@"darkDefault"];
+    double (^v)(NSString*, NSString*) = ^double(NSString* c, NSString* k) { return [got[c][k] doubleValue]; };
+    BOOL window = [d[@"behind"] boolValue];
+    // The blur's own tint lets at least 40% through (Sidebar: 20% dark, 16% light). CI's virtual Macs have no
+    // backdrop layer at all (material 0), so check-selftest.py lets blurClear and desktopShare be 0 there only.
+    BOOL blurClear = v(@"darkDefault", @"material") >= 0.4 && v(@"lightDefault", @"material") >= 0.4;
+    // NotArc's own frame layers let enough of the blur through: half under the default dark Space colour, all of it in
+    // light mode with no colour, at least 30% under a full-strength theme.
+    BOOL frameDark = v(@"darkDefault", @"overlay") >= 0.45, frameLight = v(@"lightDefault", @"overlay") >= 0.6;
+    BOOL frameThemed = v(@"darkThemed", @"overlay") >= 0.3 && v(@"lightThemed", @"overlay") >= 0.3;
+    // Together: the share of the desktop that reaches the screen through the frame.
+    BOOL desktopShare = v(@"darkDefault", @"total") >= 0.18 && v(@"lightDefault", @"total") >= 0.15 &&
+                        v(@"darkThemed", @"total") >= 0.15 && v(@"lightThemed", @"total") >= 0.15;
+    std::printf("SELFTEST-SEETHROUGH blurBehind=%d blurClear=%d frameDark=%d frameLight=%d frameThemed=%d desktopShare=%d\n",
+                window, blurClear, frameDark, frameLight, frameThemed, desktopShare);
+    NSMutableString* dbg = [NSMutableString string];
+    for (NSArray* c in cases) {
+      NSDictionary* r = got[c[0]];
+      [dbg appendFormat:@"%@: opaque=%@ behind=%@ material=%.3f overlay=%.3f total=%.3f %@| ", c[0], r[@"opaque"],
+                        r[@"behind"], [r[@"material"] doubleValue], [r[@"overlay"] doubleValue],
+                        [r[@"total"] doubleValue], r[@"dbg"]];
+    }
+    std::printf("SELFTEST-SEETHROUGH-DEBUG %s\n", dbg.UTF8String);
+    std::fflush(stdout);
+    dispatch_async(dispatch_get_main_queue(), ^{ step = nil; });
+    done();
+  };
+#pragma clang diagnostic pop
+  step();
 }
 
 // Sidebar resize (Omar, Nov 13: dragging its right edge did nothing). Real drags on the edge of the hidden window: the
@@ -5400,7 +5465,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w setTheme:@[ @"#5EC8F2", @"#2F6FDE" ] intensity:0.7 forSpace:sp];
       BOOL shown = !w.themeView.hidden;
       CAGradientLayer* g = (CAGradientLayer*)w.themeView.layer.sublayers.firstObject;
-      BOOL colors = g.colors.count == 2 && fabs(g.opacity - 0.7) < 0.01;
+      // Intensity 0.7, but a Space colour covers at most 62% of the frame's blur (kMaxThemeCover, SELFTEST-SEETHROUGH).
+      BOOL colors = g.colors.count == 2 && fabs(g.opacity - 0.62) < 0.01;
       [w setIcon:@"🚀 extra" forSpace:sp];
       BOOL icon = [sp.iconEmoji isEqualToString:@"🚀"];
       NSString* tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-theme-test.json"];

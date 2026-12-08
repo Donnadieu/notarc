@@ -3,6 +3,13 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- The window frame is really see-through now (Omar, Dec 8: 0.30.13 showed no desktop through it). In 0.30.13 the
+  sidebar's blur material already hid 80% of the desktop and the Space colour covered 84% of the rest, so about 3%
+  reached the screen. The frame now uses a clearer blur and the default dark Space colour covers half of it: about a
+  quarter of the desktop shows through the sidebar and around the page (at least a fifth under a full-strength Space
+  colour, half in light mode with no colour). A new self-test checks it.
+
 ## 0.30.13
 - A new window now has Arc's two tones: the empty page card is a lighter, greyer panel inset with rounded corners
   over the Space colour (measured against Omar's own Arc screenshot), in every Space colour.
