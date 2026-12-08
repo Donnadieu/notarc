@@ -2104,7 +2104,63 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
                 [[tone.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String,
                 [[toneLight.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String);
   std::fflush(stdout);
-  done();
+  [self runSeeThroughSelfTest:done];
+}
+
+// The frame is really see-through (Omar, Dec 8: 0.30.13 promised it, but his window showed no desktop through it).
+// In 0.30.13 the Sidebar material's own dark tint let ~20% of the blur through and the default Space colour covered
+// 84% of that, so ~3% of the desktop reached the screen. Like Arc, a clear share must show through: the default dark
+// Space, a light one, and a themed Space at full strength in both modes. The window itself is non-opaque and clear,
+// and the blur sits under everything, live.
+- (void)runSeeThroughSelfTest:(void (^)(void))done {
+  MainWindowController* w = self.window;
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  NSArray<NSString*>* colors = sp.themeColors;
+  double intensity = sp.themeIntensity;
+  NSMutableDictionary<NSString*, NSDictionary*>* got = [NSMutableDictionary dictionary];
+  NSArray<NSArray*>* cases = @[ @[ @"darkDefault", @"dark", @NO ], @[ @"lightDefault", @"light", @NO ],
+                                @[ @"darkThemed", @"dark", @YES ], @[ @"lightThemed", @"light", @YES ] ];
+  __block NSUInteger i = 0;
+  __block void (^step)(void);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-retain-cycles"
+  step = ^{
+    if (i < cases.count) {
+      NSArray* c = cases[i];
+      if ([c[2] boolValue]) [w setTheme:@[ @"#5EC8F2", @"#2F6FDE" ] intensity:1.0 forSpace:sp];
+      else [w setTheme:nil intensity:0.5 forSpace:sp];
+      [w setColorScheme:c[1] forSpace:sp];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        got[c[0]] = [w frameSeeThroughForTest];
+        ++i;
+        step();
+      });
+      return;
+    }
+    [w setTheme:colors intensity:intensity forSpace:sp];
+    [w setColorScheme:scheme forSpace:sp];
+    NSDictionary* d = got[@"darkDefault"];
+    BOOL window = ![d[@"opaque"] boolValue] && [d[@"clear"] boolValue] && [d[@"behind"] boolValue];
+    BOOL darkDefault = [got[@"darkDefault"][@"total"] doubleValue] >= 0.18;
+    BOOL lightDefault = [got[@"lightDefault"][@"total"] doubleValue] >= 0.15;
+    BOOL themed = [got[@"darkThemed"][@"total"] doubleValue] >= 0.15 && [got[@"lightThemed"][@"total"] doubleValue] >= 0.15;
+    std::printf("SELFTEST-SEETHROUGH window=%d darkDefault=%d lightDefault=%d themed=%d\n", window, darkDefault, lightDefault,
+                themed);
+    NSMutableString* dbg = [NSMutableString string];
+    for (NSArray* c in cases) {
+      NSDictionary* r = got[c[0]];
+      [dbg appendFormat:@"%@: opaque=%@ clear=%@ behind=%@ material=%.3f overlay=%.3f total=%.3f %@| ", c[0], r[@"opaque"],
+                        r[@"clear"], r[@"behind"], [r[@"material"] doubleValue], [r[@"overlay"] doubleValue],
+                        [r[@"total"] doubleValue], r[@"dbg"]];
+    }
+    std::printf("SELFTEST-SEETHROUGH-DEBUG %s\n", dbg.UTF8String);
+    std::fflush(stdout);
+    dispatch_async(dispatch_get_main_queue(), ^{ step = nil; });
+    done();
+  };
+#pragma clang diagnostic pop
+  step();
 }
 
 // Sidebar resize (Omar, Nov 13: dragging its right edge did nothing). Real drags on the edge of the hidden window: the

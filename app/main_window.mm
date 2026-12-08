@@ -8944,6 +8944,81 @@ static ArcItem* NewSection(NSString* title) {
     @"defaultTheme" : @([self usingDefaultTheme]),
   };
 }
+// tests (Omar, Dec 8: "the update didn't change the transparency on the window"): how much of what's behind the
+// window reaches the screen through the frame. The window server's blur can't be read back from a hidden window (a
+// window-only copy has no backdrop, an off-screen one has nothing behind it), so this multiplies the two parts that
+// decide it: the share the blur material's own tint lets through (its layers over the backdrop) and the share NotArc's
+// own frame layers let through, from two renders of the window over red and over green with the blur taken out.
+static CALayer* FindBackdropLayer(CALayer* l) {
+  if ([NSStringFromClass(l.class) containsString:@"Backdrop"]) return l;
+  for (CALayer* s in l.sublayers)
+    if (CALayer* b = FindBackdropLayer(s)) return b;
+  return nil;
+}
+static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
+  NSInteger W = (NSInteger)NSWidth(root.bounds), H = (NSInteger)NSHeight(root.bounds);
+  NSBitmapImageRep* r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:W pixelsHigh:H bitsPerSample:8
+                                                           samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  CGContextRef c = [NSGraphicsContext graphicsContextWithBitmapImageRep:r].CGContext;
+  CGContextSetFillColorWithColor(c, behind.CGColor);
+  CGContextFillRect(c, CGRectMake(0, 0, W, H));
+  [root.layer renderInContext:c];
+  return [r colorAtX:(NSInteger)p.x y:(NSInteger)p.y];
+}
+- (NSDictionary*)frameSeeThroughForTest {
+  NSWindow* win = self.window;
+  NSView* root = win.contentView;
+  [root layoutSubtreeIfNeeded];
+  [win displayIfNeeded];
+  NSVisualEffectView* blur = [root.subviews.firstObject isKindOfClass:NSVisualEffectView.class]
+                                 ? (NSVisualEffectView*)root.subviews.firstObject : nil;  // under everything
+  BOOL behind = blur && blur.blendingMode == NSVisualEffectBlendingModeBehindWindow &&
+                blur.state == NSVisualEffectStateActive && !blur.hidden && NSContainsRect(blur.frame, root.bounds);
+  // The material: plain layers drawn over its backdrop each hide part of it; blend-mode layers (lighten/darken) only
+  // set a floor or a ceiling.
+  double material = 0;
+  NSMutableString* dbg = [NSMutableString string];
+  if (CALayer* back = blur ? FindBackdropLayer(blur.layer) : nil) {
+    material = 1;
+    NSArray<CALayer*>* sibs = back.superlayer.sublayers;
+    for (NSUInteger i = [sibs indexOfObject:back] + 1; i < sibs.count; ++i) {
+      CALayer* l = sibs[i];
+      if (l.hidden || l.compositingFilter) continue;
+      double a = (l.backgroundColor ? CGColorGetAlpha(l.backgroundColor) : 0) * l.opacity;
+      material *= 1 - a;
+    }
+  }
+  // NotArc's own frame layers: the Space colour, grain, the sidebar, the card's edge. Points in the frame only: the
+  // left edge of the sidebar and the margin right of the page card, half way down.
+  CGFloat W = NSWidth(root.bounds), H = NSHeight(root.bounds);
+  NSArray<NSValue*>* points = @[ [NSValue valueWithPoint:NSMakePoint(3, floor(H / 2))],
+                                 [NSValue valueWithPoint:NSMakePoint(floor((NSMaxX(_content.frame) + W) / 2), floor(H / 2))] ];
+  BOOL was = blur.hidden;
+  blur.hidden = YES;
+  [root displayIfNeeded];
+  double overlay = 1;
+  for (NSValue* v in points) {
+    NSColor* r = [RenderRootPixel(root, NSColor.redColor, v.pointValue) colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+    NSColor* g = [RenderRootPixel(root, NSColor.greenColor, v.pointValue) colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+    double t = ((r.redComponent - g.redComponent) + (g.greenComponent - r.greenComponent)) / 2;
+    overlay = MIN(overlay, t);
+    [dbg appendFormat:@"(%.0f,%.0f) red=%.2f,%.2f,%.2f green=%.2f,%.2f,%.2f t=%.2f; ", v.pointValue.x, v.pointValue.y,
+                      r.redComponent, r.greenComponent, r.blueComponent, g.redComponent, g.greenComponent, g.blueComponent, t];
+  }
+  blur.hidden = was;
+  [root displayIfNeeded];
+  CGColorRef bg = win.backgroundColor.CGColor;
+  return @{
+    @"opaque" : @(win.isOpaque),
+    @"clear" : @(bg && CGColorGetAlpha(bg) < 0.01),
+    @"behind" : @(behind),
+    @"material" : @(material),
+    @"overlay" : @(MAX(0, overlay)),
+    @"total" : @(material * MAX(0, overlay)),
+    @"dbg" : [NSString stringWithFormat:@"blurMaterial=%ld %@", (long)blur.material, dbg],
+  };
+}
 - (void)clickSpaceBarIcon:(NSUInteger)index {  // tests
   if (index < _spaceIcons.subviews.count) [(NSButton*)_spaceIcons.subviews[index] performClick:nil];
 }
