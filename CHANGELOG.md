@@ -3,7 +3,7 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
-## Unreleased
+## 0.30.14
 - The window frame is really see-through now (Omar, Dec 8: 0.30.13 showed no desktop through it). In 0.30.13 the
   sidebar's blur material already hid 80% of the desktop and the Space colour covered 84% of the rest, so about 3%
   reached the screen. The frame now uses a clearer blur and the default dark Space colour covers half of it: about a
