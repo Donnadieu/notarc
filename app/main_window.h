@@ -492,6 +492,8 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (void)hoverSidebarItem:(ArcItem*)item;
 - (NSArray<NSString*>*)spaceBarIcons;   // tests: one per Space, "*" marks the current one
 - (void)clickSpaceBarIcon:(NSUInteger)index;
+- (NSDictionary*)spaceBarLayoutForTest;  // lib, plus, dots (centre x), sizes, icon
+- (NSDictionary*)windowToneForTest;      // cardFill, frameCover, blur, defaultTheme
 - (void)pressSidebarItem:(ArcItem*)item down:(BOOL)down;  // tests
 - (void)toggleFolder:(ArcItem*)folder;
 - (BOOL)folderExpanded:(ArcItem*)folder;

@@ -16,6 +16,7 @@
 //   show <text>                  show the first tab whose address or title contains <text>
 //   split <url> <url> [...]      open a split view
 //   newspace <name>              make a Space and switch to it
+//   newwindow                    open a brand-new window (nothing shown); later commands act on it
 //   peek-sidebar                 hide the sidebar and float it in, as the left-edge hover does
 //   fav-drag <tile> <slot>       hold that Favorite mid-drag with the drop spot at <slot> (-1: dragged out of the grid)
 //   fav-drag-end                 let go (as a cancelled drag)
@@ -32,6 +33,7 @@
 //   load <n>                     load the first n tabs of every Space (real icons and titles)
 //   do <selector>                send an action (e.g. showArchive:) to the window controller
 //   setting <key> <0|1>          memory-only setting
+//   sidebar-width <pt>           resize the sidebar, as dragging its edge does
 //   cmdbar <text>                open the new-tab command bar and type <text>
 //   cmdbar-current               open the command bar for the current tab (Cmd+L)
 //   close-cmdbar
