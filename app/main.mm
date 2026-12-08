@@ -5456,7 +5456,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w setTheme:@[ @"#5EC8F2", @"#2F6FDE" ] intensity:0.7 forSpace:sp];
       BOOL shown = !w.themeView.hidden;
       CAGradientLayer* g = (CAGradientLayer*)w.themeView.layer.sublayers.firstObject;
-      BOOL colors = g.colors.count == 2 && fabs(g.opacity - 0.7) < 0.01;
+      // Intensity 0.7, but a Space colour covers at most 62% of the frame's blur (kMaxThemeCover, SELFTEST-SEETHROUGH).
+      BOOL colors = g.colors.count == 2 && fabs(g.opacity - 0.62) < 0.01;
       [w setIcon:@"🚀 extra" forSpace:sp];
       BOOL icon = [sp.iconEmoji isEqualToString:@"🚀"];
       NSString* tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"notarc-theme-test.json"];
