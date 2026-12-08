@@ -3,6 +3,15 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- A new window now has Arc's two tones: the empty page card is a lighter, greyer panel inset with rounded corners
+  over the Space colour (measured against Omar's own Arc screenshot), in every Space colour.
+- The window frame is see-through like Arc's: the desktop shows faintly through the blurred sidebar and frame (the
+  Space colour covers 84%, or at most 90% for a themed Space), also when the window isn't in front. Pages stay opaque.
+- The bottom bar's Library icon is Arc's archive box with a sparkle, and the Space dots now follow the sidebar's
+  width: centred between the Library icon and "+", further apart as the sidebar widens, closer and smaller as it
+  narrows (34 pt apart at Arc's default width, as before).
+
 ## 0.30.12
 - NotArc as your default browser: Settings > General has a "Make NotArc my default browser" button and says which
   app opens links now (it updates when you come back from macOS's own prompt or System Settings). macOS lists NotArc

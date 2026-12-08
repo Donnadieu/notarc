@@ -158,6 +158,8 @@ static NSColor* ColorFromHex(NSString* hex) {
 }
 
 static const CGFloat kToolbarHeight = 38;
+// How much of the frame's blur the Space colour covers: Arc lets the desktop show slightly through its frame.
+static const float kDefaultThemeCover = 0.84f, kMaxThemeCover = 0.9f;
 static const CGFloat kCommandFieldSize = 20;  // Arc: 20 pt input (V63)
 static const CGFloat kSuggestionRow = 50;  // Arc: 50 pt rows (46 pt pill) under a 64 pt input row
 static const NSUInteger kMaxSuggestions = 8;
@@ -501,6 +503,66 @@ static NSColor* SpaceDotColor(BOOL current) {
     return [NSColor colorWithWhite:dark ? 1 : 0 alpha:current ? (dark ? 0.50 : 0.45) : (dark ? 0.17 : 0.15)];
   }];
 }
+
+// Arc's Library icon at the bottom left: a filled archive box with a small sparkle at its top right (Omar's Arc
+// screenshot, Dec 8). Drawn from SF Symbols as a template, so it takes the sidebar icon colour.
+static NSImage* ArcLibraryIcon() {
+  static NSImage* icon;
+  if (icon) return icon;
+  NSImage* box = [[NSImage imageWithSystemSymbolName:@"archivebox.fill" accessibilityDescription:nil]
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium]];
+  NSImage* spark = [[NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil]
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightBold]];
+  NSSize bs = box.size, ss = spark.size;
+  NSSize size = NSMakeSize(ceil(bs.width + ss.width * 0.6), ceil(bs.height + ss.height * 0.55));
+  icon = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect) {
+    [box drawInRect:NSMakeRect(0, 0, bs.width, bs.height)];
+    [spark drawInRect:NSMakeRect(size.width - ss.width, size.height - ss.height, ss.width, ss.height)];
+    return YES;
+  }];
+  [icon setTemplate:YES];  // (.template is a C++ keyword)
+  icon.accessibilityDescription = @"Library (archive box)";
+  return icon;
+}
+
+// Arc's Space dots between the Library icon and "+": centred between the two, spread apart as the sidebar widens and
+// closed up as it narrows (34 pt apart at Arc's default width), and smaller once they're closer than that. The view
+// spans from the Library icon's centre to the "+" button's centre and lays its buttons out on every resize.
+static const CGFloat kSpaceDotPitch = 34, kSpaceDotPoint = 7, kSpaceDotEdge = 22;
+static const CGFloat kSpaceDotSpan = 273 - 17 - 31;  // the view's width at Arc's default sidebar width
+@interface SpaceDotsView : NSView
+- (void)layoutDots;
+@end
+@implementation SpaceDotsView
+- (void)setFrameSize:(NSSize)s {
+  [super setFrameSize:s];
+  [self layoutDots];
+}
+- (NSView*)hitTest:(NSPoint)p {  // only the dots take clicks; the Library and "+" buttons under the ends stay clickable
+  NSView* hit = [super hitTest:p];
+  return hit == self ? nil : hit;
+}
+- (void)layoutDots {
+  NSArray<NSButton*>* dots = self.subviews;
+  NSUInteger n = dots.count;
+  if (!n) return;
+  CGFloat W = NSWidth(self.bounds), H = NSHeight(self.bounds);
+  CGFloat pitch = kSpaceDotPitch * W / kSpaceDotSpan;
+  if (n > 1) pitch = MIN(pitch, MAX(0, W - 2 * kSpaceDotEdge) / (n - 1));
+  CGFloat scale = MAX(0.55, MIN(1, pitch / kSpaceDotPitch));
+  CGFloat slot = MAX(10, pitch), x0 = W / 2 - pitch * (n - 1) / 2;
+  for (NSUInteger i = 0; i < n; ++i) {
+    NSButton* b = dots[i];
+    BOOL current = [b.identifier isEqualToString:@"current"];
+    if (b.image)
+      b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:round(kSpaceDotPoint * scale * 2) / 2
+                                                                              weight:NSFontWeightRegular];
+    else
+      b.font = [NSFont systemFontOfSize:round((current ? 15 : 13) * scale)];
+    b.frame = NSMakeRect(round(x0 + pitch * i - slot / 2), 0, round(slot), H);
+  }
+}
+@end
 
 // NotArc's crashed-page drawing: a page with a folded corner, torn across by a zig-zag.
 static NSImage* SadPageGlyph() {
@@ -2025,7 +2087,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSTextField* _addressPillText;
   NSView* _sidebarNav;
   NSView* _spaceBar;        // Arc's bottom bar: archive, Space icons, "+"
-  NSStackView* _spaceIcons;
+  SpaceDotsView* _spaceIcons;
   NSView* _spaceHeader;            // Arc's Space title row: icon + name, "..." menu
   FavoritesGridView* _favGrid;     // Arc's Favorites tiles under the address pill
   BOOL _iconRefreshQueued;
@@ -2083,10 +2145,13 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSView* root = self.window.contentView;
   NSRect bounds = root.bounds;
 
-  // Window frame: one backdrop behind the sidebar and around the page card, tinted by the Space theme.
+  // Window frame: one backdrop behind the sidebar and around the page card, tinted by the Space theme. As in Arc, the
+  // desktop shows faintly through it (the theme tint leaves some of this blur visible, see applyTheme), also while the
+  // window isn't the front one.
   NSVisualEffectView* frameView = [[NSVisualEffectView alloc] initWithFrame:bounds];
   frameView.material = NSVisualEffectMaterialSidebar;
   frameView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  frameView.state = NSVisualEffectStateActive;
   frameView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [root addSubview:frameView];
   NSView* sidebar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, _sidebarWidth, bounds.size.height)];
@@ -2373,12 +2438,10 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
 
   // Bottom bar, as in Arc: archive (Library) at the left, one icon per Space in the middle, "+" menu at the right.
   _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(8, 5.5, _sidebarWidth - 17, 30)];  // Arc: icons centred 20.5 pt up
-  NSButton* lib = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"square.stack" accessibilityDescription:@"Library"]
-                                     target:self action:@selector(showLibrary:)];
+  NSButton* lib = [NSButton buttonWithImage:ArcLibraryIcon() target:self action:@selector(showLibrary:)];
   lib.bordered = NO;
   lib.toolTip = @"Library";
   lib.contentTintColor = SidebarIconColor();
-  lib.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
   lib.frame = NSMakeRect(2, 2, 26, 26);
   _libraryButton = lib;
   [_spaceBar addSubview:lib];
@@ -2391,12 +2454,9 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   plus.frame = NSMakeRect(_spaceBar.bounds.size.width - 29, 2, 26, 26);
   plus.autoresizingMask = NSViewMinXMargin;
   [_spaceBar addSubview:plus];
-  _spaceIcons = [NSStackView stackViewWithViews:@[]];
-  _spaceIcons.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-  _spaceIcons.spacing = 0;
-  _spaceIcons.distribution = NSStackViewDistributionGravityAreas;
-  _spaceIcons.frame = NSMakeRect(32, 0, _spaceBar.bounds.size.width - 64, 30);
-  _spaceIcons.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin;  // stays centred
+  // From the Library icon's centre to the "+" button's centre, so the dots stay centred between them at any width.
+  _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 30)];
+  _spaceIcons.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width; it lays the dots out again
   _spaceBar.autoresizingMask = NSViewWidthSizable;
   [_spaceBar addSubview:_spaceIcons];
   [sidebar addSubview:_spaceBar];
@@ -2410,6 +2470,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   _content.wantsLayer = YES;
   _content.layer.cornerRadius = kCardRadius;
   _content.layer.masksToBounds = YES;
+  [self applyCardFill];
   _cardEdge = [[CardEdgeView alloc] initWithFrame:_content.frame];
   _cardEdge.autoresizingMask = _content.autoresizingMask;  // follows the card on resize (windowDidResize re-syncs it too)
   _cardEdge.wantsLayer = YES;
@@ -8800,40 +8861,34 @@ static ArcItem* NewSection(NSString* title) {
 
 // One button per Space: its emoji, or a dot (filled for the current Space) when it has none, as in Arc.
 - (void)rebuildSpaceBar {
-  for (NSView* v in [_spaceIcons.views copy]) [_spaceIcons removeView:v];
+  for (NSView* v in [_spaceIcons.subviews copy]) [v removeFromSuperview];
   NSUInteger i = 0;
   for (ArcSpace* sp in _spaces) {
     BOOL current = sp == _space;
     NSButton* b;
     if (sp.iconEmoji.length) {
       b = [NSButton buttonWithTitle:sp.iconEmoji target:self action:@selector(spaceIconClicked:)];
-      b.font = [NSFont systemFontOfSize:current ? 15 : 13];
       b.alphaValue = current ? 1 : 0.55;
     } else {
       // Arc: filled 8 pt dots for every Space; the current one is brighter.
       b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:sp.title]
                              target:self action:@selector(spaceIconClicked:)];
-      b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:7 weight:NSFontWeightRegular];
       b.contentTintColor = SpaceDotColor(current);
     }
     b.bordered = NO;
     b.tag = (NSInteger)i++;
     b.toolTip = sp.title ?: @"Space";
-    [b.widthAnchor constraintEqualToConstant:24].active = YES;
-    [_spaceIcons addView:b inGravity:NSStackViewGravityCenter];
+    b.identifier = current ? @"current" : nil;
+    [_spaceIcons addSubview:b];
   }
-  // Arc hides the switcher when there's only one Space. Dots are 34 pt apart, centred in the bar.
+  // Arc hides the switcher when there's only one Space. SpaceDotsView spaces the dots for the sidebar's width.
   _spaceIcons.hidden = _spaces.count < 2;
-  _spaceIcons.spacing = 10;
-  _spaceIcons.alignment = NSLayoutAttributeCenterY;
-  CGFloat sw = _spaces.count * 24 + (_spaces.count ? (_spaces.count - 1) * 10 : 0);
-  _spaceIcons.frame = NSMakeRect(round((_spaceBar.bounds.size.width - sw) / 2), 0, sw, 30);
-  for (NSView* v in _spaceIcons.views) [v.heightAnchor constraintEqualToConstant:30].active = YES;
+  [_spaceIcons layoutDots];
 }
 - (void)spaceIconClicked:(NSButton*)sender { [self selectSpaceAtIndex:(NSUInteger)sender.tag]; }
 - (NSArray<NSString*>*)spaceBarIcons {  // tests: "*Title" for the current Space
   NSMutableArray* out = [NSMutableArray array];
-  for (NSButton* b in _spaceIcons.views)
+  for (NSButton* b in _spaceIcons.subviews)
     [out addObject:[NSString stringWithFormat:@"%@%@", b.tag == (NSInteger)[_spaces indexOfObject:_space] ? @"*" : @"", b.toolTip]];
   return out;
 }
@@ -8875,7 +8930,7 @@ static ArcItem* NewSection(NSString* title) {
   };
 }
 - (void)clickSpaceBarIcon:(NSUInteger)index {  // tests
-  if (index < _spaceIcons.views.count) [(NSButton*)_spaceIcons.views[index] performClick:nil];
+  if (index < _spaceIcons.subviews.count) [(NSButton*)_spaceIcons.subviews[index] performClick:nil];
 }
 // + menu > New Live Folder: a feed or repository, your own GitHub pull requests, or a YouTube channel.
 - (NSMenuItem*)newLiveFolderMenuItem {
@@ -9137,6 +9192,13 @@ static ArcItem* NewSection(NSString* title) {
          !_sidebarScroll.hasHorizontalScroller && NSWidth(_outline.frame) <= NSWidth(_sidebarScroll.contentView.bounds);
 }
 
+// Arc's second tone: a page card with nothing on it is a lighter, greyer panel over the Space colour (Omar's Arc
+// screenshot, Dec 8: card #2C2654 over a #19133F sidebar; white 20% here renders #2B264D). A page covers it.
+- (void)applyCardFill {
+  BOOL dark = IsDark(_sidebarScroll ?: self.window.contentView);
+  _content.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:dark ? 0.20 : 0.40].CGColor;
+}
+
 - (void)applyTheme {
   [self applyColorScheme];
   NSMutableArray* cg = [NSMutableArray array];
@@ -9155,6 +9217,7 @@ static ArcItem* NewSection(NSString* title) {
     [cg addObject:(id)ColorFromHex(@"#120C39").CGColor];
     [cg addObject:(id)ColorFromHex(@"#140D40").CGColor];
   }
+  [self applyCardFill];
   _themeView.hidden = cg.count == 0;
   [_outline reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, (NSUInteger)_outline.numberOfRows)]
                       columnIndexes:[NSIndexSet indexSetWithIndex:0]];  // tab text colour follows the theme
@@ -9163,7 +9226,8 @@ static ArcItem* NewSection(NSString* title) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   _themeGradient.colors = cg;
-  _themeGradient.opacity = fallback ? 1 : (float)MAX(0.1, MIN(1.0, _space.themeIntensity ?: 0.5));
+  // Never fully opaque: like Arc, some of the blurred desktop always shows through the frame (kMaxThemeCover).
+  _themeGradient.opacity = fallback ? kDefaultThemeCover : (float)MAX(0.1, MIN(kMaxThemeCover, _space.themeIntensity ?: 0.5));
   _themeGrain.opacity = fallback ? 0 : (float)(MAX(0.0, MIN(1.0, _space.themeGrain)) * kMaxGrainOpacity);
   [CATransaction commit];
 }
@@ -10505,7 +10569,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   NSUInteger cur = [_spaces indexOfObject:_space];
   __block BOOL ok = YES;
   [self.window.effectiveAppearance performAsCurrentDrawingAppearance:^{
-    for (NSButton* b in self->_spaceIcons.views) {
+    for (NSButton* b in self->_spaceIcons.subviews) {
       if (!b.image) continue;  // an emoji Space
       CGFloat alpha = [b.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
       if ((NSUInteger)b.tag == cur ? alpha < 0.4 : alpha > 0.25) ok = NO;
