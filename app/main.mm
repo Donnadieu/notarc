@@ -2085,11 +2085,24 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
   std::printf("SELFTEST-SPACEDOTS dots=%d centred=%d spreads=%d shrinks=%d arcPitch=%d inside=%d icon=%d\n", n >= 2, centred,
               spreads, shrinks, arcPitch, inside, icon);
   std::printf("SELFTEST-SPACEDOTS-DEBUG %s icon=%s\n", dbg.UTF8String, [L[1][@"icon"] UTF8String]);
+  // Both modes: in dark the default Space colour covers most of the blur (not all); in light with no Space colour the
+  // frame is the blur itself (cover 0). Either way the blur is live and never fully covered.
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  [w setColorScheme:@"dark" forSpace:sp];
   NSDictionary* tone = [w windowToneForTest];
-  BOOL cardFill = [tone[@"cardFill"] doubleValue] > 0.03;
-  BOOL seeThrough = [tone[@"frameCover"] doubleValue] > 0.3 && [tone[@"frameCover"] doubleValue] < 0.95;
-  std::printf("SELFTEST-WINDOWTONE cardFill=%d seeThrough=%d blur=%d\n", cardFill, seeThrough, [tone[@"blur"] boolValue]);
-  if (!(cardFill && seeThrough)) std::printf("SELFTEST-WINDOWTONE-DEBUG %s\n", tone.description.UTF8String);
+  [w setColorScheme:@"light" forSpace:sp];
+  NSDictionary* toneLight = [w windowToneForTest];
+  [w setColorScheme:scheme forSpace:sp];
+  BOOL cardFill = [tone[@"cardFill"] doubleValue] > 0.03 && [toneLight[@"cardFill"] doubleValue] > 0.03;
+  double cover = [tone[@"frameCover"] doubleValue], coverLight = [toneLight[@"frameCover"] doubleValue];
+  BOOL seeThrough = (sp.themeColors.count || (cover > 0.3)) && cover < 0.95 && coverLight < 0.95;
+  BOOL blur = [tone[@"blur"] boolValue] && [toneLight[@"blur"] boolValue];
+  std::printf("SELFTEST-WINDOWTONE cardFill=%d seeThrough=%d blur=%d\n", cardFill, seeThrough, blur);
+  if (!(cardFill && seeThrough && blur))
+    std::printf("SELFTEST-WINDOWTONE-DEBUG dark=[%s] light=[%s]\n",
+                [[tone.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String,
+                [[toneLight.description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "].UTF8String);
   std::fflush(stdout);
   done();
 }

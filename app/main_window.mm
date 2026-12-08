@@ -9196,7 +9196,7 @@ static ArcItem* NewSection(NSString* title) {
 }
 - (void)setColorScheme:(NSString*)scheme forSpace:(ArcSpace*)space {
   space.colorScheme = [scheme isEqualToString:@"light"] || [scheme isEqualToString:@"dark"] ? scheme : nil;
-  if (space == _space) [self applyColorScheme];
+  if (space == _space) [self applyTheme];  // the colour scheme, then the tint, card fill and frame cover for it
   [self scheduleSave];
 }
 - (IBAction)setSpaceAppearance:(NSMenuItem*)sender { [self setColorScheme:sender.representedObject forSpace:_space]; }
