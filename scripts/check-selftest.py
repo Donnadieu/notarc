@@ -36,6 +36,9 @@ if os.environ.get("NOTARC_STOCK_CEF") == "1":
 # and not judged. Every other THUMBNAIL field still counts. Never set on a Mac.
 if os.environ.get("NOTARC_CI_VM") == "1":
     EXPECTED_ZERO |= {"THUMBNAIL.fast", "THUMBNAIL.switchFast"}
+    # Their NSVisualEffectView has no backdrop layer (no live blur on a virtual GPU, Dec 8 2026), so the blur
+    # material's share reads 0 there. The frame's own layers (frameDark, frameLight, frameThemed) are still judged.
+    EXPECTED_ZERO |= {"SEETHROUGH.blurClear", "SEETHROUGH.desktopShare"}
 
 
 def main(argv):

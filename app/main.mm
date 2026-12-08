@@ -2142,12 +2142,20 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
     [w setTheme:colors intensity:intensity forSpace:sp];
     [w setColorScheme:scheme forSpace:sp];
     NSDictionary* d = got[@"darkDefault"];
+    double (^v)(NSString*, NSString*) = ^double(NSString* c, NSString* k) { return [got[c][k] doubleValue]; };
     BOOL window = [d[@"behind"] boolValue];
-    BOOL darkDefault = [got[@"darkDefault"][@"total"] doubleValue] >= 0.18;
-    BOOL lightDefault = [got[@"lightDefault"][@"total"] doubleValue] >= 0.15;
-    BOOL themed = [got[@"darkThemed"][@"total"] doubleValue] >= 0.15 && [got[@"lightThemed"][@"total"] doubleValue] >= 0.15;
-    std::printf("SELFTEST-SEETHROUGH blurBehind=%d darkDefault=%d lightDefault=%d themed=%d\n", window, darkDefault, lightDefault,
-                themed);
+    // The blur's own tint lets at least 40% through (Sidebar: 20% dark, 16% light). CI's virtual Macs have no
+    // backdrop layer at all (material 0), so check-selftest.py lets blurClear and desktopShare be 0 there only.
+    BOOL blurClear = v(@"darkDefault", @"material") >= 0.4 && v(@"lightDefault", @"material") >= 0.4;
+    // NotArc's own frame layers let enough of the blur through: half under the default dark Space colour, all of it in
+    // light mode with no colour, at least 30% under a full-strength theme.
+    BOOL frameDark = v(@"darkDefault", @"overlay") >= 0.45, frameLight = v(@"lightDefault", @"overlay") >= 0.6;
+    BOOL frameThemed = v(@"darkThemed", @"overlay") >= 0.3 && v(@"lightThemed", @"overlay") >= 0.3;
+    // Together: the share of the desktop that reaches the screen through the frame.
+    BOOL desktopShare = v(@"darkDefault", @"total") >= 0.18 && v(@"lightDefault", @"total") >= 0.15 &&
+                        v(@"darkThemed", @"total") >= 0.15 && v(@"lightThemed", @"total") >= 0.15;
+    std::printf("SELFTEST-SEETHROUGH blurBehind=%d blurClear=%d frameDark=%d frameLight=%d frameThemed=%d desktopShare=%d\n",
+                window, blurClear, frameDark, frameLight, frameThemed, desktopShare);
     NSMutableString* dbg = [NSMutableString string];
     for (NSArray* c in cases) {
       NSDictionary* r = got[c[0]];
