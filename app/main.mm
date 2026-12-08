@@ -2110,8 +2110,9 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
 // The frame is really see-through (Omar, Dec 8: 0.30.13 promised it, but his window showed no desktop through it).
 // In 0.30.13 the Sidebar material's own dark tint let ~20% of the blur through and the default Space colour covered
 // 84% of that, so ~3% of the desktop reached the screen. Like Arc, a clear share must show through: the default dark
-// Space, a light one, and a themed Space at full strength in both modes. The window itself is non-opaque and clear,
-// and the blur sits under everything, live.
+// Space, a light one, and a themed Space at full strength in both modes, with the blur under everything, live. (A
+// probe window on the real desktop matched this model: Sidebar let ~22% of a red/green backdrop through, FullScreenUI
+// ~56%, opaque window or not. Hidden test windows are 1% opaque, so the suite can't read the real composite itself.)
 - (void)runSeeThroughSelfTest:(void (^)(void))done {
   MainWindowController* w = self.window;
   ArcSpace* sp = w.currentSpace;
@@ -2141,17 +2142,17 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
     [w setTheme:colors intensity:intensity forSpace:sp];
     [w setColorScheme:scheme forSpace:sp];
     NSDictionary* d = got[@"darkDefault"];
-    BOOL window = ![d[@"opaque"] boolValue] && [d[@"clear"] boolValue] && [d[@"behind"] boolValue];
+    BOOL window = [d[@"behind"] boolValue];
     BOOL darkDefault = [got[@"darkDefault"][@"total"] doubleValue] >= 0.18;
     BOOL lightDefault = [got[@"lightDefault"][@"total"] doubleValue] >= 0.15;
     BOOL themed = [got[@"darkThemed"][@"total"] doubleValue] >= 0.15 && [got[@"lightThemed"][@"total"] doubleValue] >= 0.15;
-    std::printf("SELFTEST-SEETHROUGH window=%d darkDefault=%d lightDefault=%d themed=%d\n", window, darkDefault, lightDefault,
+    std::printf("SELFTEST-SEETHROUGH blurBehind=%d darkDefault=%d lightDefault=%d themed=%d\n", window, darkDefault, lightDefault,
                 themed);
     NSMutableString* dbg = [NSMutableString string];
     for (NSArray* c in cases) {
       NSDictionary* r = got[c[0]];
-      [dbg appendFormat:@"%@: opaque=%@ clear=%@ behind=%@ material=%.3f overlay=%.3f total=%.3f %@| ", c[0], r[@"opaque"],
-                        r[@"clear"], r[@"behind"], [r[@"material"] doubleValue], [r[@"overlay"] doubleValue],
+      [dbg appendFormat:@"%@: opaque=%@ behind=%@ material=%.3f overlay=%.3f total=%.3f %@| ", c[0], r[@"opaque"],
+                        r[@"behind"], [r[@"material"] doubleValue], [r[@"overlay"] doubleValue],
                         [r[@"total"] doubleValue], r[@"dbg"]];
     }
     std::printf("SELFTEST-SEETHROUGH-DEBUG %s\n", dbg.UTF8String);

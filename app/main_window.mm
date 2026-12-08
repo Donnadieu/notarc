@@ -2140,8 +2140,6 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   window.titlebarAppearsTransparent = YES;
   window.titleVisibility = NSWindowTitleHidden;
   window.title = @"NotArc";
-  window.opaque = NO;  // the frame's blur shows what's behind the window; nothing opaque under it
-  window.backgroundColor = NSColor.clearColor;
   [window center];
   if ((self = [super initWithWindow:window])) {
     window.delegate = self;
@@ -9014,10 +9012,8 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   }
   blur.hidden = was;
   [root displayIfNeeded];
-  CGColorRef bg = win.backgroundColor.CGColor;
   return @{
-    @"opaque" : @(win.isOpaque),
-    @"clear" : @(bg && CGColorGetAlpha(bg) < 0.01),
+    @"opaque" : @(win.isOpaque),  // reported only: the blur shows through an opaque window too (probe, Dec 8)
     @"behind" : @(behind),
     @"material" : @(material),
     @"overlay" : @(MAX(0, overlay)),
