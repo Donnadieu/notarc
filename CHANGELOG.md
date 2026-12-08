@@ -3,7 +3,7 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
-## Unreleased
+## 0.30.13
 - A new window now has Arc's two tones: the empty page card is a lighter, greyer panel inset with rounded corners
   over the Space colour (measured against Omar's own Arc screenshot), in every Space colour.
 - The window frame is see-through like Arc's: the desktop shows faintly through the blurred sidebar and frame (the
