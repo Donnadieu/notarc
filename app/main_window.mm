@@ -510,7 +510,7 @@ static NSImage* ArcLibraryIcon() {
   static NSImage* icon;
   if (icon) return icon;
   NSImage* box = [[NSImage imageWithSystemSymbolName:@"archivebox.fill" accessibilityDescription:nil]
-      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium]];
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
   NSImage* spark = [[NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil]
       imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightBold]];
   NSSize bs = box.size, ss = spark.size;
@@ -530,6 +530,19 @@ static NSImage* ArcLibraryIcon() {
 // spans from the Library icon's centre to the "+" button's centre and lays its buttons out on every resize.
 static const CGFloat kSpaceDotPitch = 34, kSpaceDotPoint = 7, kSpaceDotEdge = 22;
 static const CGFloat kSpaceDotSpan = 273 - 17 - 31;  // the view's width at Arc's default sidebar width
+// A round dot, drawn rather than an SF Symbol: a symbol in a wide borderless button lost its bottom row of pixels.
+static NSImage* SpaceDotImage(CGFloat diameter) {
+  static NSMutableDictionary<NSNumber*, NSImage*>* cache = [NSMutableDictionary dictionary];
+  if (NSImage* hit = cache[@(diameter)]) return hit;
+  NSImage* dot = [NSImage imageWithSize:NSMakeSize(diameter + 2, diameter + 2) flipped:NO drawingHandler:^BOOL(NSRect) {
+    [NSColor.blackColor setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1, 1, diameter, diameter)] fill];
+    return YES;
+  }];
+  [dot setTemplate:YES];
+  cache[@(diameter)] = dot;
+  return dot;
+}
 @interface SpaceDotsView : NSView
 - (void)layoutDots;
 @end
@@ -555,8 +568,7 @@ static const CGFloat kSpaceDotSpan = 273 - 17 - 31;  // the view's width at Arc'
     NSButton* b = dots[i];
     BOOL current = [b.identifier isEqualToString:@"current"];
     if (b.image)
-      b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:round(kSpaceDotPoint * scale * 2) / 2
-                                                                              weight:NSFontWeightRegular];
+      b.image = SpaceDotImage(round(kSpaceDotPoint * scale * 2) / 2);
     else
       b.font = [NSFont systemFontOfSize:round((current ? 15 : 13) * scale)];
     b.frame = NSMakeRect(round(x0 + pitch * i - slot / 2), 0, round(slot), H);
@@ -8874,11 +8886,14 @@ static ArcItem* NewSection(NSString* title) {
       b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:sp.title]
                              target:self action:@selector(spaceIconClicked:)];
       b.contentTintColor = SpaceDotColor(current);
+      b.imagePosition = NSImageOnly;
+      b.imageScaling = NSImageScaleNone;  // SpaceDotsView sizes the symbol; the button is as wide as the dot's slot
     }
     b.bordered = NO;
     b.tag = (NSInteger)i++;
     b.toolTip = sp.title ?: @"Space";
     b.identifier = current ? @"current" : nil;
+    b.accessibilityLabel = sp.title ?: @"Space";
     [_spaceIcons addSubview:b];
   }
   // Arc hides the switcher when there's only one Space. SpaceDotsView spaces the dots for the sidebar's width.
