@@ -2745,6 +2745,7 @@ NSString* CleanLinkURL(NSString* url) {
   NSString* name = [(self.selfTestProfiles ? @"SelfTest Space " : @"Space ") stringByAppendingString:space.profileDirectory];
   NSString* path = [support stringByAppendingPathComponent:name];
   [[NSFileManager defaultManager] createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil];
+  ForgetChromeSessions(path);  // NotArc's own restore only: no Chrome windows of their own after a crash
   CefRequestContextSettings settings;
   CefString(&settings.cache_path) = path.UTF8String;
   settings.persist_session_cookies = true;  // session-only logins survive a restart (Arc does the same)

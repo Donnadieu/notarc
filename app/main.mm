@@ -8124,6 +8124,7 @@ int main(int argc, char* argv[]) {
                              .firstObject stringByAppendingPathComponent:@"NotArc"];
     NSString* cache = [support stringByAppendingPathComponent:selfTest ? @"SelfTestProfile" : @"Default"];
     [[NSFileManager defaultManager] createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
+    ForgetChromeSessions(cache);  // NotArc restores tabs itself (app/chrome_page.h)
     CefString(&settings.root_cache_path) = support.UTF8String;
     CefString(&settings.cache_path) = cache.UTF8String;
     // Keep session-only logins across restarts, as Arc and Chrome do with "continue where you left off".
