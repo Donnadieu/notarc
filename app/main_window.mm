@@ -158,8 +158,11 @@ static NSColor* ColorFromHex(NSString* hex) {
 }
 
 static const CGFloat kToolbarHeight = 38;
-// How much of the frame's blur the Space colour covers: Arc lets the desktop show slightly through its frame.
-static const float kDefaultThemeCover = 0.84f, kMaxThemeCover = 0.9f;
+// How much of the frame's blur the Space colour covers: Arc lets the desktop show through its frame. 0.30.13 covered
+// 84% (themes 90%) of the Sidebar material, whose own tint already hides 80% of the blur: ~3% of the desktop reached
+// the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
+// Space colour (~25% of the desktop), and at least 38% under a full-strength theme (SELFTEST-SEETHROUGH).
+static const float kDefaultThemeCover = 0.5f, kMaxThemeCover = 0.62f;
 static const CGFloat kCommandFieldSize = 20;  // Arc: 20 pt input (V63)
 static const CGFloat kSuggestionRow = 50;  // Arc: 50 pt rows (46 pt pill) under a 64 pt input row
 static const NSUInteger kMaxSuggestions = 8;
@@ -2137,6 +2140,8 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   window.titlebarAppearsTransparent = YES;
   window.titleVisibility = NSWindowTitleHidden;
   window.title = @"NotArc";
+  window.opaque = NO;  // the frame's blur shows what's behind the window; nothing opaque under it
+  window.backgroundColor = NSColor.clearColor;
   [window center];
   if ((self = [super initWithWindow:window])) {
     window.delegate = self;
@@ -2161,7 +2166,8 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   // desktop shows faintly through it (the theme tint leaves some of this blur visible, see applyTheme), also while the
   // window isn't the front one.
   NSVisualEffectView* frameView = [[NSVisualEffectView alloc] initWithFrame:bounds];
-  frameView.material = NSVisualEffectMaterialSidebar;
+  // FullScreenUI, not Sidebar: the Sidebar material's own tint hides 80% of the blur in dark mode (84% in light).
+  frameView.material = NSVisualEffectMaterialFullScreenUI;
   frameView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
   frameView.state = NSVisualEffectStateActive;
   frameView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
