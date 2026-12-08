@@ -112,6 +112,14 @@ static BOOL OpenLinksTestMode() {
   return [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"openlinks"];
 }
 
+// NOTARC_SELFTEST_ONLY=relaunch (scripts/test-relaunch.sh): quit with a few tabs open, start again, and the tabs come
+// back in ONE window (Omar, Dec 8 2026: "the tabs open like new windows"). The second run starts like a real launch:
+// no self-test tabs opened, saved windows restored.
+static BOOL RelaunchTestMode() {
+  return [NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"relaunch"];
+}
+static NSString* RelaunchTestURL(int n) { return [NSString stringWithFormat:@"https://relaunch.notarc.test/%d", n]; }
+
 // NOTARC_SELFTEST_SHARD=1 or 2: run one half of the self-test, so scripts/selftest.sh can run both halves side by side
 // and the suite stays under 3 minutes (Omar, Dec 2 2026). 1 = the timed checks; 2 = the late chain (call, capture,
 // PiP, thumbnails), Arc Max, filter lists, easel tools and the serial checks at the end, plus the session-restore marker
@@ -687,6 +695,10 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                             @"https://links-two.example/1", @"https://links-two.example/2" ])
       if (u.length) BrowserClient::SetTestResponse(u.UTF8String, "<!doctype html><title>link</title><body>link</body>");
   }
+  if (self.selfTest && RelaunchTestMode())  // both runs: the pages the relaunch check opens, then reopens (no network)
+    for (int n = 1; n <= 5; ++n)
+      BrowserClient::SetTestResponse(RelaunchTestURL(n).UTF8String,
+                                     [NSString stringWithFormat:@"<!doctype html><title>relaunch %d</title><body>%d", n, n].UTF8String);
   if (self.selfTest) {
     [[NSFileManager defaultManager] removeItemAtPath:self.window.linkRoutingPath error:nil];
     // Profiles the self-test makes ("NotArc Profile N") start fresh each run instead of piling up. Only
@@ -731,7 +743,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
   }
   [self.window showWindow:nil];
   [self.window createBrowsers];
-  if (!self.selfTest) [self.window restoreSavedWindows];  // windows open at the last quit (#39)
+  if (!self.selfTest || RelaunchTestMode()) [self.window restoreSavedWindows];  // windows open at the last quit (#39)
   self.linksAtLaunch = self.pendingURLs.count;
   // Links that started NotArc (opened from Mail, Slack...): after the saved windows are back, in the front one.
   for (NSString* url in self.pendingURLs)
@@ -757,7 +769,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         win.ignoresMouseEvents = YES;
       }
     }];
-    if (!OpenLinksTestMode()) [self.window openTabsForSelfTest:1];  // first tab of every Space, each in its own profile
+    if (!OpenLinksTestMode() && !RelaunchTestMode()) [self.window openTabsForSelfTest:1];  // first tab of every Space, each in its own profile
     if (self.visualPlan) {
       VisualShotsRun(self.window, self.visualPlan);
       return;
@@ -786,7 +798,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runEaselToolsSelfTest]; });
     }
-    if (self.selfTestReload) {
+    if (self.selfTestReload && RelaunchTestMode()) {
+      [self runRelaunchReportSelfTest:crashedLastTime];
+    } else if (self.selfTestReload) {
       // Phase 2 (run by scripts/test-session-restore.sh): report what came back, then quit cleanly.
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         MainWindowController* w = self.window;
@@ -1605,6 +1619,90 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
     done();
   });
   });  // dispatch_after (title bar relayout)
+}
+
+// Relaunch check (NOTARC_SELFTEST_ONLY=relaunch, scripts/test-relaunch.sh). Every window a person would see: visible,
+// top level (a page window attached inside a NotArc window doesn't count), normal level, not a panel.
+static NSArray<NSWindow*>* OnScreenTopLevelWindows(void) {
+  NSMutableArray<NSWindow*>* out = [NSMutableArray array];
+  for (NSWindow* win in NSApp.windows)
+    if (win.isVisible && !win.parentWindow && win.level == NSNormalWindowLevel && ![win isKindOfClass:NSPanel.class])
+      [out addObject:win];
+  return out;
+}
+
+// First run: 4 tabs in the focused Space (one pinned, the second one shown last), one tab in another Space, then a
+// real quit (Cmd+Q's path).
+- (void)runRelaunchSaveSelfTest {
+  MainWindowController* w = self.window;
+  ArcSpace* home = w.currentSpace;
+  ArcSpace* other = nil;
+  for (ArcSpace* s in w.spaces)
+    if (s != home) { other = s; break; }
+  if (other) {
+    [w switchToSpace:other];
+    [w openInNewTab:RelaunchTestURL(5)];
+    [w switchToSpace:home];
+  }
+  for (int n = 1; n <= 4; ++n) [w openInNewTab:RelaunchTestURL(n)];
+  ArcItem* (^find)(int) = ^ArcItem*(int n) {
+    for (ArcItem* t in home.allTabs)
+      if ([t.url isEqualToString:RelaunchTestURL(n)]) return t;
+    return (ArcItem*)nil;
+  };
+  if (find(1)) {
+    [w showItem:find(1)];
+    [w togglePin:nil];
+  }
+  if (find(2)) [w showItem:find(2)];  // the last active tab is not the newest one
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    [w saveSidebarNow];
+    NSUInteger tabs = 0;
+    for (int n = 1; n <= 4; ++n) tabs += find(n) != nil;
+    std::printf("SELFTEST-RELAUNCH-SAVED tabs=%lu live=%lu shown=%s otherSpace=%d windows=%lu\n", (unsigned long)tabs,
+                (unsigned long)w.liveTabCount, w.shownItem.url.UTF8String ?: "-", other != nil,
+                (unsigned long)OnScreenTopLevelWindows().count);
+    std::fflush(stdout);
+    // NOTARC_RELAUNCH_CRASH=1: stay open; scripts/test-relaunch.sh kills it (SIGKILL) like a crash or a force quit.
+    if (![NSProcessInfo.processInfo.environment[@"NOTARC_RELAUNCH_CRASH"] isEqualToString:@"1"]) [NSApp terminate:nil];
+  });
+}
+
+// Second run (a normal launch, or after a crash): one window, the 4 tabs in its sidebar, the last active one shown,
+// the pinned one still pinned, the other Space's tab still there and the same Space in front.
+- (void)runRelaunchReportSelfTest:(BOOL)crashed {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    MainWindowController* w = self.window;
+    ArcSpace* home = nil;
+    BOOL otherSpace = NO, pinned = NO;
+    NSUInteger tabs = 0;
+    for (ArcSpace* s in w.spaces)
+      for (ArcItem* t in s.allTabs) {
+        if (![t.url hasPrefix:@"https://relaunch.notarc.test/"]) continue;
+        if ([t.url isEqualToString:RelaunchTestURL(5)]) {
+          otherSpace = YES;
+          continue;
+        }
+        home = s;
+        ++tabs;
+        if ([t.url isEqualToString:RelaunchTestURL(1)] && [s.pinned.children containsObject:t]) pinned = YES;
+      }
+    NSArray<NSWindow*>* wins = OnScreenTopLevelWindows();
+    NSUInteger extra = 0;
+    for (NSWindow* x in wins)
+      if (x != w.window) ++extra;
+    std::printf("SELFTEST-RELAUNCH crashedLastTime=%d windows=%lu extraWindows=%lu tabs=%lu shown=%s pinned=%d otherSpace=%d "
+                "focused=%d live=%lu\n",
+                crashed, (unsigned long)wins.count, (unsigned long)extra, (unsigned long)tabs, w.shownItem.url.UTF8String ?: "-",
+                pinned, otherSpace, home != nil && w.currentSpace == home, (unsigned long)w.liveTabCount);
+    for (NSWindow* x in NSApp.windows)
+      std::printf("SELFTEST-RELAUNCH-DEBUG window=%s visible=%d parent=%d level=%ld main=%d frame=%s title=%s\n",
+                  NSStringFromClass(x.class).UTF8String, x.isVisible, x.parentWindow != nil, (long)x.level, x == w.window,
+                  NSStringFromRect(x.frame).UTF8String, x.title.UTF8String ?: "");
+    std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+    std::fflush(stdout);
+    [NSApp terminate:nil];
+  });
 }
 
 // The page fills its card exactly (Omar, Nov 11: a white bar above the page and a white border around Google's sign-in
@@ -3850,6 +3948,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 }
 
 - (void)runSelfTestActions {
+  if (RelaunchTestMode()) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self runRelaunchSaveSelfTest]; });
+    return;
+  }
   if (OpenLinksTestMode()) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       [self runOpenLinksDriverChecks:^{
