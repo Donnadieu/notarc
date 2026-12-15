@@ -530,12 +530,64 @@ static void RunJumpSelectionCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-MENUCMDS2: four more of Arc's menu commands. quote: Copy URL as Quote with "brown fox" selected copies
+// the page's address plus a text-fragment link to it (#:~:text=brown%20fox), on the test pasteboard; quoteEscape: the
+// fragment's own syntax characters are escaped; findSeed: Use Selection to Find takes the selection and Find opens
+// with it; separate: Separate Page from Split View leaves the page open as its own tab, shown, and the split gone;
+// share: Share… has the page's address to share (the menu itself isn't shown in a test run).
+static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://quote.example/",
+      "<html><head><title>quote</title></head><body><p id=x>The quick brown fox jumps</p></body></html>");
+  [w openInNewTab:@"https://quote.example/page#top"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(()=>{const n=document.getElementById('x').firstChild;const r=document.createRange();"
+             @"r.setStart(n,10);r.setEnd(n,19);getSelection().removeAllRanges();getSelection().addRange(r);"
+             @"document.title='sel|'+getSelection();})()"
+        inItem:t];
+    PollTitle(t, @"sel|", 10, ^(NSString*) {
+      [[w copyPasteboard] clearContents];
+      [NSApp sendAction:@selector(copyCurrentURLAsQuote:) to:w from:nil];
+      [NSApp sendAction:@selector(useSelectionToFind:) to:w from:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        NSString* copied = [[w copyPasteboard] stringForType:NSPasteboardTypeString];
+        BOOL quote = [copied isEqualToString:@"https://quote.example/page#:~:text=brown%20fox"];
+        BOOL quoteEscape = [QuoteLinkFor(@"https://a.example/", @"a-b, c&d") isEqualToString:@"https://a.example/#:~:text=a%2Db%2C%20c%26d"] &&
+                           [QuoteLinkFor(@"https://a.example/x", @"  ") isEqualToString:@"https://a.example/x"];
+        BOOL seeded = [[w findSeedForTest] isEqualToString:@"brown fox"];
+        BOOL share = [[w shareItems].firstObject isEqual:[NSURL URLWithString:@"https://quote.example/page#top"]];
+        // Separate: split the page with a second one, then separate the shown pane.
+        BrowserClient::SetTestResponse("https://quote2.example/", "<html><head><title>two</title></head><body>2</body></html>");
+        [w openInNewTab:@"https://quote2.example/page"];
+        ArcItem* two = [w shownItem];
+        [w showItem:t];
+        BOOL split = [w splitShownWithItem:two side:0];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          [w showItem:two];
+          BOOL wasSplit = [w splitGroupOfShown] != nil;
+          [NSApp sendAction:@selector(separatePageFromSplit:) to:w from:nil];
+          BOOL separate = split && wasSplit && [w shownItem] == two && [w splitGroupOfShown] == nil;
+          std::printf("SELFTEST-MENUCMDS2 quote=%d quoteEscape=%d findSeed=%d separate=%d share=%d\n", quote, quoteEscape,
+                      seeded, separate, share);
+          if (!quote || !seeded || !separate)
+            std::printf("SELFTEST-MENUCMDS2-DEBUG copied=%s seed=%s split=%d wasSplit=%d\n", copied.UTF8String ?: "-",
+                        [w findSeedForTest].UTF8String ?: "-", split, wasSplit);
+          std::fflush(stdout);
+          BrowserClient::SetTestResponse("https://quote.example/", "");
+          BrowserClient::SetTestResponse("https://quote2.example/", "");
+          done();
+        });
+      });
+    });
+  });
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, done); }); }); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, done); }); }); }); }); }); });
     });
     return YES;
   }
@@ -549,6 +601,12 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     [window openInNewTab:@"about:blank"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunSidebarFocusCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"menucmds2"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuCmds2Check(window, done);
     });
     return YES;
   }

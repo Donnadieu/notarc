@@ -39,6 +39,7 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 
 // Whether `window` should look active (its sidebar not dimmed): the app is active and the main or key window is it
 // or one of its child windows (a Chrome-style page).
+NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
 
 @interface MainWindowController : NSWindowController <NSWindowDelegate>
@@ -738,6 +739,12 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (IBAction)castPage:(id)sender;
 - (IBAction)toggleJavaScriptFromAppleEvents:(id)sender;
 - (IBAction)jumpToSelection:(id)sender;
+- (IBAction)separatePageFromSplit:(id)sender;
+- (IBAction)copyCurrentURLAsQuote:(id)sender;
+- (IBAction)useSelectionToFind:(id)sender;
+- (IBAction)sharePage:(id)sender;
+- (NSArray*)shareItems;
+- (NSString*)findSeedForTest;
 - (void)browser:(int)browserId pageFullscreen:(BOOL)on;
 - (BOOL)pageFullscreen;
 - (void)applyWindowActive;

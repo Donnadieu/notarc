@@ -2034,6 +2034,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
   NSSearchField* _findField;
+  NSString* _findSeed;  // Use Selection to Find's text, put in the Find field when it opens
   NSTextField* _findLabel;
   int _lastFindCount;
   NSMutableArray<ArcItem*>* _splitItems;  // panes of the active split, in order; nil when no split
@@ -6388,6 +6389,10 @@ static NSString* RelativeAgo(NSDate* d) {
   [_findBar setFrameOrigin:NSMakePoint(NSMaxX(card) - 360 - 10, NSMaxY(card) - 40 - 10)];
   [self.window addChildWindow:_findBar ordered:NSWindowAbove];
   [_findBar makeKeyAndOrderFront:nil];
+  if (_findSeed.length) {  // Use Selection to Find
+    _findField.stringValue = _findSeed;
+    _findSeed = nil;
+  }
   [_findBar makeFirstResponder:_findField];
 }
 - (IBAction)closeFindBar:(id)sender { [self hideFindBar]; }
@@ -6532,6 +6537,84 @@ static NSString* RelativeAgo(NSDate* d) {
   if (!url.length) return;
   [NSPasteboard.generalPasteboard clearContents];
   [NSPasteboard.generalPasteboard setString:url forType:NSPasteboardTypeString];
+}
+
+// The page's selected text (empty when there's none), read through DevTools so it works on any page.
+- (void)selectedTextOf:(ArcItem*)item done:(void (^)(NSString*))done {
+  if (!item.browserId) { done(@""); return; }
+  [self devtools:item method:@"Runtime.evaluate"
+          params:@{@"expression" : @"String(getSelection()||'').trim()", @"returnByValue" : @YES}
+            done:^(NSDictionary* r) {
+              id v = r[@"result"][@"value"];
+              done([v isKindOfClass:NSString.class] ? v : @"");
+            }];
+}
+
+// A link that opens the page scrolled to, and highlighting, the selected text (a text fragment, #:~:text=…). With
+// nothing selected it's the page's address. NOTE: Arc's "Copy URL as Quote" makes a quote link; its exact format
+// isn't known, so NotArc uses the web's standard text-fragment link.
+NSString* QuoteLinkFor(NSString* url, NSString* quote) {
+  if (!url.length) return nil;
+  NSString* base = [url componentsSeparatedByString:@"#"].firstObject;
+  NSString* q = [[quote componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]].count
+                    ? [[[quote componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                          filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
+                          componentsJoinedByString:@" "]
+                    : @"";
+  if (!q.length) return url;
+  NSMutableCharacterSet* ok = [NSCharacterSet.URLFragmentAllowedCharacterSet mutableCopy];
+  [ok removeCharactersInString:@"-,&#%"];  // text-fragment syntax characters must be escaped
+  return [NSString stringWithFormat:@"%@#:~:text=%@", base, [q stringByAddingPercentEncodingWithAllowedCharacters:ok]];
+}
+
+- (IBAction)copyCurrentURLAsQuote:(id)sender {
+  NSString* url = [self currentURL];
+  ArcItem* item = _shown;
+  if (!url.length || !item) return;
+  __weak MainWindowController* weakSelf = self;
+  [self selectedTextOf:item done:^(NSString* text) {
+    MainWindowController* me = weakSelf;
+    if (!me) return;
+    NSPasteboard* pb = [me copyPasteboard];
+    [pb clearContents];
+    [pb setString:QuoteLinkFor(url, text) forType:NSPasteboardTypeString];
+  }];
+}
+
+// Edit > Find > Use Selection to Find: the selected text becomes what Find looks for (and goes on the shared Find
+// pasteboard, as in every Mac app; never from a test run).
+- (IBAction)useSelectionToFind:(id)sender {
+  ArcItem* item = _shown;
+  if (!item) return;
+  __weak MainWindowController* weakSelf = self;
+  [self selectedTextOf:item done:^(NSString* text) {
+    MainWindowController* me = weakSelf;
+    if (!me || !text.length) return;
+    me->_findSeed = text;
+    if (me->_findField) me->_findField.stringValue = text;
+    if (!me.selfTestProfiles) {
+      NSPasteboard* find = [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
+      [find clearContents];
+      [find setString:text forType:NSPasteboardTypeString];
+    }
+  }];
+}
+- (NSString*)findSeedForTest { return _findSeed; }
+
+// File > Share…: macOS's share menu for the page (Mail, Messages, AirDrop, Notes…), under the toolbar's right end.
+- (NSArray*)shareItems {
+  NSString* url = [self currentURL];
+  NSURL* u = url.length ? [NSURL URLWithString:url] : nil;
+  return u ? @[ u ] : @[];
+}
+- (IBAction)sharePage:(id)sender {
+  NSArray* items = [self shareItems];
+  if (!items.count) { NSBeep(); return; }
+  NSSharingServicePicker* picker = [[NSSharingServicePicker alloc] initWithItems:items];
+  NSView* host = self.window.contentView;
+  NSRect at = NSMakeRect(NSMaxX(host.bounds) - 60, NSMaxY(host.bounds) - 40, 1, 1);
+  [picker showRelativeToRect:at ofView:host preferredEdge:NSRectEdgeMinY];
 }
 
 - (IBAction)copyCurrentURLAsMarkdown:(id)sender {
@@ -8241,6 +8324,14 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   NSUInteger index = ([_splitItems indexOfObject:_shown] + n - 1) % n;
   [self showItem:_splitItems[index]];
   if (auto b = [self currentBrowser]) b->GetHost()->SetFocus(true);
+}
+
+// View > Separate Page from Split View: the shown pane leaves the split and stays open as its own tab, shown.
+- (IBAction)separatePageFromSplit:(id)sender {
+  if (![_splitItems containsObject:_shown]) return;
+  ArcItem* page = _shown;
+  [self detachFromSplit:page keep:YES];
+  [self showItem:page];
 }
 
 // Arc: "Share Split View" copied an arc.net link to the whole split. Arc's link service is gone, so NotArc copies
@@ -13708,6 +13799,9 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     return [[self currentURL] hasPrefix:@"http"];
   if (mi.action == @selector(revealCurrentTabInSidebar:)) return _shown != nil;
   if (mi.action == @selector(savePageAs:)) return [self canRunChromeCommand:"IDC_SAVE_PAGE"];
+  if (mi.action == @selector(separatePageFromSplit:)) return [_splitItems containsObject:_shown];
+  if (mi.action == @selector(sharePage:) || mi.action == @selector(copyCurrentURLAsQuote:)) return [self currentURL].length > 0;
+  if (mi.action == @selector(useSelectionToFind:)) return _shown.browserId != 0;
   if (mi.action == @selector(openTaskManager:)) return [self canRunChromeCommand:"IDC_TASK_MANAGER"];
   if (mi.action == @selector(castPage:)) return [self canRunChromeCommand:"IDC_ROUTE_MEDIA"];
   if (mi.action == @selector(toggleJavaScriptFromAppleEvents:))

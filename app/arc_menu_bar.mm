@@ -69,7 +69,7 @@ New Easel | newEasel: | ⌃⇧E
 Close Window | performClose: | ⇧⌘W
 Archive Tab | closeTab: | ⌘W
 ---
-!Share…
+Share… | sharePage:
 Capture… | captureArea: | ⇧⌘2
 Capture Full Page | captureFullPage:
 Capture in Portrait Mode | capturePortrait:
@@ -85,7 +85,7 @@ Cut | cut: | ⌘X
 Copy | copy: | ⌘C
 Copy URL | copyCurrentURL: | ⇧⌘C
 Copy URL as Markdown | copyCurrentURLAsMarkdown: | ⌥⇧⌘C
-!Copy URL as Quote | ⌃⇧⌘C
+Copy URL as Quote | copyCurrentURLAsQuote: | ⌃⇧⌘C
 +copyCleanLink:
 +copyPageAsMarkdown:
 Paste | paste: | ⌘V
@@ -101,7 +101,7 @@ Find… | findInPage: | ⌘F
 !Find and Replace | ⌥⌘F
 Find Next | findNext: | ⌘G
 Find Previous | findPrevious: | ⇧⌘G
-!Use Selection to Find
+Use Selection to Find | useSelectionToFind:
 Jump to Selection | jumpToSelection: | ⌘J
 <
 > Spelling and Grammar
@@ -167,7 +167,7 @@ Clear Cache and Refresh | clearCacheAndRefresh:
 ---
 Add Split View | addVerticalSplit: | ⌃⇧=
 Close this Split Pane | closeSplitPane: | ⌃⇧-
-!Separate Page from Split View
+Separate Page from Split View | separatePageFromSplit:
 Expand Current Split | toggleMaximizePane:
 +addHorizontalSplit:
 +addLeftSplit:

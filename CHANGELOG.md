@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Four more of Arc's menu commands: File > Share… (macOS's share menu), Edit > Copy URL as Quote (Ctrl+Shift+Cmd+C:
+  a link that opens the page at the selected text), Edit > Find > Use Selection to Find, and View > Separate Page from
+  Split View (the page stays open as its own tab). 107 of Arc's 123 commands. New check: MENUCMDS2.
 - More of Arc's menu commands: Save Page As (Shift+Cmd+S), Jump to Selection (Cmd+J), Cast, Inspect Elements
   (Opt+Cmd+C), JavaScript Console (Opt+Cmd+J), Allow JavaScript from Apple Events and Open Task Manager. They're
   Chromium's own and need Chrome-style pages; without them the developer commands open Developer Tools. 103 of Arc's
