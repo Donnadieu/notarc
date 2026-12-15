@@ -14916,6 +14916,11 @@ static BOOL LibraryIsMediaFile(NSString* path) {
   if (!self.selfTestProfiles) [w showCommandBarForNewTab:YES];
 }
 
+// File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window, without the Command Bar New Window opens with.
+- (IBAction)newBlankWindow:(id)sender {
+  [self openNewWindowShowing:nil];
+}
+
 - (void)menuMoveToNewWindow:(NSMenuItem*)sender {
   ArcItem* item = sender.representedObject;
   if (item.url.length) [self openNewWindowShowing:item];

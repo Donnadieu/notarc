@@ -10,6 +10,7 @@
 #import "app/settings.h"
 #import "app/shortcuts.h"
 #import "app/welcome.h"
+#import "app/note_editor.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -213,7 +214,10 @@ static void FlattenMenu(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* 
   [menu update];  // validation can retitle items (AppKit does for full screen); read what a person would see
   for (NSMenuItem* it in menu.itemArray) {
     if (it.isHidden || it.isAlternate) continue;
-    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : it.title];
+    // AppKit retitles the full-screen item Enter or Exit Full Screen once it has been shown or validated (Arc's
+    // too); the list names it as Arc's menu file does.
+    NSString* t = it.action == @selector(toggleFullScreen:) ? @"Enter/Exit Full Screen" : it.title;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : t];
     [out addObject:@[ p, MenuKeys(it) ]];
     if (it.submenu && ![it.title isEqualToString:@"Services"]) FlattenMenu(it.submenu, p, out);
   }
@@ -606,6 +610,73 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-FINDREPLACE: Edit > Find > Find and Replace (Opt+Cmd+F), as in Arc (arc_performFindPanelAction:), in a
+// note: the find bar opens with its replace field. item: the item is there with Arc's keys and asks for the replace
+// interface; enabled: a note's page takes it; bar: choosing it shows the find bar over the note.
+static void RunFindReplaceCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Edit/Find/Find and Replace");
+  BOOL keys = [it.keyEquivalent isEqualToString:@"f"] &&
+              (it.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+                  (NSEventModifierFlagOption | NSEventModifierFlagCommand);
+  BOOL item = it && keys && it.action == @selector(performFindPanelAction:) &&
+              it.tag == NSTextFinderActionShowReplaceInterface;
+  NSWindow* scratch = [[NSWindow alloc] initWithContentRect:NSMakeRect(-3000, -3000, 600, 400)
+                                                  styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+  scratch.releasedWhenClosed = NO;
+  scratch.alphaValue = 0.01;
+  NoteEditorView* ed = [[NoteEditorView alloc] initWithFrame:scratch.contentView.bounds];
+  ed.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [scratch.contentView addSubview:ed];
+  [scratch orderBack:nil];
+  NoteTextView* tv = ed.textView;
+  [tv.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:@"Groceries\ncat food, cat toy, cat bed"]];
+  [scratch makeFirstResponder:tv];
+  BOOL enabled = item && [tv validateUserInterfaceItem:it];
+  if (item) [tv performFindPanelAction:it];
+  NSScrollView* sv = tv.enclosingScrollView;
+  BOOL bar = sv.isFindBarVisible;
+  [scratch orderOut:nil];
+  [ed removeFromSuperview];
+  [scratch close];
+  std::printf("SELFTEST-FINDREPLACE item=%d enabled=%d bar=%d\n", item, enabled, bar);
+  std::fflush(stdout);
+  done();
+}
+
+// SELFTEST-BLANKWINDOW: File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window without the Command Bar
+// (File > New Window opens one with it). item: the item is there with Arc's keys and can be chosen; opened: it opens
+// one more window; noBar: that window shows no Command Bar; closed: closing it leaves the windows as they were.
+static void RunBlankWindowCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"File/Blank Window");
+  BOOL keys = [it.keyEquivalent isEqualToString:@"n"] &&
+              (it.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+                  (NSEventModifierFlagControl | NSEventModifierFlagCommand);
+  // The window's own command (a test window is never key, so it's sent to the window as the key one would be).
+  BOOL item = it && keys && it.action && [w respondsToSelector:it.action];
+  NSUInteger before = [MainWindowController openWindowCount];
+  NSWindow* front = nil;
+  if (item) {
+    NSSet* had = [NSSet setWithArray:NSApp.windows];
+    [NSApp sendAction:it.action to:w from:it];
+    for (NSWindow* x in NSApp.windows)
+      if (![had containsObject:x] && [x.delegate isKindOfClass:MainWindowController.class]) front = x;
+  }
+  MainWindowController* nw = (MainWindowController*)front.delegate;
+  BOOL opened = [MainWindowController openWindowCount] == before + 1 && nw;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    BOOL noBar = opened && !nw.commandBarWindow.isVisible;
+    [front close];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      BOOL closed = [MainWindowController openWindowCount] == before;
+      std::printf("SELFTEST-BLANKWINDOW item=%d opened=%d noBar=%d closed=%d\n", item, opened, noBar, closed);
+      std::fflush(stdout);
+      done();
+    });
+  });
+}
+
 // SELFTEST-GETTINGSTARTED: Help > Getting Started shows the welcome again, as Arc's does (its action is
 // showWelcomeToArc:). item: the menu item is there and can be chosen; shown: choosing it puts the welcome over the
 // window; closes: going through the welcome takes it away again; kept: the window's tabs are still there.
@@ -842,13 +913,25 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"findreplace"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunFindReplaceCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"blankwindow"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunBlankWindowCheck(window, done);
     });
     return YES;
   }

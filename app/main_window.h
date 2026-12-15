@@ -261,6 +261,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (IBAction)newIncognitoWindow:(id)sender;
 // Multiple windows (#39): one shared sidebar; each window has its own Space and tab.
 - (IBAction)newWindow:(id)sender;
+- (IBAction)newBlankWindow:(id)sender;  // File > Blank Window: a new window without the Command Bar
 - (MainWindowController*)openNewWindowShowing:(ArcItem*)item;  // nil = the current Space's last tab
 - (void)moveItemToMainWindow:(ArcItem*)item;
 + (NSUInteger)openWindowCount;

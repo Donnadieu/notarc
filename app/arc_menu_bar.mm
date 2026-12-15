@@ -42,7 +42,7 @@ Quit NotArc | terminate: | ⌘Q
 # File
 New Tab… | newTab: | ⌘T
 New Window | newWindow: | ⌘N
-!Blank Window | ⌃⌘N
+Blank Window | newBlankWindow: | ⌃⌘N
 New Incognito Window | newIncognitoWindow: | ⇧⌘N
 New Little Window | newLittleWindow: | ⌥⌘N
 Restore Last Closed Tab | reopenLastArchived: | ⇧⌘T
@@ -98,7 +98,7 @@ Select All | selectAll: | ⌘A
 ---
 > Find
 Find… | findInPage: | ⌘F
-!Find and Replace | ⌥⌘F
+Find and Replace | performFindPanelAction:#12 | ⌥⌘F
 Find Next | findNext: | ⌘G
 Find Previous | findPrevious: | ⇧⌘G
 Use Selection to Find | useSelectionToFind:
