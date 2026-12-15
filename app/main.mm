@@ -63,6 +63,7 @@
 #import "app/password_store.h"
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
+#include "include/cef_command_line.h"
 #include "include/wrapper/cef_library_loader.h"
 
 // CEF requires the NSApplication subclass to implement CefAppProtocol.
@@ -1696,6 +1697,142 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
 }
 #pragma clang diagnostic pop
 
+// Reads a page's text (document.body.innerText) back on the main thread.
+class SelfTestTextVisitor : public CefStringVisitor {
+ public:
+  explicit SelfTestTextVisitor(void (^then)(NSString*)) : then_(then) {}
+  void Visit(const CefString& s) override {
+    NSString* text = [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
+    void (^then)(NSString*) = then_;
+    dispatch_async(dispatch_get_main_queue(), ^{ then(text); });
+  }
+
+ private:
+  void (^then_)(NSString*);
+  IMPLEMENT_REFCOUNTING(SelfTestTextVisitor);
+};
+
+// A press and drag inside a page as the window would deliver it: to the deepest view of `root` under the point, in steps.
+// Points are from the top left of `root`. Returns the class of the view that got the events.
+static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
+  NSWindow* win = root.window;
+  if (!win) return @"none";
+  NSRect b = root.bounds;
+  auto inWindow = [&](NSPoint p) {
+    return [root convertPoint:NSMakePoint(NSMinX(b) + p.x, root.isFlipped ? NSMinY(b) + p.y : NSMaxY(b) - p.y) toView:nil];
+  };
+  NSPoint start = inWindow(from);
+  NSView* hit = [root hitTest:root.superview ? [root.superview convertPoint:start fromView:nil] : start];
+  if (!hit) return @"nil";
+  auto event = [&](NSEventType type, NSPoint p) {
+    return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+  };
+  [hit mouseDown:event(NSEventTypeLeftMouseDown, start)];
+  for (int i = 1; i <= 8; ++i) {
+    NSPoint p = NSMakePoint(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8);
+    [hit mouseDragged:event(NSEventTypeLeftMouseDragged, inWindow(p))];
+  }
+  [hit mouseUp:event(NSEventTypeLeftMouseUp, inWindow(to))];
+  return NSStringFromClass(hit.class);
+}
+
+// The page stays part of the window (Omar, Dec 15 2026: pressing and dragging on a GitHub page pulled the page out of
+// NotArc as a loose window). A Chrome-style page is its own borderless window attached over the card, and Chromium
+// turns a press on its frame into a window drag whenever that window is movable. Checks, on a Chrome-style page in
+// either page mode (the shown tab's with Chrome-style pages, else one made over the card): it can't be moved on its
+// own, a move that happens anyway (a drag the window server ran) puts it straight back over the card, it follows the
+// NotArc window when that moves, and NotArc's own window can still be moved. Then a press and drag on the page's text
+// selects text (what a drag in a page does) without moving anything.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-retain-cycles"
+- (void)runPageLockSelfTest:(void (^)(void))done {
+  MainWindowController* w = self.window;
+  NSWindow* win = w.window;
+  static NSString* const kURL = @"https://pagelock.notarc.test/";
+  BrowserClient::SetTestResponse(kURL.UTF8String,
+      "<!doctype html><title>lock</title><style>html,body{margin:0;background:#fff;font:40px sans-serif}"
+      "p{margin:40px 40px;white-space:nowrap}</style><p id=t>Select this text by dragging over it</p><p id=n>sel:0</p>"
+      "<script>document.onselectionchange=()=>{n.textContent='sel:'+getSelection().toString().length}</script>");
+  [w openInNewTab:kURL];
+  ArcItem* t = w.shownItem;
+  ChromePageHost* own = [w chromePageOfShownForTest];
+  ChromePageHost* made = own ? nil : [w makeChromePageInCardForTest:kURL];
+  ChromePageHost* host = own ?: made;
+  NSRect startFrame = win.frame;
+  __block NSMutableArray<NSString*>* debug = [NSMutableArray array];
+  NSRect (^want)(void) = ^NSRect {
+    NSView* p = host.placeholder;
+    return p.window ? [p.window convertRectToScreen:[p convertRect:p.bounds toView:nil]] : NSZeroRect;
+  };
+  BOOL (^onCard)(void) = ^BOOL {
+    NSWindow* page = host.pageWindow;
+    return page && page.parentWindow == win && NSEqualRects(page.frame, want());
+  };
+  void (^finish)(BOOL, BOOL, BOOL, BOOL, BOOL, BOOL, BOOL) = ^(BOOL made1, BOOL attached, BOOL locked, BOOL snapsBack,
+                                                             BOOL follows, BOOL selects, BOOL stayed) {
+    if (!NSEqualRects(win.frame, startFrame)) [win setFrame:startFrame display:YES];
+    [made close];
+    if (t && w.shownItem == t) [w closeCurrentTab];
+    BrowserClient::SetTestResponse(kURL.UTF8String, "");
+    std::printf("SELFTEST-PAGELOCK pageWindow=%d attached=%d notMovable=%d snapsBack=%d followsWindow=%d windowMovable=%d "
+                "selectsText=%d pageStayed=%d\n", made1, attached, locked, snapsBack, follows, (int)win.movable, selects, stayed);
+    for (NSString* d in debug) std::printf("SELFTEST-PAGELOCK-DEBUG %s\n", d.UTF8String);
+    std::fflush(stdout);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(); });
+  };
+  WaitUntil(^{ return (BOOL)(t && [t.liveTitle isEqual:@"lock"] && !t.loading && onCard()); }, 15, ^{
+    NSWindow* page = host.pageWindow;
+    BOOL attached = onCard();
+    BOOL locked = page && !page.movable && !page.movableByWindowBackground;
+    [debug addObject:[NSString stringWithFormat:@"chrome=%d page=%@ frame=%@ want=%@ movable=%d bg=%d", own != nil,
+                                                NSStringFromClass(page.class), NSStringFromRect(page.frame),
+                                                NSStringFromRect(want()), page.movable, page.movableByWindowBackground]];
+    // A drag that got through anyway: the page window moved on its own, off the card.
+    NSPoint o = page.frame.origin;
+    [page setFrameOrigin:NSMakePoint(o.x + 150, o.y - 90)];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 3), dispatch_get_main_queue(), ^{
+      BOOL snapsBack = onCard();
+      [debug addObject:[NSString stringWithFormat:@"after-move frame=%@ want=%@ parent=%d", NSStringFromRect(page.frame),
+                                                  NSStringFromRect(want()), page.parentWindow == win]];
+      // Moving NotArc's window (its top bar) takes the page along.
+      [win setFrameOrigin:NSMakePoint(NSMinX(startFrame) + 37, NSMinY(startFrame) + 23)];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 3), dispatch_get_main_queue(), ^{
+        BOOL follows = onCard() && !NSEqualRects(win.frame, startFrame);
+        [win setFrame:startFrame display:YES];
+        // A press and drag on the page's text selects it, and the page stays where it is.
+        if (own && w.shownItem != t) [w showItem:t];
+        NSRect before = page.frame;
+        NSString* got = SelfTestDragInPage(page.contentView, NSMakePoint(50, 65), NSMakePoint(420, 68));
+        __block NSString* text = @"";
+        __block int reads = 0;
+        __block void (^read)(void) = ^{
+          CefRefPtr<CefBrowser> b = host.browser;
+          ++reads;
+          if (b) b->GetMainFrame()->GetText(new SelfTestTextVisitor(^(NSString* s) { text = s; }));
+          else text = @"(no browser)";
+        };
+        read();
+        WaitUntil(^{
+          if ([text containsString:@"sel:"] && ![text containsString:@"sel:0"]) return YES;
+          read();
+          return NO;
+        }, 3, ^{
+          NSRange r = [text rangeOfString:@"sel:"];
+          BOOL selects = r.location != NSNotFound && [text substringFromIndex:NSMaxRange(r)].integerValue >= 5;
+          BOOL stayed = NSEqualRects(before, page.frame) && onCard();
+          [debug addObject:[NSString stringWithFormat:@"select hit=%@ text=%@ reads=%d before=%@ after=%@", got,
+                                                      [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "], reads,
+                                                      NSStringFromRect(before), NSStringFromRect(page.frame)]];
+          read = nil;
+          finish(page != nil, attached, locked, snapsBack, follows, selects, stayed);
+        });
+      });
+    });
+  });
+}
+#pragma clang diagnostic pop
+
 // Floating video and mini player (V75-V80), on a local page (no network) that plays a short video with
 // media-session metadata. The float is Chromium's real picture-in-picture window, kept 1% opaque like every test window.
 - (void)runFloatingVideoSelfTest:(void (^)(void))done {
@@ -2555,8 +2692,8 @@ static NSString* WindowButtonsLook(NSWindow* win, BOOL* system, BOOL* placed, BO
 // macOS hasn't been asked yet, and Allow on that second one crashed Chromium. Each case prints its line before the next
 // starts, so a crash shows up as the missing line (and a short log).
 // Modes: default = fake camera + mic (--use-fake-device-for-media-stream, which also makes Chromium treat the macOS
-// permission as given); NOTARC_REAL_MEDIA_STATUS=1 = no fake devices, so Chromium reads this Mac's real camera status
-// for this build (an ad-hoc build has none: "not asked yet"), and every device request is refused so nothing opens;
+// permission as given); NOTARC_REAL_MEDIA_STATUS=1 = every device request is refused (test runs always use fake
+// devices since Dec 15 2026, so this no longer reads the Mac's real camera status);
 // NOTARC_FAKE_MEDIA_UI=1 = Chromium answers media requests itself (--use-fake-ui-for-media-stream), plus screen sharing.
 - (void)runMediaPermissionSelfTest:(void (^)(void))done {
   MainWindowController* w = self.window;
@@ -3286,7 +3423,8 @@ static int StartLoopbackPongServer(void) {
 }
 #pragma clang diagnostic pop
 
-// Manual check with real devices (NOTARC_SELFTEST_ONLY=realmedia NOTARC_REAL_DEVICES=1, never in the suite): permission
+// Manual check (NOTARC_SELFTEST_ONLY=realmedia NOTARC_REAL_DEVICES=1, never in the suite; since Dec 15 2026 test runs
+// always use fake devices, so it no longer opens the Mac's real camera or microphone): permission
 // state, device lists, levels and frame sizes across repeat requests and reloads. NOTARC_PROBE_CODECS=1 lists codecs.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-retain-cycles"
@@ -3461,7 +3599,7 @@ static int StartLoopbackPongServer(void) {
   // With three parts (NOTARC_SELFTEST_SHARDS=3, CI) the third runs Favorites to site permissions (about 65 s) and the
   // second, after its late checks, media permissions to page fit (about 45 s); otherwise all of it, in this order.
   int part = SelfTestShards() >= 3 ? SelfTestShard() : 0;
-  void (^media)(void) = ^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:done]; }]; }]; }]; }]; }]; }]; };
+  void (^media)(void) = ^{ [self runMediaPermissionSelfTest:^{ [self runMediaRepeatSelfTest:^{ [self runSettingsWindowSelfTest:^{ [self runVideoCodecsSelfTest:^{ [self runMeetReadySelfTest:^{ [self runSignInAppsSelfTest:^{ [self runPageFitSelfTest:^{ [self runPageLockSelfTest:done]; }]; }]; }]; }]; }]; }]; }]; };
   if (part == 2) { media(); return; }
   [self runFavoritesDragSelfTest:^{ [self runFavoriteGlowSelfTest:^{ [self runFloatingVideoSelfTest:^{ [self runSidebarResizeSelfTest:^{ [self runSpaceDotsSelfTest:^{ [self runSidebarToggleSelfTest:^{ [self runSitePermissionSelfTest:^{ if (part == 3) done(); else media(); }]; }]; }]; }]; }]; }]; }];
 }
@@ -4027,6 +4165,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"spacedots"]) {  // quick local loop
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       [self runSpaceDotsSelfTest:^{
+        std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+        std::fflush(stdout);
+        [self.window closeAllBrowsers];
+      }];
+    });
+    return;
+  }
+  if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"pagelock"]) {  // quick local loop
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      [self runPageLockSelfTest:^{
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
         std::fflush(stdout);
         [self.window closeAllBrowsers];
@@ -5594,8 +5742,14 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 BOOL resumed = m.mediaPlaying;
                 [w togglePlayItem:m];
-                std::printf("SELFTEST-MEDIA playing=%d barHiddenOnSameTab=%d bar=%d mute=%d unmuted=%d paused=%d resumed=%d\n",
-                            playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed);
+                // Test runs never reach the speakers (silent: --mute-audio; "playing" above is the page's own state) or
+                // the real camera and microphone (fakeMedia: --use-fake-device-for-media-stream).
+                CefRefPtr<CefCommandLine> cl = CefCommandLine::GetGlobalCommandLine();
+                BOOL silent = cl->HasSwitch("mute-audio");
+                BOOL fakeMedia = cl->HasSwitch("use-fake-device-for-media-stream");
+                std::printf("SELFTEST-MEDIA playing=%d barHiddenOnSameTab=%d bar=%d mute=%d unmuted=%d paused=%d resumed=%d "
+                            "silent=%d fakeMedia=%d\n", playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed,
+                            silent, fakeMedia);
               });
             });
           }
@@ -8067,6 +8221,9 @@ int main(int argc, char* argv[]) {
   static char noTimerThrottle[] = "--disable-background-timer-throttling";
   static char noMacOcclusion[] = "--disable-features=MacWebContentsOcclusion";  // pages in hidden test windows stay "visible"
   static char fakeMediaUI[] = "--use-fake-ui-for-media-stream";
+  // Test runs are silent (Omar, Dec 15 2026: the media checks played into his headphones). Pages still play and report
+  // playing; nothing reaches the speakers.
+  static char muteAudio[] = "--mute-audio";
   // Chromium's <usermedia> and <geolocation> buttons (Google Meet's "Use camera and microphone") need a macOS step that
   // only Chrome's own prompt UI can do: through CEF, Chromium shows the already granted request again, an Allow on it
   // crashed Chromium (Omar, Nov 13), and the button then waits forever for macOS. Pages fall back to getUserMedia and
@@ -8078,14 +8235,19 @@ int main(int argc, char* argv[]) {
     if (std::string(argv[i]) == "--selftest" || std::string(argv[i]) == "--selftest-reload" ||
         std::string(argv[i]).rfind("--sidebar-snapshot=", 0) == 0 || std::string(argv[i]).rfind("--visual-shots=", 0) == 0) {
       args.push_back(mockKeychain);
+      args.push_back(muteAudio);
       args.push_back(autoplay);
-      if (!getenv("NOTARC_REAL_MEDIA_STATUS") && !getenv("NOTARC_REAL_DEVICES")) args.push_back(fakeDevices);  // media test: the Mac's own camera status
+      // Never the Mac's real camera, microphone or speakers in a test run (Omar, Dec 15 2026: a test used his real
+      // microphone): fake devices and muted output, always, with no switch to turn them off. Chromium's fake answer to
+      // device requests (--use-fake-ui-for-media-stream) stays opt-in: it skips NotArc's own permission card, which a
+      // dozen checks test, and fake devices already keep every request off the real ones.
+      args.push_back(fakeDevices);
+      if (getenv("NOTARC_FAKE_MEDIA_UI")) args.push_back(fakeMediaUI);
       args.push_back(noOcclusion);
       args.push_back(noBackground);
       args.push_back(noMediaSuspend);
       args.push_back(noTimerThrottle);
       args.push_back(noMacOcclusion);
-      if (getenv("NOTARC_FAKE_MEDIA_UI")) args.push_back(fakeMediaUI);  // media test: Chromium answers media requests itself
       break;
     }
   // Chrome-style pages (#66) load the extensions copied from Arc. Chromium keeps only the last --disable-features,

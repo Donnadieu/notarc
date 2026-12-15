@@ -89,6 +89,7 @@ class PageWindowDelegate : public CefWindowDelegate {
   ChromePagePlaceholder* _placeholder;
   NSWindow* _attachedTo;
   id _moveObserver;
+  id _pageMoveObserver;
 }
 
 - (instancetype)initWithClient:(CefRefPtr<CefClient>)client
@@ -112,6 +113,19 @@ class PageWindowDelegate : public CefWindowDelegate {
   w.backgroundColor = NSColor.clearColor;
   w.hasShadow = NO;
   w.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
+  // The page is part of the NotArc window, never a window of its own (Omar, Dec 15 2026: a press and drag on a page
+  // pulled it out of NotArc as a loose window). Chromium turns a press that reaches a page window's frame into a
+  // window drag whenever that window is movable (NativeWidgetMacNSWindowTitledFrame), so it isn't; a move that
+  // happens anyway puts it straight back on the card. NotArc's own window still moves, and takes its pages along.
+  w.movable = NO;
+  w.movableByWindowBackground = NO;
+  if (w) {
+    __weak ChromePageHost* weakSelf = self;
+    _pageMoveObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification
+                                                                        object:w
+                                                                         queue:nil
+                                                                    usingBlock:^(NSNotification*) { [weakSelf pageWindowMoved]; }];
+  }
   [self syncFrame];
   return self;
 }
@@ -126,6 +140,11 @@ class PageWindowDelegate : public CefWindowDelegate {
 }
 
 - (CefRefPtr<CefBrowser>)browser { return _view ? _view->GetBrowser() : nullptr; }
+
+- (void)pageWindowMoved {
+  NSWindow* page = [self pageWindow];
+  if (page.parentWindow && !NSEqualRects(page.frame, [self screenRect])) [self syncFrame];
+}
 
 - (NSRect)screenRect {
   NSWindow* main = _placeholder.window;
@@ -156,6 +175,7 @@ class PageWindowDelegate : public CefWindowDelegate {
     [page orderOut:nil];
     return;
   }
+  if (page.movable) page.movable = NO;
   [page setFrame:[self screenRect] display:YES];
   if (page.parentWindow != main) [main addChildWindow:page ordered:NSWindowAbove];
   // The page card's corners: the card's own radius, square when the card is (sidebar hidden, focus mode); a rounded
@@ -171,6 +191,8 @@ class PageWindowDelegate : public CefWindowDelegate {
 - (void)close {
   if (_moveObserver) [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
   _moveObserver = nil;
+  if (_pageMoveObserver) [NSNotificationCenter.defaultCenter removeObserver:_pageMoveObserver];
+  _pageMoveObserver = nil;
   NSWindow* page = [self pageWindow];
   if (page.parentWindow) [page.parentWindow removeChildWindow:page];
   CefRefPtr<CefBrowser> b = [self browser];
@@ -184,5 +206,6 @@ class PageWindowDelegate : public CefWindowDelegate {
 
 - (void)dealloc {
   if (_moveObserver) [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
+  if (_pageMoveObserver) [NSNotificationCenter.defaultCenter removeObserver:_pageMoveObserver];
 }
 @end

@@ -3,6 +3,12 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.15
+- A page can no longer be dragged out of the window (Omar, Dec 15: pressing and dragging on a GitHub page pulled the
+  page loose from NotArc). With Chrome-style pages each page is its own window held over the page card, and it could
+  be moved on its own. Now it can't, and if anything moves it, it goes straight back. A press and drag in a page
+  selects text as before, and moving NotArc's window by its top bar moves the sidebar and the page together.
+
 ## 0.30.14
 - The window frame is really see-through now (Omar, Dec 8: 0.30.13 showed no desktop through it). In 0.30.13 the
   sidebar's blur material already hid 80% of the desktop and the Space colour covered 84% of the rest, so about 3%

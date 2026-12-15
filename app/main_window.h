@@ -20,6 +20,7 @@ NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a 
 @class NoteEditorView;
 @class EaselObject;
 @class ExtensionPopup;
+@class ChromePageHost;
 @class NotArcExtension;
 @class ArcExtensionCopy;
 NSInteger UnreadCountFromTitle(NSString* title);
@@ -479,6 +480,10 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (CGFloat)pageCardRadius;
 - (NSString*)pageCardEdgeStyle;  // tests: border alpha and shadow opacity of the page card (#122)
 - (NSString*)pageFitState;       // tests: "edge=1 page=1 window=1 glow=1 card=WxH chrome=0|1 | debug"
+// Tests (PAGELOCK): the shown tab's Chrome-style page (nil with plain pages), and a Chrome-style page made over the
+// card like a tab's, so the check covers Chrome-style pages in either page mode. Close it with -close.
+- (ChromePageHost*)chromePageOfShownForTest;
+- (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url;
 - (NSString*)sidebarAddressText;   // tests: the site shown in the sidebar address pill
 // Developer Mode (#68, per site): View > Turn On/Off Developer Mode for This Site, Site Settings, and the reset.
 - (IBAction)toggleDeveloperMode:(id)sender;
