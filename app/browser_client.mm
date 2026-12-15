@@ -56,10 +56,33 @@ void BrowserClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   if (--open_browsers_ == 0 && quit_when_empty_) CefQuitMessageLoop();
 }
 
+namespace {
+// The browser's brand list, as Arc's: Chrome's ("Google Chrome" next to "Chromium"). Plain CEF names only Chromium
+// in its client hints (Sec-CH-UA and the full-version list), and Google's own sites give a browser they don't know
+// a reduced app (Omar, Dec 15: no emoji in Google Meet's reactions, chat and captions). The page's
+// navigator.userAgentData gets the same list from the renderer (process_helper.cc).
+std::string WithChromeBrand(const std::string& hints) {
+  if (hints.empty() || hints.find("\"Google Chrome\"") != std::string::npos) return hints;
+  static const std::string kChromium = "\"Chromium\";v=\"";
+  size_t at = hints.find(kChromium);
+  if (at == std::string::npos) return hints;
+  size_t from = at + kChromium.size(), to = hints.find('"', from);
+  if (to == std::string::npos) return hints;
+  return hints + ", \"Google Chrome\";v=\"" + hints.substr(from, to - from) + "\"";
+}
+void AddChromeBrand(CefRefPtr<CefRequest> request) {
+  for (const char* name : {"Sec-CH-UA", "Sec-CH-UA-Full-Version-List"}) {
+    std::string now = request->GetHeaderByName(name).ToString(), want = WithChromeBrand(now);
+    if (want != now) request->SetHeaderByName(name, want, true);
+  }
+}
+}  // namespace
+
 CefResourceRequestHandler::ReturnValue BrowserClient::OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
                                                                              CefRefPtr<CefFrame> frame,
                                                                              CefRefPtr<CefRequest> request,
                                                                              CefRefPtr<CefCallback> callback) {
+  AddChromeBrand(request);
   if (!content_blocker::Enabled()) return RV_CONTINUE;
   bool main_frame = request->GetResourceType() == RT_MAIN_FRAME;
   std::string page = request->GetFirstPartyForCookies().ToString();
@@ -83,7 +106,13 @@ CefResourceRequestHandler::ReturnValue BrowserClient::OnBeforeResourceLoad(CefRe
 namespace {
 std::mutex g_test_responses_lock;
 std::map<std::string, std::string>* g_test_responses = nullptr;  // url prefix -> html (self-tests only)
+std::string* g_last_test_hints = nullptr;
 }  // namespace
+
+std::string BrowserClient::LastTestClientHints() {
+  std::lock_guard<std::mutex> lock(g_test_responses_lock);
+  return g_last_test_hints ? *g_last_test_hints : "";
+}
 
 void BrowserClient::SetTestResponse(const std::string& url_prefix, const std::string& html) {
   std::lock_guard<std::mutex> lock(g_test_responses_lock);
@@ -102,6 +131,8 @@ CefRefPtr<CefResourceHandler> BrowserClient::GetResourceHandler(CefRefPtr<CefBro
     for (auto& [prefix, html] : *g_test_responses)
       if (url.rfind(prefix, 0) == 0) {
         body = html;
+        if (!g_last_test_hints) g_last_test_hints = new std::string();
+        *g_last_test_hints = request->GetHeaderByName("Sec-CH-UA").ToString();
         auto ends = [&](const char* ext) {
           size_t n = strlen(ext);
           return prefix.size() >= n && prefix.compare(prefix.size() - n, n, ext) == 0;

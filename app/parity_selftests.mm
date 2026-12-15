@@ -395,7 +395,9 @@ static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSStr
 // has real glyphs (not the missing-glyph box); color: an emoji drawn on a canvas is in colour (Apple Color Emoji);
 // anim: a CSS-animated reaction bubble moves; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
 // loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
-// normal Chrome one. webp and lottie need the network.
+// normal Chrome one; brand: the page's client hints name Google Chrome (navigator.userAgentData.brands and the
+// hints: Sec-CH-UA header on the page's request), as Arc's do (Arc sends Chrome's brand list; plain CEF says only "Chromium", and Google's own
+// sites serve a Chromium-only browser a reduced app). webp and lottie need the network.
 static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://meet.google.com/", "<html><head><title>emoji</title><style>body{font:64px -apple-system;margin:0}\n"
 "@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-200px)}}\n"
@@ -432,16 +434,22 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
 @" const g = document.createElement('canvas').getContext('webgl2'); r.webgl = g ? 1 : 0;\n"
 @" let ren = '-'; if (g) { const x = g.getExtension('WEBGL_debug_renderer_info'); ren = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }\n"
 @" r.ua = /Chrome\\/\\d+/.test(navigator.userAgent) && !/HeadlessChrome/.test(navigator.userAgent) ? 1 : 0;\n"
-@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-');\n"
+@" const br = navigator.userAgentData ? navigator.userAgentData.brands.map(b => b.brand + ' ' + b.version).join(', ') : '-';\n"
+@" r.brand = navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Google Chrome') ? 1 : 0;\n"
+@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto, r.brand].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-') + '|' + br.replace(/\\|/g, '/');\n"
 @"})()\n" inItem:t];
     PollTitle(t, @"em|", 20, ^(NSString* title) {
       NSArray* f = [title componentsSeparatedByString:@"|"];
-      int v[10] = {0};
-      for (int i = 0; i < 10 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
+      std::string hints = BrowserClient::LastTestClientHints();
+      int v[11] = {0};
+      for (int i = 0; i < 11 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
       std::printf("SELFTEST-EMOJI chromePages=%d glyph=%d color=%d anim=%d webp=%d lottie=%d webgl=%d ua=%d decoder=%d "
-                  "offscreen=%d noto=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
-      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s\n", f.count > 11 ? [f[11] UTF8String] : "-",
-                  f.count > 12 ? [f[12] UTF8String] : "-", f.count > 13 ? [f[13] UTF8String] : "-");
+                  "offscreen=%d noto=%d brand=%d hints=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+                  v[7], v[8], v[9], v[10], hints.find("\"Google Chrome\"") != std::string::npos);
+      std::printf("SELFTEST-EMOJI-DEBUG hints=%s\n", hints.c_str());
+      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s brands=%s\n", f.count > 12 ? [f[12] UTF8String] : "-",
+                  f.count > 13 ? [f[13] UTF8String] : "-", f.count > 14 ? [f[14] UTF8String] : "-",
+                  f.count > 15 ? [f[15] UTF8String] : "-");
       std::fflush(stdout);
       BrowserClient::SetTestResponse("https://meet.google.com/", "");
       done();
