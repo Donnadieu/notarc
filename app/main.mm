@@ -63,6 +63,7 @@
 #import "app/password_store.h"
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
+#include "include/cef_command_line.h"
 #include "include/wrapper/cef_library_loader.h"
 
 // CEF requires the NSApplication subclass to implement CefAppProtocol.
@@ -5740,8 +5741,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 BOOL resumed = m.mediaPlaying;
                 [w togglePlayItem:m];
-                std::printf("SELFTEST-MEDIA playing=%d barHiddenOnSameTab=%d bar=%d mute=%d unmuted=%d paused=%d resumed=%d\n",
-                            playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed);
+                // silent: test runs never reach the speakers (--mute-audio); "playing" above is the page's own state.
+                BOOL silent = CefCommandLine::GetGlobalCommandLine()->HasSwitch("mute-audio");
+                std::printf("SELFTEST-MEDIA playing=%d barHiddenOnSameTab=%d bar=%d mute=%d unmuted=%d paused=%d resumed=%d "
+                            "silent=%d\n", playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed, silent);
               });
             });
           }
@@ -8213,6 +8216,9 @@ int main(int argc, char* argv[]) {
   static char noTimerThrottle[] = "--disable-background-timer-throttling";
   static char noMacOcclusion[] = "--disable-features=MacWebContentsOcclusion";  // pages in hidden test windows stay "visible"
   static char fakeMediaUI[] = "--use-fake-ui-for-media-stream";
+  // Test runs are silent (Omar, Dec 15 2026: the media checks played into his headphones). Pages still play and report
+  // playing; nothing reaches the speakers.
+  static char muteAudio[] = "--mute-audio";
   // Chromium's <usermedia> and <geolocation> buttons (Google Meet's "Use camera and microphone") need a macOS step that
   // only Chrome's own prompt UI can do: through CEF, Chromium shows the already granted request again, an Allow on it
   // crashed Chromium (Omar, Nov 13), and the button then waits forever for macOS. Pages fall back to getUserMedia and
@@ -8224,6 +8230,7 @@ int main(int argc, char* argv[]) {
     if (std::string(argv[i]) == "--selftest" || std::string(argv[i]) == "--selftest-reload" ||
         std::string(argv[i]).rfind("--sidebar-snapshot=", 0) == 0 || std::string(argv[i]).rfind("--visual-shots=", 0) == 0) {
       args.push_back(mockKeychain);
+      args.push_back(muteAudio);
       args.push_back(autoplay);
       if (!getenv("NOTARC_REAL_MEDIA_STATUS") && !getenv("NOTARC_REAL_DEVICES")) args.push_back(fakeDevices);  // media test: the Mac's own camera status
       args.push_back(noOcclusion);
