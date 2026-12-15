@@ -10749,6 +10749,14 @@ static NSArray<NSString*>* NewSpaceSwatches() {
                                     NSStringFromRect(want), host.pageWindow.contentView.layer.cornerRadius,
                                     _content.layer.cornerRadius];
 }
+- (ChromePageHost*)chromePageOfShownForTest { return _shown ? _chromePages[@(_shown.browserId)] : nil; }
+- (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url {
+  if (!_client || !_content) return nil;
+  ChromePageHost* host = [[ChromePageHost alloc] initWithClient:_client url:url context:[self contextForSpace:_space] hostView:_content];
+  if (host.browser) return host;
+  [host close];
+  return nil;
+}
 - (NSString*)pageCardEdgeDebug {
   return [NSString stringWithFormat:@"hidden=%d dark=%d radius=%.0f layerShadow=%.2f super=%d", _cardEdge.hidden, IsDark(_cardEdge),
                                     _content.layer.cornerRadius, _cardEdge.layer.shadowOpacity, _cardEdge.superview != nil];
