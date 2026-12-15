@@ -595,8 +595,34 @@ static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
           BOOL wasSplit = [w splitGroupOfShown] != nil;
           [NSApp sendAction:@selector(separatePageFromSplit:) to:w from:nil];
           BOOL separate = split && wasSplit && [w shownItem] == two && [w splitGroupOfShown] == nil;
-          std::printf("SELFTEST-MENUCMDS2 quote=%d quoteEscape=%d findSeed=%d separate=%d share=%d\n", quote, quoteEscape,
-                      seeded, separate, share);
+          // Spaces > Change Profile shows the Space's profiles, its own ticked, then New Profile… and Rename Profile….
+          [NSApp sendAction:@selector(changeProfileForCurrentSpace:) to:w from:nil];
+          NSMenu* pm = [w lastPoppedMenuForTest];
+          NSInteger ticked = 0;
+          for (NSMenuItem* i in pm.itemArray) if (i.state == NSControlStateValueOn) ++ticked;
+          BOOL changeProfile = pm.itemArray.count >= 4 && ticked == 1 &&
+                               [[pm.itemArray valueForKey:@"title"] containsObject:@"New Profile..."];
+          // File > New Profile is on NotArc's command (the name prompt is modal, so it isn't run here).
+          NSMenuItem* np = nil;
+          for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+            if ([top.title isEqualToString:@"File"])
+              for (NSMenuItem* i in top.submenu.itemArray) if ([i.title isEqualToString:@"New Profile"]) np = i;
+          BOOL newProfile = np.action == @selector(newProfileForSpace:) &&
+                            [w respondsToSelector:np.action];
+          // Help > Export Notes: every saved note as Markdown, named by its first line, in a new folder.
+          ArcItem* note = [w createNoteWithID:nil];
+          [w typeInNote:@"Parity export note\nsecond line"];
+          NSString* outDir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+          NSString* made = [w exportAllNotesInto:outDir];
+          NSString* md = [NSString stringWithContentsOfFile:[made stringByAppendingPathComponent:@"Parity export note.md"]
+                                                   encoding:NSUTF8StringEncoding error:nil];
+          BOOL exportNotes = note && [made.lastPathComponent hasPrefix:@"NotArc-Notes-Export-"] && [md containsString:@"second line"];
+          if (!exportNotes) std::printf("SELFTEST-MENUCMDS2-DEBUG made=%s files=%s\n", made.UTF8String ?: "-",
+              [[NSFileManager.defaultManager contentsOfDirectoryAtPath:made error:nil] componentsJoinedByString:@","].UTF8String ?: "-");
+          [NSFileManager.defaultManager removeItemAtPath:outDir error:nil];
+          std::printf("SELFTEST-MENUCMDS2 quote=%d quoteEscape=%d findSeed=%d separate=%d share=%d changeProfile=%d "
+                      "newProfile=%d exportNotes=%d\n", quote, quoteEscape, seeded, separate, share, changeProfile, newProfile,
+                      exportNotes);
           if (!quote || !seeded || !separate)
             std::printf("SELFTEST-MENUCMDS2-DEBUG copied=%s seed=%s split=%d wasSplit=%d\n", copied.UTF8String ?: "-",
                         [w findSeedForTest].UTF8String ?: "-", split, wasSplit);

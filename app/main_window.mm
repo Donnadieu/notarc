@@ -2035,6 +2035,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSPanel* _findBar;
   NSSearchField* _findField;
   NSString* _findSeed;
+  NSMenu* _lastPoppedMenu;  // tests: a menu a command would have shown
   std::set<int> _schemeEmulated;  // classic pages given View > Appearance's Light or Dark  // Use Selection to Find's text, put in the Find field when it opens
   NSTextField* _findLabel;
   int _lastFindCount;
@@ -8109,6 +8110,52 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
     if (r == NSModalResponseOK && ![self exportNote:note toPath:panel.URL.path]) NSBeep();
   }];
 }
+// Help > Export Notes (Arc: every note into an "Arc-Notes-Export-…" folder): each saved note, open or archived, as a
+// Markdown file named by its first line, in a "NotArc-Notes-Export-<date>" folder inside the chosen one. Returns the
+// new folder (nil when there's nothing to export or it can't be written).
+- (NSString*)exportAllNotesInto:(NSString*)parent {
+  [self saveNoteNow];
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSArray* files = [[fm contentsOfDirectoryAtPath:[self notesDirectory] error:nil]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self ENDSWITH '.rtf'"]];
+  if (!files.count || !parent.length) return nil;
+  NSDateFormatter* f = [NSDateFormatter new];
+  f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  f.dateFormat = @"yyyy-MM-dd-HHmmss";
+  NSString* dir = [parent stringByAppendingPathComponent:[@"NotArc-Notes-Export-" stringByAppendingString:[f stringFromDate:NSDate.date]]];
+  if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
+  NSMutableSet* used = [NSMutableSet set];
+  NSCharacterSet* bad = [NSCharacterSet characterSetWithCharactersInString:@"/:\\"];
+  for (NSString* file in [files sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributedString* text = NoteLoadRTF([[self notesDirectory] stringByAppendingPathComponent:file]);
+    NSString* md = NoteMarkdown(text) ?: @"";
+    NSString* first = [[text.string componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] firstObject];
+    NSString* name = [[[first ?: @"" componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!name.length) name = @"Untitled Note";
+    if (name.length > 80) name = [name substringToIndex:80];
+    NSString* unique = name;
+    for (int n = 2; [used containsObject:unique.lowercaseString]; ++n) unique = [NSString stringWithFormat:@"%@ %d", name, n];
+    [used addObject:unique.lowercaseString];
+    [md writeToFile:[dir stringByAppendingPathComponent:[unique stringByAppendingPathExtension:@"md"]] atomically:YES
+           encoding:NSUTF8StringEncoding error:nil];
+  }
+  return dir;
+}
+- (IBAction)exportAllNotes:(id)sender {
+  NSOpenPanel* panel = [NSOpenPanel openPanel];
+  panel.canChooseDirectories = YES;
+  panel.canChooseFiles = NO;
+  panel.canCreateDirectories = YES;
+  panel.prompt = @"Export";
+  panel.message = @"Choose where to save your notes as Markdown files.";
+  [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+    if (r != NSModalResponseOK) return;
+    NSString* dir = [self exportAllNotesInto:panel.URL.path];
+    if (dir) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:dir] ]];
+    else NSBeep();
+  }];
+}
 - (IBAction)copyNoteAsMarkdown:(id)sender {
   ArcItem* note = [self noteForExport];
   if (!note) { NSBeep(); return; }
@@ -9381,6 +9428,22 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   [top.submenu addItemWithTitle:@"Rename Profile..." action:@selector(renameCurrentProfile:) keyEquivalent:@""].target = self;
   return top;
 }
+
+// Spaces > Change Profile (Arc: changeProfileForCurrentSpace:): the Space's profiles, ticked on its own, under the
+// Space's name at the top of the sidebar. A test run keeps the menu for the test instead of showing it.
+- (NSMenu*)changeProfileMenu {
+  NSMenu* m = [self profileMenuItem].submenu;
+  m.title = @"Change Profile";
+  return m;
+}
+- (IBAction)changeProfileForCurrentSpace:(id)sender {
+  NSMenu* m = [self changeProfileMenu];
+  if (self.selfTestProfiles) { _lastPoppedMenu = m; return; }
+  NSView* host = self.window.contentView;
+  NSPoint at = NSMakePoint(16, NSMaxY(host.bounds) - 44);
+  [m popUpMenuPositioningItem:nil atLocation:at inView:host];
+}
+- (NSMenu*)lastPoppedMenuForTest { return _lastPoppedMenu; }
 
 - (NSArray<NSString*>*)spaceMenuTitles {  // tests
   NSMutableArray* out = [NSMutableArray array];

@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
+  ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
+  123 menu commands.
 - View > Appearance, as in Arc: websites use Automatic (follows macOS), Light or Dark. Pages switch at once, in every
   profile, and the choice is kept. 108 of Arc's 123 menu commands. New check: VIEWAPPEARANCE.
 - A video's full screen no longer also puts the page's own window into a separate full-screen Space of its own

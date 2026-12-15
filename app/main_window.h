@@ -744,6 +744,11 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (IBAction)copyCurrentURLAsQuote:(id)sender;
 - (IBAction)useSelectionToFind:(id)sender;
 - (IBAction)sharePage:(id)sender;
+- (IBAction)changeProfileForCurrentSpace:(id)sender;
+- (IBAction)exportAllNotes:(id)sender;
+- (NSString*)exportAllNotesInto:(NSString*)parent;
+- (IBAction)newProfileForSpace:(id)sender;
+- (NSMenu*)lastPoppedMenuForTest;
 - (NSArray*)shareItems;
 - (NSString*)findSeedForTest;
 - (void)browser:(int)browserId pageFullscreen:(BOOL)on;

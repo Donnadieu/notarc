@@ -54,7 +54,7 @@ Restore Last Closed Tab | reopenLastArchived: | ⇧⌘T
 ---
 Open Command Bar | openLocation: | ⌘L
 ---
-!New Profile
+New Profile | newProfileForSpace:
 New Note | newNote: | ⌃⇧N
 New Easel | newEasel: | ⌃⇧E
 +exportNoteAsMarkdown:
@@ -225,7 +225,7 @@ Enter/Exit Full Screen | toggleFullScreen: | ⌃⌘F
 New Space… | newSpace:
 Edit Theme… | editThemeColor:
 Rename Space | renameCurrentSpace:
-!Change Profile
+Change Profile | changeProfileForCurrentSpace:
 +changeSpaceIcon:
 +deleteCurrentSpace:
 ---
@@ -304,7 +304,7 @@ Bring All to Front | arrangeInFront:
 Essential Keyboard Shortcuts | showKeyboardShortcuts:
 Release Notes | showReleaseNotes:
 !Restore Data
-!Export Notes
+Export Notes | exportAllNotes:
 ---
 > Troubleshooting
 Open Task Manager | openTaskManager:
