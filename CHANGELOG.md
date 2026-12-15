@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Clicking into a page no longer makes the sidebar lighter (Omar, Dec 15). With Chrome-style pages a page is its own
+  small window inside NotArc's, and it counted as another window taking focus. As in Arc, the sidebar now dims only
+  when NotArc's window really isn't in front (another app or another window). New check: SIDEBARFOCUS.
 - A page's own full screen (a video's full-screen button) now fills the whole screen, as in Arc: NotArc's window goes
   into full screen in its own Space, the sidebar, toolbar and window buttons go and the page fills it edge to edge.
   Esc or the page's button puts everything back; leaving the window's full screen leaves the page's too. Before, the

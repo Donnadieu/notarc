@@ -452,18 +452,56 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
   });
 }
 
+// SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
+// the window really isn't the active one (Omar, Dec 15: clicking into a page made the sidebar lighter). pageMain:
+// with the window's own page window (a Chrome-style page, a child window) main and key, the window looks active;
+// pageKey: the same with only the page key; otherWindow: another window in front dims it; otherApp: another app in
+// front dims it; realPage: with Chrome-style pages, the shown tab's page really is a child window of this window
+// (so the rule covers it).
+static void RunSidebarFocusCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  NSWindow* page = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskBorderless
+                                                 backing:NSBackingStoreBuffered defer:YES];
+  page.releasedWhenClosed = NO;
+  [win addChildWindow:page ordered:NSWindowAbove];
+  NSWindow* other = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered defer:YES];
+  other.releasedWhenClosed = NO;
+  // Through the sidebar itself: applies the state, reads the sidebar's brightness, puts it back.
+  BOOL pageMain = ![w sidebarDimmedForMain:page key:page appActive:YES];
+  BOOL pageKey = ![w sidebarDimmedForMain:win key:page appActive:YES] && ![w sidebarDimmedForMain:nil key:page appActive:YES];
+  BOOL otherWindow = [w sidebarDimmedForMain:other key:other appActive:YES];
+  BOOL otherApp = [w sidebarDimmedForMain:page key:page appActive:NO] && [w sidebarDimmedForMain:win key:win appActive:NO];
+  [win removeChildWindow:page];
+  BOOL realPage = !ChromePagesEnabled();
+  if (!realPage)
+    for (NSWindow* c in win.childWindows)
+      if (c.isVisible || c.frame.size.width > 1) realPage = YES;
+  std::printf("SELFTEST-SIDEBARFOCUS pageMain=%d pageKey=%d otherWindow=%d otherApp=%d realPage=%d\n", pageMain, pageKey,
+              otherWindow, otherApp, realPage);
+  std::fflush(stdout);
+  done();
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, done); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, done); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"sidebarfocus"]) {
+    [window openInNewTab:@"about:blank"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunSidebarFocusCheck(window, done);
     });
     return YES;
   }

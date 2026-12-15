@@ -2133,6 +2133,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   int _pageFullscreenBrowser;
   NSUInteger _nativeFullScreenTogglesForTest;
   BOOL _testNativeFullScreen;        // a hidden test window's stand-in for macOS full screen
+  NSArray* _activeWatchers;          // main/key/app-active observers for the sidebar's dimming
 }
 
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID {
@@ -11243,9 +11244,49 @@ static const CGFloat kSwitcherTileW = 168, kSwitcherThumbH = 126, kSwitcherGap =
 - (void)windowDidResignMain:(NSNotification*)note {
   [self positionWindowButtons];  // AppKit lays the title bar out again on main changes
   [self applyWindowActive];
+  [self watchActiveWindowChanges];
 }
+// The main/key window changes after this window's own resign note (a page window becomes main a moment later), and
+// another app coming in front changes nothing in this window: look again on each of those.
+- (void)watchActiveWindowChanges {
+  if (_activeWatchers) return;
+  __weak MainWindowController* weakSelf = self;
+  void (^again)(NSNotification*) = ^(NSNotification*) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf applyWindowActive]; });
+  };
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  _activeWatchers = @[
+    [nc addObserverForName:NSWindowDidBecomeMainNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:again],
+  ];
+}
+// Arc dims the sidebar only when its window really isn't the active one (another app or another window in front).
+// A Chrome-style page is a child window of its own and becomes main and key when it's clicked (Omar, Dec 15: clicking
+// into the page dimmed the sidebar); a page window of this window counts as this window.
+BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive) {
+  if (!appActive || !window) return NO;
+  for (NSWindow* w in @[ mainWindow ?: (id)NSNull.null, keyWindow ?: (id)NSNull.null ]) {
+    if (![w isKindOfClass:NSWindow.class]) continue;
+    for (NSWindow* p = w; p; p = p.parentWindow)
+      if (p == window) return YES;
+  }
+  return NO;
+}
+
 - (void)applyWindowActive {
-  BOOL active = self.window.isMainWindow || (self.selfTestProfiles && !_testInactive);
+  [self applyWindowActiveMain:NSApp.mainWindow key:NSApp.keyWindow appActive:NSApp.isActive];
+}
+- (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive {  // tests
+  [self applyWindowActiveMain:main key:key appActive:appActive];
+  BOOL dimmed = _sidebarScroll.alphaValue < 0.9 && _addressPill.alphaValue < 0.9 && _spaceBar.alphaValue < 0.9;
+  [self applyWindowActive];
+  return dimmed;
+}
+- (void)applyWindowActiveMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive {
+  BOOL active = WindowLooksActive(self.window, main, key, appActive) || (self.selfTestProfiles && !_testInactive &&
+                                                                         main == NSApp.mainWindow && key == NSApp.keyWindow);
   CGFloat a = active ? 1 : 0.55;
   for (NSView* v in @[ _sidebarNav ?: [NSNull null], _addressPill ?: [NSNull null], _favGrid ?: [NSNull null],
                        _spaceHeader ?: [NSNull null], _sidebarScroll ?: [NSNull null], _spaceBar ?: [NSNull null],
@@ -14747,6 +14788,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 - (void)windowWillClose:(NSNotification*)notification {
   if (notification.object != self.window) return;  // the Archive window closing is not a quit
   [self closeTabSwitcher];
+  for (id o in _activeWatchers) [NSNotificationCenter.defaultCenter removeObserver:o];
+  _activeWatchers = nil;
   [_thumbTimer invalidate];
   _thumbTimer = nil;
   if (gMainWindow && gMainWindow != self) {

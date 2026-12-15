@@ -37,6 +37,10 @@ NSDictionary* SiteSearchFor(NSString* typed);  // Site Search: the site a typed 
 @class WelcomeView;
 extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  // Arc's
 
+// Whether `window` should look active (its sidebar not dimmed): the app is active and the main or key window is it
+// or one of its child windows (a Chrome-style page).
+BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
+
 @interface MainWindowController : NSWindowController <NSWindowDelegate>
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID;
 // Self-test: Space profiles live in separate "SelfTest Space ..." folders and Arc cookies are not imported,
@@ -728,6 +732,8 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (BOOL)shownTabRevealedForTest;
 - (void)browser:(int)browserId pageFullscreen:(BOOL)on;
 - (BOOL)pageFullscreen;
+- (void)applyWindowActive;
+- (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive;  // tests
 - (BOOL)toolbarShown;
 - (NSUInteger)nativeFullScreenTogglesForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):
