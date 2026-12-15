@@ -53,6 +53,7 @@
 #import "app/ad_blockers_window.h"
 #include "app/browser_client.h"
 #import "app/history_store.h"
+#import "app/arc_menu_bar.h"
 #import "app/parity_selftests.h"
 #import "app/updater.h"
 #import "app/downloads.h"
@@ -613,6 +614,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       .keyEquivalentModifierMask = NSEventModifierFlagControl;
   [tabs addItemWithTitle:@"Tidy Today Tabs" action:@selector(tidyTodayTabs:) keyEquivalent:@""];  // Arc Max (#59)
   tabsItem.submenu = tabs;
+  ArrangeMenuBarLikeArc(bar);  // Arc's menus, order, titles and keys (app/arc_menu_bar.mm)
   NSApp.mainMenu = bar;
   ApplyShortcutOverrides(bar);  // the user's own shortcuts (Settings > Keyboard Shortcuts...)
 }
@@ -4265,6 +4267,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     return;
   }
+  RunParityChecksAtLaunch();  // MENUBAR
   // Arc parity checks (app/parity_selftests.mm), one at a time: NOTARC_SELFTEST_ONLY=historypage, ...
   if (RunParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
@@ -5264,12 +5267,12 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                        (easel.keyEquivalentModifierMask & NSEventModifierFlagOption) &&
                        [SettingObject(@"shortcutOverrides")[p][@"key"] isEqualToString:@"e"];
             // Taking New Tab's Cmd+T: New Tab loses it, Reset gives it back.
-            NSMenuItem* newTab = MenuItemAtPath(mm, @"File/New Tab");
+            NSMenuItem* newTab = MenuItemAtPath(mm, @"File/New Tab…");
             NSString* cleared = SetShortcut(mm, p, @"t", NSEventModifierFlagCommand);
-            BOOL conflict = [cleared isEqualToString:@"File/New Tab"] && newTab.keyEquivalent.length == 0;
-            SetShortcut(mm, @"File/New Tab", nil, 0);
+            BOOL conflict = [cleared isEqualToString:@"File/New Tab…"] && newTab.keyEquivalent.length == 0;
+            SetShortcut(mm, @"File/New Tab…", nil, 0);
             SetShortcut(mm, p, nil, 0);
-            BOOL reset = [newTab.keyEquivalent isEqualToString:@"t"] && easel.keyEquivalent.length == 0 &&
+            BOOL reset = [newTab.keyEquivalent isEqualToString:@"t"] && [easel.keyEquivalent isEqualToString:@"E"] &&  // Arc's Ctrl-Shift-E
                          !SettingObject(@"shortcutOverrides")[p];
             BOOL display = [ShortcutDisplay(@"n", NSEventModifierFlagCommand | NSEventModifierFlagShift) isEqualToString:@"⇧⌘N"];
             BOOL window = [ShortcutsWindowController shared].window != nil && ![ShortcutsWindowController shared].window.isVisible;
@@ -7909,13 +7912,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           [w showItem:t];
           BOOL offBefore = ![w devToolsButtonShown] && ![w itemKeptFromAutoArchive:t] && [w.sidebarAddressText isEqualToString:@"example.org"];
           NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggleDeveloperMode:) keyEquivalent:@""];
-          BOOL menuOn = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && [mi.title isEqualToString:@"Turn On Developer Mode for This Site"];
+          BOOL menuOn = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && mi.state == NSControlStateValueOff;
           [w toggleDeveloperMode:mi];
           BOOL toggled = DeveloperModeOnForHost(@"example.org") && [DeveloperModeChosenHosts() isEqualToArray:@[ @"example.org" ]];
           BOOL fullURL = [w.sidebarAddressText isEqualToString:@"example.org/devmode?x=1"];
           BOOL devTools = [w devToolsButtonShown];
           BOOL kept = [w itemKeptFromAutoArchive:t];
-          BOOL menuOff = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && [mi.title isEqualToString:@"Turn Off Developer Mode for This Site"];
+          BOOL menuOff = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && mi.state == NSControlStateValueOn;
           BOOL listed = [sw.developerModeSitesText containsString:@"example.org"];
           [sw resetDeveloperModeSites:nil];
           BOOL reset = !DeveloperModeOnForHost(@"example.org") && DeveloperModeChosenHosts().count == 0 &&

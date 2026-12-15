@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #import "app/arc_import.h"
+#import "app/arc_menu_bar.h"
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
@@ -54,7 +55,227 @@ static void RunHistoryPageCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-MENUBAR: the menu bar against Arc's (Arc 1.177's menus as its live menu bar shows them, with "Arc" read as
+// "NotArc" and Arc's account and company items left out). Separators and NotArc's own extra commands don't count.
+// Fields: arc (Arc's commands), built (how many NotArc has), keys (every built one has Arc's keys), order (they come in
+// Arc's order), leftOver (no NotArc command fell out of the menus). SELFTEST-MENUBAR-DEBUG lines name each difference.
+// NOTARC_SELFTEST_ONLY=menubar also prints the whole menu bar, one SELFTEST-MENU line per visible item.
+static const char* const kArcMenuBar[] = {
+  "NotArc/About NotArc | ",
+  "NotArc/Settings… | ⌘,",
+  "NotArc/Set as Default Browser | ",
+  "NotArc/Import from Another Browser… | ",
+  "NotArc/Check for Updates… | ",
+  "NotArc/Services | ",
+  "NotArc/Hide NotArc | ⌘H",
+  "NotArc/Hide Other Windows | ⌥⌘H",
+  "NotArc/Show All | ",
+  "NotArc/Quit NotArc | ⌘Q",
+  "File/New Tab… | ⌘T",
+  "File/New Window | ⌘N",
+  "File/Blank Window | ⌃⌘N",
+  "File/New Incognito Window | ⇧⌘N",
+  "File/New Little Window | ⌥⌘N",
+  "File/Restore Last Closed Tab | ⇧⌘T",
+  "File/Open Command Bar | ⌘L",
+  "File/New Profile | ",
+  "File/New Note | ⌃⇧N",
+  "File/New Easel | ⌃⇧E",
+  "File/Close Window | ⇧⌘W",
+  "File/Archive Tab | ⌘W",
+  "File/Share… | ",
+  "File/Capture… | ⇧⌘2",
+  "File/Capture Full Page | ",
+  "File/Capture in Portrait Mode | ",
+  "File/Save Page As | ⇧⌘S",
+  "File/Print | ⌘P",
+  "Edit/Undo | ⌘Z",
+  "Edit/Redo | ⇧⌘Z",
+  "Edit/Cut | ⌘X",
+  "Edit/Copy | ⌘C",
+  "Edit/Copy URL | ⇧⌘C",
+  "Edit/Copy URL as Markdown | ⌥⇧⌘C",
+  "Edit/Copy URL as Quote | ⌃⇧⌘C",
+  "Edit/Paste | ⌘V",
+  "Edit/Paste and Match Style | ⇧⌘V",
+  "Edit/Delete | ",
+  "Edit/Select All | ⌘A",
+  "Edit/Find | ",
+  "Edit/Find/Find… | ⌘F",
+  "Edit/Find/Find and Replace | ⌥⌘F",
+  "Edit/Find/Find Next | ⌘G",
+  "Edit/Find/Find Previous | ⇧⌘G",
+  "Edit/Find/Use Selection to Find | ",
+  "Edit/Find/Jump to Selection | ⌘J",
+  "Edit/Spelling and Grammar | ",
+  "Edit/Substitutions | ",
+  "Edit/Transformations | ",
+  "Edit/Speech | ",
+  "Edit/Format | ",
+  "Edit/Format/Font | ",
+  "Edit/Format/Font/Bold | ⌘B",
+  "Edit/Format/Font/Italic | ⌘I",
+  "Edit/Format/Font/Underline | ⌘U",
+  "View/Appearance | ",
+  "View/Appearance/Websites, Easels, and Notes will use: | ",
+  "View/Appearance/Automatic | ",
+  "View/Appearance/Light | ",
+  "View/Appearance/Dark | ",
+  "View/Show/Hide Sidebar | ⌘S",
+  "View/Stop Loading | ⌘.",
+  "View/Refresh the Page | ⌘R",
+  "View/Clear Cookies and Refresh | ",
+  "View/Clear Cache and Refresh | ",
+  "View/Add Split View | ⌃⇧=",
+  "View/Close this Split Pane | ⌃⇧-",
+  "View/Separate Page from Split View | ",
+  "View/Expand Current Split | ",
+  "View/Zoom to Actual Size | ⌘0",
+  "View/Zoom In | ⌘+",
+  "View/Zoom Out | ⌘-",
+  "View/Cast | ",
+  "View/Developer | ",
+  "View/Developer/View Source | ⌥⌘U",
+  "View/Developer/Developer Tools | ⌥⌘I",
+  "View/Developer/Inspect Elements | ⌥⌘C",
+  "View/Developer/JavaScript Console | ⌥⌘J",
+  "View/Developer/Network Inspector | ",
+  "View/Developer/Allow JavaScript from Apple Events | ",
+  "View/Developer/Toggle Developer Mode | ⌃D",
+  "View/Enter/Exit Full Screen | ⌃⌘F",
+  "View/Exit | ⎋",
+  "Spaces/New Space… | ",
+  "Spaces/Edit Theme… | ",
+  "Spaces/Rename Space | ",
+  "Spaces/Change Profile | ",
+  "Spaces/Next Space | ⌥⌘→",
+  "Spaces/Previous Space | ⌥⌘←",
+  "Spaces/Manage Spaces… | ",
+  "Tabs/New Tab… | ⌘T",
+  "Tabs/Pin/Unpin Tab | ⌘D",
+  "Tabs/Open Little Window or Peek in… | ⌘O",
+  "Tabs/New Folder… | ",
+  "Tabs/Next Tab | ⌥⌘↓",
+  "Tabs/Previous Tab | ⌥⌘↑",
+  "Tabs/Reveal Tab in Sidebar | ",
+  "Tabs/Clear Unpinned Tabs | ⇧⌘K",
+  "Tabs/Reset all tabs in this Space | ",
+  "Archive/Go Back | ⌘[",
+  "Archive/Go Forward | ⌘]",
+  "Archive/View History | ⌘Y",
+  "Archive/View Archive | ",
+  "Archive/Clear Archive | ",
+  "Extensions/Add Extension… | ",
+  "Extensions/Manage Extensions… | ",
+  "Window/Minimize Window | ⌘M",
+  "Window/Zoom | ",
+  "Window/View Library | ⇧⌘L",
+  "Window/View Downloads | ⇧⌘J",
+  "Window/View Easels & Notes | ",
+  "Window/View Media | ",
+  "Window/View Boosts | ",
+  "Window/Bring All to Front | ",
+  "Help/Getting Started | ",
+  "Help/Essential Keyboard Shortcuts | ",
+  "Help/Release Notes | ",
+  "Help/Restore Data | ",
+  "Help/Export Notes | ",
+  "Help/Troubleshooting | ",
+  "Help/Troubleshooting/Open Task Manager | ",
+  "Help/Troubleshooting/Reveal NotArc Data | ",
+  "Help/Troubleshooting/Copy NotArc Info | ",
+};
+
+static NSString* MenuKeys(NSMenuItem* it) {
+  NSString* k = it.keyEquivalent;
+  if (!k.length) return @"";
+  NSEventModifierFlags m = it.keyEquivalentModifierMask;
+  if (k.length == 1 && ![k isEqualToString:k.lowercaseString]) m |= NSEventModifierFlagShift;
+  NSMutableString* s = [NSMutableString string];
+  if (m & NSEventModifierFlagControl) [s appendString:@"⌃"];
+  if (m & NSEventModifierFlagOption) [s appendString:@"⌥"];
+  if (m & NSEventModifierFlagShift) [s appendString:@"⇧"];
+  if (m & NSEventModifierFlagCommand) [s appendString:@"⌘"];
+  unichar c = [k characterAtIndex:0];
+  NSDictionary* names = @{ @(NSUpArrowFunctionKey) : @"↑", @(NSDownArrowFunctionKey) : @"↓",
+                           @(NSLeftArrowFunctionKey) : @"←", @(NSRightArrowFunctionKey) : @"→", @(0x1B) : @"⎋",
+                           @(0x08) : @"⌫", @(0x7F) : @"⌫", @(0x09) : @"⇥", @(0x0D) : @"↩" };
+  NSString* name = names[@(c)];
+  if (!name && c >= NSF1FunctionKey && c <= NSF12FunctionKey) name = [NSString stringWithFormat:@"F%d", c - NSF1FunctionKey + 1];
+  [s appendString:name ?: k.uppercaseString];
+  return s;
+}
+
+static void FlattenMenu(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* out) {
+  [menu update];  // validation can retitle items (AppKit does for full screen); read what a person would see
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isHidden || it.isAlternate) continue;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : it.title];
+    [out addObject:@[ p, MenuKeys(it) ]];
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) FlattenMenu(it.submenu, p, out);
+  }
+}
+
+static NSArray<NSArray*>* MenuBarNow(void) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+    NSString* title = top.submenu.title.length ? top.submenu.title : @"NotArc";
+    [out addObject:@[ title, @"" ]];
+    FlattenMenu(top.submenu, title, out);
+  }
+  return out;
+}
+
+static void RunMenuBarCheck(BOOL dump) {
+  NSArray<NSArray*>* now = MenuBarNow();
+  if (dump)
+    for (NSArray* r in now)
+      std::printf("SELFTEST-MENU %s%s%s\n", [r[0] UTF8String], [r[0] containsString:@"/"] ? " | " : "",
+                  [r[1] UTF8String]);
+  NSMutableDictionary<NSString*, NSNumber*>* index = [NSMutableDictionary dictionary];
+  for (NSUInteger i = 0; i < now.count; ++i)
+    if (!index[now[i][0]]) index[now[i][0]] = @(i);
+  size_t arc = sizeof(kArcMenuBar) / sizeof(kArcMenuBar[0]);
+  int built = 0, keysOff = 0, orderOff = 0;
+  long last = -1;
+  NSMutableArray* missing = [NSMutableArray array];
+  for (size_t i = 0; i < arc; ++i) {
+    NSArray* f = [@(kArcMenuBar[i]) componentsSeparatedByString:@" | "];
+    NSNumber* at = index[f[0]];
+    if (!at) { [missing addObject:f[0]]; continue; }
+    ++built;
+    NSString* keys = now[at.unsignedIntegerValue][1];
+    // macOS (14+) moves Enter Full Screen to fn-F in every app's menu, Arc's too; it prints as "F".
+    BOOL fullScreen = [f[0] hasSuffix:@"Full Screen"] && [keys isEqualToString:@"F"];
+    if (![keys isEqualToString:f[1]] && !fullScreen) {
+      ++keysOff;
+      std::printf("SELFTEST-MENUBAR-DEBUG keys %s: %s, Arc %s\n", [f[0] UTF8String], keys.UTF8String, [f[1] UTF8String]);
+    }
+    if (at.longValue < last) {
+      ++orderOff;
+      std::printf("SELFTEST-MENUBAR-DEBUG order %s comes before an Arc command that's above it in Arc\n", [f[0] UTF8String]);
+    }
+    last = MAX(last, at.longValue);
+  }
+  for (NSString* m in missing) std::printf("SELFTEST-MENUBAR-DEBUG missing %s\n", m.UTF8String);
+  for (NSString* l in MenuItemsLeftOver()) std::printf("SELFTEST-MENUBAR-DEBUG leftOver %s\n", l.UTF8String);
+  std::printf("SELFTEST-MENUBAR arc=%zu built=%d keys=%d order=%d leftOver=%lu\n", arc, built, keysOff == 0,
+              orderOff == 0, (unsigned long)MenuItemsLeftOver().count);
+  std::fflush(stdout);
+}
+
+void RunParityChecksAtLaunch(void) {
+  if (![NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"menubar"]) RunMenuBarCheck(NO);
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqualToString:@"menubar"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuBarCheck(YES);
+      done();
+    });
+    return YES;
+  }
   if ([only isEqualToString:@"historypage"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunHistoryPageCheck(window, done);

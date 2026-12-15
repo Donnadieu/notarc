@@ -4,6 +4,12 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- The menu bar is laid out like Arc's: NotArc, File, Edit, View, Spaces, Tabs, Archive, Extensions, Window and Help,
+  with Arc's names and keys (Archive Tab Cmd+W, Close Window Shift+Cmd+W, New Note Ctrl+Shift+N, New Easel
+  Ctrl+Shift+E, Capture Shift+Cmd+2, Show/Hide Toolbar Shift+Cmd+D, View History Cmd+Y in Archive). NotArc's own
+  commands sit next to the Arc commands they go with; Split View and Format moved into View and Edit as in Arc. A
+  shortcut you set yourself follows its command. New check: MENUBAR (82 of Arc's 123 commands so far, all with Arc's
+  keys and in Arc's order).
 - History (Cmd+Y, File > Show History) opens as a page in a new Today tab, as in Arc, instead of its own window: it's
   Chromium's own history page (the one Arc shows at arc://history), with Chromium's "By group" view turned off as Arc
   does. Needs Chrome-style pages (Settings); without them History keeps its own window. New check: HISTORYPAGE.

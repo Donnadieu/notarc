@@ -13592,11 +13592,11 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   }
   if (mi.action == @selector(toggleDeveloperMode:)) {
     NSString* url = [self currentURL];
-    mi.title = DeveloperModeOnForURL(url) ? @"Turn Off Developer Mode for This Site" : @"Turn On Developer Mode for This Site";
+    mi.state = DeveloperModeOnForURL(url) ? NSControlStateValueOn : NSControlStateValueOff;  // Arc: "Toggle Developer Mode"
     NSURL* u = url.length ? [NSURL URLWithString:url] : nil;
     return u.host.length && ([u.scheme isEqualToString:@"http"] || [u.scheme isEqualToString:@"https"]);
   }
-  if (mi.action == @selector(toggleToolbar:)) mi.title = SettingBool(kSettingShowToolbar) ? @"Hide Toolbar" : @"Show Toolbar";
+  if (mi.action == @selector(toggleToolbar:)) mi.state = SettingBool(kSettingShowToolbar) ? NSControlStateValueOn : NSControlStateValueOff;
   if (mi.action == @selector(toggleSpaceHeader:))
     mi.title = SettingBool(kSettingShowSpaceHeader) ? @"Hide Space Header" : @"Show Space Header";
   if (mi.action == @selector(resetPinnedTab:) || mi.action == @selector(replacePinnedURL:))

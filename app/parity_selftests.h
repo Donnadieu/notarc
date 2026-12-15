@@ -7,4 +7,7 @@
 
 // Runs the parity check named by NOTARC_SELFTEST_ONLY, if it's one of ours, and calls `done` at the end.
 // Returns NO (and does nothing) for any other name.
+// Instant checks (MENUBAR) that every self-test run prints, before its other checks start.
+void RunParityChecksAtLaunch(void);
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void));
