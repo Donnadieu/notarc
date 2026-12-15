@@ -153,7 +153,12 @@ Underline | underline: | ⌘U
 +noteAddLink:
 <
 # View
-!Appearance
+> Appearance
+Websites, Easels, and Notes will use: | webAppearanceLabel:
+Automatic | setWebAppearance:#0
+Light | setWebAppearance:#1
+Dark | setWebAppearance:#2
+<
 ---
 Show/Hide Sidebar | toggleSidebar: | ⌘S
 ~Show/Hide Toolbar | toggleToolbar: | ⇧⌘D

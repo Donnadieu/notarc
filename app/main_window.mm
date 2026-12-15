@@ -2034,7 +2034,8 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
   NSSearchField* _findField;
-  NSString* _findSeed;  // Use Selection to Find's text, put in the Find field when it opens
+  NSString* _findSeed;
+  std::set<int> _schemeEmulated;  // classic pages given View > Appearance's Light or Dark  // Use Selection to Find's text, put in the Find field when it opens
   NSTextField* _findLabel;
   int _lastFindCount;
   NSMutableArray<ArcItem*>* _splitItems;  // panes of the active split, in order; nil when no split
@@ -2843,8 +2844,33 @@ NSString* CleanLinkURL(NSString* url) {
 
 // First time a Space's profile starts: copy that Arc profile's logins (cookies) in, then open tabs.
 // A marker file in the profile makes this one-time, so later Arc changes never overwrite ours.
+// View > Appearance (Arc: "Websites, Easels, and Notes will use:" Automatic, Light or Dark): the colour scheme pages
+// see (prefers-color-scheme) in every profile. 0 Automatic follows macOS, 1 Light, 2 Dark.
+NSInteger WebAppearanceMode() {
+  NSInteger m = [SettingObject(@"webAppearance") integerValue];
+  return m >= 0 && m <= 2 ? m : 0;
+}
+static void ApplyWebAppearance(CefRefPtr<CefRequestContext> ctx) {
+  if (!ctx) return;
+  NSInteger m = WebAppearanceMode();
+  ctx->SetChromeColorScheme(m == 1 ? CEF_COLOR_VARIANT_LIGHT : m == 2 ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_SYSTEM, 0);
+}
+- (void)applyWebAppearanceToAll {
+  MainWindowController* main = gMainWindow ?: self;
+  for (auto& kv : main->_contexts) ApplyWebAppearance(kv.second);
+  ApplyWebAppearance(CefRequestContext::GetGlobalContext());
+  for (NSWindow* win in NSApp.windows)
+    if ([win.delegate isKindOfClass:MainWindowController.class]) {
+      MainWindowController* c = (MainWindowController*)win.delegate;
+      std::vector<int> ids;
+      for (auto& kv : c->_browsers) ids.push_back(kv.first);
+      for (int bid : ids) [c applyWebAppearanceToBrowser:bid];
+    }
+}
+
 - (void)contextReady:(NSString*)profile {
   CefRefPtr<CefRequestContext> ctx = _contexts[profile.UTF8String];
+  ApplyWebAppearance(ctx);
   NSString* marker = [[NSString stringWithUTF8String:ctx->GetCachePath().ToString().c_str()]
       stringByAppendingPathComponent:@"ArcCookiesImported"];
   if (!self.selfTestProfiles && ![[NSFileManager defaultManager] fileExistsAtPath:marker]) {
@@ -3338,6 +3364,27 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
 - (void)adoptBrowser:(int)browserId {
   if (!gBrowserOwners) gBrowserOwners = [NSMapTable strongToWeakObjectsMapTable];
   [gBrowserOwners setObject:self forKey:@(browserId)];
+  [self applyWebAppearanceToBrowser:browserId];
+}
+
+// Classic (Alloy) pages don't follow the request context's colour scheme: they follow macOS. View > Appearance's Light
+// or Dark reaches them through DevTools' media emulation instead (it lasts across the page's navigations).
+- (void)applyWebAppearanceToBrowser:(int)browserId {
+  if (ChromePagesEnabled()) return;
+  auto it = _browsers.find(browserId);
+  if (it == _browsers.end()) return;
+  NSInteger m = WebAppearanceMode();
+  NSString* value = m == 1 ? @"light" : m == 2 ? @"dark" : @"";
+  if (!m && !_schemeEmulated.count(browserId)) return;  // nothing to undo
+  if (m) _schemeEmulated.insert(browserId); else _schemeEmulated.erase(browserId);
+  CefRefPtr<CefDictionaryValue> feature = CefDictionaryValue::Create();
+  feature->SetString("name", "prefers-color-scheme");
+  feature->SetString("value", value.UTF8String);
+  CefRefPtr<CefListValue> features = CefListValue::Create();
+  features->SetDictionary(0, feature);
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetList("features", features);
+  it->second->GetHost()->ExecuteDevToolsMethod(0, "Emulation.setEmulatedMedia", params);
 }
 
 - (BOOL)hostsBrowserOfItem:(ArcItem*)item {  // tests

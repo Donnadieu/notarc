@@ -39,6 +39,7 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 
 // Whether `window` should look active (its sidebar not dimmed): the app is active and the main or key window is it
 // or one of its child windows (a Chrome-style page).
+NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 2 Dark
 NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
 
@@ -748,6 +749,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (void)browser:(int)browserId pageFullscreen:(BOOL)on;
 - (BOOL)pageFullscreen;
 - (void)applyWindowActive;
+- (void)applyWebAppearanceToAll;
 - (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive;  // tests
 - (BOOL)toolbarShown;
 - (NSUInteger)nativeFullScreenTogglesForTest;

@@ -8102,8 +8102,15 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 
 // Arc menu commands that aren't about one window (app/arc_menu_bar.mm lays them out).
 - (IBAction)setAsDefaultBrowser:(id)sender { MakeNotArcDefaultBrowser(^(BOOL ok){}); }  // macOS asks to confirm
+- (IBAction)webAppearanceLabel:(id)sender {}
+- (IBAction)setWebAppearance:(NSMenuItem*)sender {
+  SettingSetObject(@"webAppearance", @(sender.tag));
+  [self.window applyWebAppearanceToAll];
+}
 - (BOOL)validateMenuItem:(NSMenuItem*)mi {
   if (mi.action == @selector(setAsDefaultBrowser:)) return !NotArcIsDefaultBrowser();
+  if (mi.action == @selector(webAppearanceLabel:)) return NO;
+  if (mi.action == @selector(setWebAppearance:)) mi.state = mi.tag == WebAppearanceMode() ? NSControlStateValueOn : NSControlStateValueOff;
   return YES;
 }
 - (IBAction)showReleaseNotes:(id)sender {

@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- View > Appearance, as in Arc: websites use Automatic (follows macOS), Light or Dark. Pages switch at once, in every
+  profile, and the choice is kept. 108 of Arc's 123 menu commands. New check: VIEWAPPEARANCE.
 - A video's full screen no longer also puts the page's own window into a separate full-screen Space of its own
   (Chromium asked for that with Chrome-style pages); only NotArc's window goes full screen, with the page filling it.
 - Fixed a crash when the auto-archive timer looked at a tab whose page was closing (no main frame yet).

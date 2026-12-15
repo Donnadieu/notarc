@@ -548,6 +548,14 @@ static void RunJumpSelectionCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// Calls `then` once `cond` holds, or after `tries` half-second checks.
+static void ParityWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
+  if (cond() || tries <= 0) return then();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ParityWaitUntil(cond, tries - 1, then);
+  });
+}
+
 // SELFTEST-MENUCMDS2: four more of Arc's menu commands. quote: Copy URL as Quote with "brown fox" selected copies
 // the page's address plus a text-fragment link to it (#:~:text=brown%20fox), on the test pasteboard; quoteEscape: the
 // fragment's own syntax characters are escaped; findSeed: Use Selection to Find takes the selection and Find opens
@@ -567,7 +575,9 @@ static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
       [[w copyPasteboard] clearContents];
       [NSApp sendAction:@selector(copyCurrentURLAsQuote:) to:w from:nil];
       [NSApp sendAction:@selector(useSelectionToFind:) to:w from:nil];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      // Both read the selection through DevTools, so wait for both answers (slow with four parts side by side).
+      ParityWaitUntil(^{ return (BOOL)([[w copyPasteboard] stringForType:NSPasteboardTypeString].length && [w findSeedForTest].length); },
+                      20, ^{
         NSString* copied = [[w copyPasteboard] stringForType:NSPasteboardTypeString];
         BOOL quote = [copied isEqualToString:@"https://quote.example/page#:~:text=brown%20fox"];
         BOOL quoteEscape = [QuoteLinkFor(@"https://a.example/", @"a-b, c&d") isEqualToString:@"https://a.example/#:~:text=a%2Db%2C%20c%26d"] &&
@@ -600,12 +610,69 @@ static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-VIEWAPPEARANCE: View > Appearance, as in Arc. menu: the submenu has Arc's label and Automatic, Light and Dark;
+// dark/light: picking one, pages see it (prefers-color-scheme) without a reload; checked: the picked item is ticked;
+// automatic: back to following macOS; kept: the choice is saved.
+static NSMenuItem* FindMenuItem(NSMenu* m, NSString* title, NSMenu* parentTitled) {
+  for (NSMenuItem* i in m.itemArray) {
+    if ([i.title isEqualToString:title] && (!parentTitled || i.menu == parentTitled)) return i;
+    if (i.submenu) {
+      NSMenuItem* f = FindMenuItem(i.submenu, title, parentTitled);
+      if (f) return f;
+    }
+  }
+  return nil;
+}
+static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://scheme.example/",
+      "<html><head><title>s</title><script>const q=matchMedia('(prefers-color-scheme: dark)');"
+      "const t=()=>document.title='scheme|'+(q.matches?'dark':'light');q.onchange=t;onload=t;</script></head>"
+      "<body>s</body></html>");
+  NSMenuItem* app = FindMenuItem(NSApp.mainMenu, @"Appearance", nil);
+  NSMenu* sub = app.submenu;
+  NSArray* titles = [sub.itemArray valueForKey:@"title"];
+  BOOL menu = [titles isEqualToArray:@[ @"Websites, Easels, and Notes will use:", @"Automatic", @"Light", @"Dark" ]] &&
+              [app.menu.title isEqualToString:@"View"];
+  if (!menu) { std::printf("SELFTEST-VIEWAPPEARANCE menu=0 dark=0 light=0 checked=0 automatic=0 kept=0\n"); std::fflush(stdout); done(); return; }
+  NSMenuItem *autoItem = sub.itemArray[1], *light = sub.itemArray[2], *dark = sub.itemArray[3];
+  [w openInNewTab:@"https://scheme.example/a"];
+  ArcItem* t = [w shownItem];
+  PollTitle(t, @"scheme|", 10, ^(NSString*) {
+    [NSApp sendAction:dark.action to:dark.target from:dark];
+    PollTitle(t, @"scheme|dark", 6, ^(NSString* d) {
+      BOOL isDark = [d isEqualToString:@"scheme|dark"];
+      [NSApp.mainMenu update];
+      [sub update];
+      BOOL checked = dark.state == NSControlStateValueOn && light.state == NSControlStateValueOff;
+      BOOL kept = [SettingObject(@"webAppearance") integerValue] == 2;
+      [NSApp sendAction:light.action to:light.target from:light];
+      PollTitle(t, @"scheme|light", 6, ^(NSString* l) {
+        BOOL isLight = [l isEqualToString:@"scheme|light"];
+        [NSApp sendAction:autoItem.action to:autoItem.target from:autoItem];
+        BOOL sysDark = [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+            isEqualToString:NSAppearanceNameDarkAqua];
+        NSString* want = sysDark ? @"scheme|dark" : @"scheme|light";
+        PollTitle(t, want, 6, ^(NSString* a) {
+        BOOL automatic = WebAppearanceMode() == 0 && [a isEqualToString:want];
+        std::printf("SELFTEST-VIEWAPPEARANCE menu=%d dark=%d light=%d checked=%d automatic=%d kept=%d\n", menu, isDark, isLight,
+                    checked, automatic, kept);
+        if (!isLight || !isDark) std::printf("SELFTEST-VIEWAPPEARANCE-DEBUG dark=%s light=%s system=%s\n", d.UTF8String, l.UTF8String,
+                                             [NSApp.effectiveAppearance.name UTF8String]);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://scheme.example/", "");
+        done();
+        });
+      });
+    });
+  });
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, done); }); }); }); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); });
     });
     return YES;
   }
@@ -619,6 +686,12 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     [window openInNewTab:@"about:blank"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunSidebarFocusCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"viewappearance"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunAppearanceCheck(window, done);
     });
     return YES;
   }
