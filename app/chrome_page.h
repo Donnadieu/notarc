@@ -12,6 +12,9 @@
 
 BOOL ChromePagesEnabled(void);  // user default "chromePages", --chrome-pages, or NOTARC_CHROME_PAGES=1 with --selftest; off by default
 
+// How many times Chromium asked a page window to go into its own full screen (ignored; tests).
+NSUInteger PageWindowFullScreenAsksForTest(void);
+
 @interface ChromePageHost : NSObject
 - (instancetype)initWithClient:(CefRefPtr<CefClient>)client
                            url:(NSString*)url

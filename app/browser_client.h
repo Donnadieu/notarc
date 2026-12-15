@@ -17,6 +17,13 @@
 #include "include/cef_resource_request_handler.h"
 #include "include/cef_request_handler.h"
 
+// The main frame's address, or "" while the browser has no main frame (it's closing, or its renderer is being
+// swapped): GetMainFrame() can be null then, and reading through it crashed NotArc's auto-archive timer.
+inline std::string MainFrameURL(CefRefPtr<CefBrowser> b) {
+  CefRefPtr<CefFrame> f = b ? b->GetMainFrame() : nullptr;
+  return f ? f->GetURL().ToString() : std::string();
+}
+
 class BrowserClient : public CefClient,
                       public CefDisplayHandler,
                       public CefLifeSpanHandler,

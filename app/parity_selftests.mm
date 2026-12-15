@@ -436,6 +436,7 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
     ArcItem* t = [w shownItem];
     NSUInteger asks = w.nativeFullScreenTogglesForTest;
     NSRect cardBefore = w.pageCardFrame;
+    __block BOOL pageWindowStays = NO;
     [w clickPageForTest:t x:60 y:60];
     PollTitle(t, @"fs|1", 12, ^(NSString* title) {
       NSRect wb = w.window.contentView.bounds, card = w.pageCardFrame;
@@ -447,19 +448,36 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
       NSArray* f = [title componentsSeparatedByString:@"|"];
       BOOL pageSize = f.count == 4 && fabs([f[2] doubleValue] - card.size.width) < 2 &&
                       fabs([f[3] doubleValue] - card.size.height) < 2;
+      // The page's own window (a Chrome-style page is a child window) must not take a screen of its own: only
+      // NotArc's window goes into full screen (Chromium starts its own full screen on the page window otherwise).
+      int otherFull = 0;
+      for (NSWindow* x in NSApp.windows)
+        if (x != w.window && (x.styleMask & NSWindowStyleMaskFullScreen)) ++otherFull;
+      pageWindowStays = otherFull == 0;
+      if (!pageWindowStays) std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG otherFullScreenWindows=%d\n", otherFull);
       [w runJS:@"document.exitFullscreen()" inItem:t];
       PollTitle(t, @"fs|0", 12, ^(NSString* title2) {
         BOOL left = !w.pageFullscreen && ![w sidebarHidden] && w.pageCardRadius > 0 &&
                     NSEqualRects(w.pageCardFrame, cardBefore) && w.nativeFullScreenTogglesForTest == asks + 2;
         BOOL saved = SettingBool(@"sidebarHidden") == savedBefore;
-        std::printf("SELFTEST-PAGEFULLSCREEN entered=%d native=%d fills=%d chromeGone=%d pageSize=%d left=%d saved=%d\n",
-                    entered, native, fills, chromeGone, pageSize, left, saved);
-        if (!pageSize || !left)
-          std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG title=%s after=%s card=%s window=%s\n", title.UTF8String,
-                      title2.UTF8String, NSStringFromRect(card).UTF8String, NSStringFromRect(wb).UTF8String);
-        std::fflush(stdout);
-        BrowserClient::SetTestResponse("https://fullscreen.example/", "");
-        done();
+        // again: a second time in and out works the same (Chromium's own full-screen state came back out).
+        [w clickPageForTest:t x:60 y:60];
+        PollTitle(t, @"fs|1", 12, ^(NSString*) {
+          BOOL in2 = w.pageFullscreen;
+          [w runJS:@"document.exitFullscreen()" inItem:t];
+          PollTitle(t, @"fs|0", 12, ^(NSString*) {
+            BOOL again = in2 && !w.pageFullscreen && ![w sidebarHidden];
+            std::printf("SELFTEST-PAGEFULLSCREEN entered=%d native=%d fills=%d chromeGone=%d pageSize=%d left=%d saved=%d "
+                        "pageWindowStays=%d again=%d\n", entered, native, fills, chromeGone, pageSize, left, saved,
+                        pageWindowStays, again);
+            if (!pageSize || !left)
+              std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG title=%s after=%s card=%s window=%s\n", title.UTF8String,
+                          title2.UTF8String, NSStringFromRect(card).UTF8String, NSStringFromRect(wb).UTF8String);
+            std::fflush(stdout);
+            BrowserClient::SetTestResponse("https://fullscreen.example/", "");
+            done();
+          });
+        });
       });
     });
   });

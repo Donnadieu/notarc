@@ -1,6 +1,8 @@
 #import "app/chrome_page.h"
 
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
@@ -60,6 +62,54 @@ class PageWindowDelegate : public CefWindowDelegate {
 
 }  // namespace
 
+// A page's own full screen (a video's button) takes NotArc's whole window into full screen, as in Arc
+// (MainWindowController browser:pageFullscreen:). Chromium would also put the page's own window into macOS full screen,
+// in a Space of its own apart from NotArc's window; a page window ignores that ask. The page still fills its card,
+// which fills the screen.
+static NSUInteger gPageWindowFullScreenAsks = 0;
+static const void* kPageWindowKey = &kPageWindowKey;
+NSUInteger PageWindowFullScreenAsksForTest() { return gPageWindowFullScreenAsks; }
+static void KeepPageWindowOutOfFullScreen(NSWindow* w) {
+  if (!w) return;
+  objc_setAssociatedObject(w, kPageWindowKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  // Once per window class ([w class], not a KVO subclass): page windows skip toggleFullScreen:, others keep it.
+  static NSMutableSet<NSString*>* done = [NSMutableSet set];
+  Class cls = [w class];
+  NSString* key = NSStringFromClass(cls);
+  if ([done containsObject:key]) return;
+  [done addObject:key];
+  Method m = class_getInstanceMethod(cls, @selector(toggleFullScreen:));
+  if (!m) return;
+  __block IMP original = method_getImplementation(m);
+  IMP replacement = imp_implementationWithBlock(^(NSWindow* me, id sender) {
+    if ([objc_getAssociatedObject(me, kPageWindowKey) boolValue]) {
+      // Tell Chromium the transition happened (it waits for it, and a page that never finished entering full
+      // screen kept NotArc from quitting), without the window leaving NotArc's.
+      ++gPageWindowFullScreenAsks;
+      BOOL entering = ![objc_getAssociatedObject(me, &gPageWindowFullScreenAsks) boolValue];
+      objc_setAssociatedObject(me, &gPageWindowFullScreenAsks, @(entering), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      id<NSWindowDelegate> d = me.delegate;
+      NSNotification* will = [NSNotification notificationWithName:entering ? NSWindowWillEnterFullScreenNotification
+                                                                          : NSWindowWillExitFullScreenNotification
+                                                           object:me];
+      NSNotification* did = [NSNotification notificationWithName:entering ? NSWindowDidEnterFullScreenNotification
+                                                                         : NSWindowDidExitFullScreenNotification
+                                                          object:me];
+      SEL willSel = entering ? @selector(windowWillEnterFullScreen:) : @selector(windowWillExitFullScreen:);
+      SEL didSel = entering ? @selector(windowDidEnterFullScreen:) : @selector(windowDidExitFullScreen:);
+      if ([d respondsToSelector:willSel]) ((void (*)(id, SEL, id))objc_msgSend)(d, willSel, will);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if ([d respondsToSelector:didSel]) ((void (*)(id, SEL, id))objc_msgSend)(d, didSel, did);
+      });
+      return;
+    }
+    ((void (*)(id, SEL, id))original)(me, @selector(toggleFullScreen:), sender);
+  });
+  // Add on the class itself when it inherits the method, so its superclass (NSWindow) is untouched.
+  if (!class_addMethod(cls, @selector(toggleFullScreen:), replacement, method_getTypeEncoding(m)))
+    original = method_setImplementation(m, replacement);
+}
+
 // The placeholder reports every move/resize/visibility change, including ones from its ancestors.
 @interface ChromePagePlaceholder : NSView
 @property(nonatomic, weak) ChromePageHost* host;
@@ -113,6 +163,7 @@ class PageWindowDelegate : public CefWindowDelegate {
   w.backgroundColor = NSColor.clearColor;
   w.hasShadow = NO;
   w.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
+  KeepPageWindowOutOfFullScreen(w);
   // The page is part of the NotArc window, never a window of its own (Omar, Dec 15 2026: a press and drag on a page
   // pulled it out of NotArc as a loose window). Chromium turns a press that reaches a page window's frame into a
   // window drag whenever that window is movable (NativeWidgetMacNSWindowTitledFrame), so it isn't; a move that

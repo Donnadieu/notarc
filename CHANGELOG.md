@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- A video's full screen no longer also puts the page's own window into a separate full-screen Space of its own
+  (Chromium asked for that with Chrome-style pages); only NotArc's window goes full screen, with the page filling it.
+- Fixed a crash when the auto-archive timer looked at a tab whose page was closing (no main frame yet).
 - Four more of Arc's menu commands: File > Share… (macOS's share menu), Edit > Copy URL as Quote (Ctrl+Shift+Cmd+C:
   a link that opens the page at the selected text), Edit > Find > Use Selection to Find, and View > Separate Page from
   Split View (the page stays open as its own tab). 107 of Arc's 123 commands. New check: MENUCMDS2.

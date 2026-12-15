@@ -6318,7 +6318,7 @@ static NSString* RelativeAgo(NSDate* d) {
 - (BOOL)canGoBack { auto b = [self currentBrowser]; return b && b->CanGoBack(); }
 - (NSString*)currentURL {
   auto b = [self currentBrowser];
-  return b ? [NSString stringWithUTF8String:b->GetMainFrame()->GetURL().ToString().c_str()] : _shown.url;
+  return b ? [NSString stringWithUTF8String:MainFrameURL(b).c_str()] : _shown.url;
 }
 
 // Chromium zoom levels: 0 = 100%, each step is a factor of 1.2.
@@ -8720,7 +8720,7 @@ static NSString* SiteOf(NSString* url) {
   if (!pinnedOrFavorite) return NO;
   auto it = _browsers.find(item.browserId);
   NSString* current = it != _browsers.end()
-                          ? [NSString stringWithUTF8String:it->second->GetMainFrame()->GetURL().ToString().c_str()]
+                          ? [NSString stringWithUTF8String:MainFrameURL(it->second).c_str()]
                           : item.url;
   NSString* from = SiteOf(current), *to = SiteOf(url);
   return from.length && to.length && ![from isEqualToString:to];
@@ -9465,7 +9465,7 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   f->ExecuteJavaScript(BoostApplyScript(b).UTF8String, f->GetURL(), 0);
 }
 - (void)applyBoostsEverywhere {
-  for (auto& kv : _browsers) [self applyBoostToBrowser:kv.first url:[NSString stringWithUTF8String:kv.second->GetMainFrame()->GetURL().ToString().c_str()]];
+  for (auto& kv : _browsers) [self applyBoostToBrowser:kv.first url:[NSString stringWithUTF8String:MainFrameURL(kv.second).c_str()]];
   [self updateBoostIndicator];
 }
 - (Boost*)boostForCurrentSiteCreate:(BOOL)create {
@@ -11980,7 +11980,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
 - (NSString*)itemCurrentURL:(ArcItem*)item {
   auto it = _browsers.find(item.browserId);
   if (it == _browsers.end()) return item.url;
-  std::string url = it->second->GetMainFrame()->GetURL().ToString();
+  std::string url = MainFrameURL(it->second);
   return url.empty() ? item.url : [NSString stringWithUTF8String:url.c_str()];
 }
 
@@ -14589,7 +14589,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
     if (done) done(0);
     return;
   }
-  std::string url = b->GetMainFrame()->GetURL().ToString();
+  std::string url = MainFrameURL(b);
   std::string host = HostOf(url);
   if (getenv("NOTARC_COOKIE_DEBUG"))
     fprintf(stderr, "COOKIE-CLEARSITE url=%s shown=%s\n", url.c_str(), _shown.url.UTF8String ?: "-");
