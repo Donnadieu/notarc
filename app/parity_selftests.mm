@@ -273,7 +273,8 @@ static void RunMenuBarCheck(BOOL dump) {
 // hidden sidebar with the tab's row selected and on screen. notes: Help > Release Notes opens NotArc's changelog.
 // info: Copy NotArc Info's text names the version, macOS and Chromium (the check doesn't touch the clipboard).
 // wired: Set as Default Browser, Paste and Match Style and Reveal NotArc Data reach a handler (not run: they'd
-// change the default browser, the clipboard or open Finder).
+// change the default browser, the clipboard or open Finder). chromeCmds: Save Page As, Task Manager, Inspect Elements
+// and JavaScript Console can run on a web page (Chrome-style pages), not run here.
 static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
   BOOL (^section)(SEL, NSString*) = ^BOOL(SEL sel, NSString* sid) {
     [NSApp sendAction:sel to:w from:nil];
@@ -304,6 +305,18 @@ static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
     [w reloadPage:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       ArcItem* page = [w shownItem];
+      // Chromium's own commands are there for a web page with Chrome-style pages (not run: they open dialogs and
+      // windows); the developer ones always have a target.
+      BOOL chromeCmds = !ChromePagesEnabled() ||
+                    ([w canRunChromeCommand:"IDC_SAVE_PAGE"] && [w canRunChromeCommand:"IDC_TASK_MANAGER"] &&
+                     [w canRunChromeCommand:"IDC_DEV_TOOLS_INSPECT"] && [w canRunChromeCommand:"IDC_DEV_TOOLS_CONSOLE"]);
+      chromeCmds = chromeCmds && [NSApp targetForAction:@selector(inspectElements:) to:w from:nil] &&
+                 [NSApp targetForAction:@selector(showJavaScriptConsole:) to:w from:nil];
+      if (!chromeCmds)
+        std::printf("SELFTEST-MENUCMDS-DEBUG save=%d task=%d inspect=%d console=%d url=%s\n",
+                  [w canRunChromeCommand:"IDC_SAVE_PAGE"], [w canRunChromeCommand:"IDC_TASK_MANAGER"],
+                  [w canRunChromeCommand:"IDC_DEV_TOOLS_INSPECT"], [w canRunChromeCommand:"IDC_DEV_TOOLS_CONSOLE"],
+                  w.currentURL.UTF8String ?: "-");
       [NSApp sendAction:@selector(viewPageSource:) to:w from:nil];
       BOOL source = [[w shownItem].url isEqualToString:@"view-source:https://menu-cmds.example/page"];
       [w showItem:page];
@@ -320,8 +333,8 @@ static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
                      [NSApp targetForAction:@selector(revealAppData:)] != nil &&
                      [w respondsToSelector:@selector(pasteAsPlainText:)];
         std::printf("SELFTEST-MENUCMDS downloads=%d media=%d easels=%d boosts=%d archive=%d stop=%d source=%d reveal=%d "
-                    "notes=%d info=%d wired=%d\n",
-                    downloads, media, easels, boosts, archive, stop, source, reveal, notes, info, wired);
+                    "notes=%d info=%d wired=%d chromeCmds=%d\n",
+                    downloads, media, easels, boosts, archive, stop, source, reveal, notes, info, wired, chromeCmds);
         if (!source || !notes) std::printf("SELFTEST-MENUCMDS-DEBUG shown=%s\n", [w shownItem].url.UTF8String ?: "-");
         std::fflush(stdout);
         BrowserClient::SetTestResponse("https://menu-cmds.example/", "");
@@ -483,12 +496,46 @@ static void RunSidebarFocusCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// SELFTEST-JUMPSELECTION: Edit > Find > Jump to Selection (Cmd-J) scrolls the page back to its selected text, as
+// in Arc. selected: text far down the page is selected while the page is at the top; jumped: after the command
+// the page has scrolled so that text is on screen.
+static void RunJumpSelectionCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://jump.example/",
+      "<html><head><title>jump</title></head><body style='margin:0'><div style='height:5000px'></div>"
+      "<p id=x>far down</p><div style='height:2000px'></div></body></html>");
+  [w openInNewTab:@"https://jump.example/page"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('x'));"
+             @"getSelection().removeAllRanges();getSelection().addRange(r);scrollTo(0,0);"
+             @"document.title='js|'+getSelection().toString()+'|'+scrollY;})()"
+        inItem:t];
+    PollTitle(t, @"js|", 10, ^(NSString* before) {
+      BOOL selected = [before isEqualToString:@"js|far down|0"];
+      [NSApp sendAction:@selector(jumpToSelection:) to:w from:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [w runJS:@"(()=>{const b=document.getElementById('x').getBoundingClientRect();"
+                 @"document.title='jd|'+(b.top>=0&&b.bottom<=innerHeight?1:0)+'|'+scrollY;})()"
+            inItem:t];
+        PollTitle(t, @"jd|", 10, ^(NSString* after) {
+          BOOL jumped = [after hasPrefix:@"jd|1|"];
+          std::printf("SELFTEST-JUMPSELECTION selected=%d jumped=%d\n", selected, jumped);
+          if (!selected || !jumped) std::printf("SELFTEST-JUMPSELECTION-DEBUG %s %s\n", before.UTF8String, after.UTF8String);
+          std::fflush(stdout);
+          BrowserClient::SetTestResponse("https://jump.example/", "");
+          done();
+        });
+      });
+    });
+  });
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, done); }); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, done); }); }); }); }); });
     });
     return YES;
   }
@@ -502,6 +549,12 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     [window openInNewTab:@"about:blank"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunSidebarFocusCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"jump"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunJumpSelectionCheck(window, done);
     });
     return YES;
   }

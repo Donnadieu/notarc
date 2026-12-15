@@ -75,7 +75,7 @@ Capture Full Page | captureFullPage:
 Capture in Portrait Mode | capturePortrait:
 +captureVisiblePage:
 -@Capture
-!Save Page As | ⇧⌘S
+Save Page As | savePageAs: | ⇧⌘S
 Print | printPage: | ⌘P
 # Edit
 Undo | undo: | ⌘Z
@@ -102,7 +102,7 @@ Find… | findInPage: | ⌘F
 Find Next | findNext: | ⌘G
 Find Previous | findPrevious: | ⇧⌘G
 !Use Selection to Find
-!Jump to Selection | ⌘J
+Jump to Selection | jumpToSelection: | ⌘J
 <
 > Spelling and Grammar
 Show Spelling and Grammar | showGuessPanel: | ⌘:
@@ -187,15 +187,15 @@ Zoom In | zoomIn: | ⌘+
 ~Zoom In | zoomIn: | ⌘=
 Zoom Out | zoomOut: | ⌘-
 ---
-!Cast
+Cast | castPage:
 ---
 > Developer
 View Source | viewPageSource: | ⌥⌘U
 Developer Tools | toggleDevTools: | ⌥⌘I
-!Inspect Elements | ⌥⌘C
-!JavaScript Console | ⌥⌘J
+Inspect Elements | inspectElements: | ⌥⌘C
+JavaScript Console | showJavaScriptConsole: | ⌥⌘J
 !Network Inspector
-!Allow JavaScript from Apple Events
+Allow JavaScript from Apple Events | toggleJavaScriptFromAppleEvents:
 Toggle Developer Mode | toggleDeveloperMode: | ⌃D
 +resetDeveloperModeSites:
 <
@@ -302,7 +302,7 @@ Release Notes | showReleaseNotes:
 !Export Notes
 ---
 > Troubleshooting
-!Open Task Manager
+Open Task Manager | openTaskManager:
 ---
 Reveal NotArc Data | revealAppData:
 Copy NotArc Info | copyAppInfo:

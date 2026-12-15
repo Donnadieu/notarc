@@ -4,6 +4,10 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- More of Arc's menu commands: Save Page As (Shift+Cmd+S), Jump to Selection (Cmd+J), Cast, Inspect Elements
+  (Opt+Cmd+C), JavaScript Console (Opt+Cmd+J), Allow JavaScript from Apple Events and Open Task Manager. They're
+  Chromium's own and need Chrome-style pages; without them the developer commands open Developer Tools. 103 of Arc's
+  123 commands are in place. New check: JUMPSELECTION.
 - Clicking into a page no longer makes the sidebar lighter (Omar, Dec 15). With Chrome-style pages a page is its own
   small window inside NotArc's, and it counted as another window taking focus. As in Arc, the sidebar now dims only
   when NotArc's window really isn't in front (another app or another window). New check: SIDEBARFOCUS.
@@ -15,7 +19,7 @@ or later. From 0.5.0 on, NotArc updates itself.
   with Arc's names and keys (Archive Tab Cmd+W, Close Window Shift+Cmd+W, New Note Ctrl+Shift+N, New Easel
   Ctrl+Shift+E, Capture Shift+Cmd+2, Show/Hide Toolbar Shift+Cmd+D, View History Cmd+Y in Archive). NotArc's own
   commands sit next to the Arc commands they go with; Split View and Format moved into View and Edit as in Arc. A
-  shortcut you set yourself follows its command. New check: MENUBAR (96 of Arc's 123 commands so far, all with Arc's
+  shortcut you set yourself follows its command. New check: MENUBAR (103 of Arc's 123 commands so far, all with Arc's
   keys and in Arc's order).
 - New menu commands from Arc: Set as Default Browser, Paste and Match Style, Stop Loading, Clear Cache and Refresh,
   View Source, Reveal Tab in Sidebar, Clear Archive (asks first), View Easels & Notes, View Media, View Boosts,

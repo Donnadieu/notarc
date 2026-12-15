@@ -730,6 +730,14 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (IBAction)viewPageSource:(id)sender;
 - (IBAction)revealCurrentTabInSidebar:(id)sender;
 - (BOOL)shownTabRevealedForTest;
+- (BOOL)canRunChromeCommand:(const char*)name;
+- (IBAction)savePageAs:(id)sender;
+- (IBAction)inspectElements:(id)sender;
+- (IBAction)showJavaScriptConsole:(id)sender;
+- (IBAction)openTaskManager:(id)sender;
+- (IBAction)castPage:(id)sender;
+- (IBAction)toggleJavaScriptFromAppleEvents:(id)sender;
+- (IBAction)jumpToSelection:(id)sender;
 - (void)browser:(int)browserId pageFullscreen:(BOOL)on;
 - (BOOL)pageFullscreen;
 - (void)applyWindowActive;

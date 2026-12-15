@@ -44,6 +44,7 @@
 #import "app/main_window_max.h"
 #import "app/ad_blockers_window.h"
 #include "app/content_blocker.h"
+#include "include/cef_id_mappers.h"
 #include "include/cef_devtools_message_observer.h"
 
 #include <cstdio>
@@ -13706,6 +13707,14 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (mi.action == @selector(viewPageSource:) || mi.action == @selector(clearCacheAndRefresh:))
     return [[self currentURL] hasPrefix:@"http"];
   if (mi.action == @selector(revealCurrentTabInSidebar:)) return _shown != nil;
+  if (mi.action == @selector(savePageAs:)) return [self canRunChromeCommand:"IDC_SAVE_PAGE"];
+  if (mi.action == @selector(openTaskManager:)) return [self canRunChromeCommand:"IDC_TASK_MANAGER"];
+  if (mi.action == @selector(castPage:)) return [self canRunChromeCommand:"IDC_ROUTE_MEDIA"];
+  if (mi.action == @selector(toggleJavaScriptFromAppleEvents:))
+    return [self canRunChromeCommand:"IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS"];
+  if (mi.action == @selector(inspectElements:) || mi.action == @selector(showJavaScriptConsole:) ||
+      mi.action == @selector(jumpToSelection:))
+    return [self currentBrowser] != nullptr;
   if (mi.action == @selector(pasteAsPlainText:)) return [self currentBrowser] != nullptr;
   if (mi.action == @selector(fillPassword:)) return _shown.browserId != 0 && [_shown.url hasPrefix:@"http"];
   if (mi.action == @selector(captureAreaToEasel:) || mi.action == @selector(captureFullPageToEasel:) ||
@@ -14019,6 +14028,42 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (auto b = [self currentBrowser]) b->StopLoad();
 }
 - (IBAction)clearCacheAndRefresh:(id)sender { [self siteSettingsClearCache:sender]; }
+
+// Arc's menu commands that are Chromium's own (Chrome-style pages): Save Page As, Inspect Elements, JavaScript
+// Console, Task Manager, Cast, Allow JavaScript from Apple Events. Without Chrome-style pages the two developer
+// commands open Developer Tools; the others are off.
+static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name(name); }
+- (BOOL)canRunChromeCommand:(const char*)name {
+  auto b = [self currentBrowser];
+  int cmd = ChromeCommandID(name);
+  return b && cmd > 0 && ChromePagesEnabled() && b->GetHost()->CanExecuteChromeCommand(cmd);
+}
+- (BOOL)runChromeCommand:(const char*)name {
+  if (![self canRunChromeCommand:name]) return NO;
+  [self currentBrowser]->GetHost()->ExecuteChromeCommand(ChromeCommandID(name), CEF_WOD_CURRENT_TAB);
+  return YES;
+}
+- (IBAction)savePageAs:(id)sender { [self runChromeCommand:"IDC_SAVE_PAGE"]; }
+- (IBAction)inspectElements:(id)sender {
+  if (![self runChromeCommand:"IDC_DEV_TOOLS_INSPECT"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
+    [self toggleDevTools:sender];
+}
+- (IBAction)showJavaScriptConsole:(id)sender {
+  if (![self runChromeCommand:"IDC_DEV_TOOLS_CONSOLE"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
+    [self toggleDevTools:sender];
+}
+- (IBAction)openTaskManager:(id)sender { [self runChromeCommand:"IDC_TASK_MANAGER"]; }
+- (IBAction)castPage:(id)sender { [self runChromeCommand:"IDC_ROUTE_MEDIA"]; }
+- (IBAction)toggleJavaScriptFromAppleEvents:(id)sender { [self runChromeCommand:"IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS"]; }
+
+// Edit > Find > Jump to Selection (Cmd-J): scrolls the page back to its selected text.
+- (IBAction)jumpToSelection:(id)sender {
+  if (_shown)
+    [self runJS:@"(()=>{const s=getSelection();if(!s.rangeCount)return;const r=s.getRangeAt(0);"
+                @"const e=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;"
+                @"if(e)e.scrollIntoView({block:'center'});})()"
+          inItem:_shown];
+}
 
 // View > Developer > View Source (Opt-Cmd-U): the page's source in a new tab, as Chromium does.
 - (IBAction)viewPageSource:(id)sender {
