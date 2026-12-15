@@ -46,6 +46,17 @@ for p in $(seq 1 "$PASSES"); do
        print; printf T "%6.1f %s", time - $t, $_' > "$LOG" &
     PIDS+=($!); LOGS+=("$LOG")
   done
+  # The Arc parity part (app/parity_selftests.mm: MENUBAR, MENUCMDS, HISTORYPAGE), with Chrome-style pages on, beside
+  # the others; with NOTARC_SELFTEST_HALF it runs with the last part.
+  if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "${NOTARC_SELFTEST_HALF##* }" = "$SHARDS" ]; then
+    HOME_DIR="$WORK/p$p-parity"
+    python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
+    mkdir -p "$HOME_DIR/tmp"
+    LOG="$LOGDIR/selftest-$STAMP-p$p-parity.log"
+    CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_ONLY=parity NOTARC_CHROME_PAGES=1 \
+      perl -e 'alarm 120; exec @ARGV' "$BIN" --selftest > "$LOG" 2>&1 &
+    PIDS+=($!); LOGS+=("$LOG")
+  fi
   EXITS=""
   for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
   SECS=$(( $(date +%s) - START ))

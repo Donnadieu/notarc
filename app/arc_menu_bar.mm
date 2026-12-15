@@ -23,7 +23,7 @@ About NotArc | orderFrontStandardAboutPanel:
 ---
 Settings… | showSettings: | ⌘,
 +showPasswords:
-!Set as Default Browser
+Set as Default Browser | setAsDefaultBrowser:
 ---
 Import from Another Browser… | importEverythingFromArcMenu:
 +importBookmarksFromMenu:
@@ -89,7 +89,7 @@ Copy URL as Markdown | copyCurrentURLAsMarkdown: | ⌥⇧⌘C
 +copyCleanLink:
 +copyPageAsMarkdown:
 Paste | paste: | ⌘V
-!Paste and Match Style | ⇧⌘V
+Paste and Match Style | pasteAsPlainText: | ⇧⌘V
 +pasteAndGo:
 Delete | delete:
 Select All | selectAll: | ⌘A
@@ -159,11 +159,11 @@ Show/Hide Sidebar | toggleSidebar: | ⌘S
 ~Show/Hide Toolbar | toggleToolbar: | ⇧⌘D
 +toggleSpaceHeader:
 ---
-!Stop Loading | ⌘.
+Stop Loading | stopLoadingPage: | ⌘.
 Refresh the Page | reloadPage: | ⌘R
 @Force Refresh the Page | hardReload: | ⇧⌘R
 Clear Cookies and Refresh | clearCookiesAndRefresh:
-!Clear Cache and Refresh
+Clear Cache and Refresh | clearCacheAndRefresh:
 ---
 Add Split View | addVerticalSplit: | ⌃⇧=
 Close this Split Pane | closeSplitPane: | ⌃⇧-
@@ -190,7 +190,7 @@ Zoom Out | zoomOut: | ⌘-
 !Cast
 ---
 > Developer
-!View Source | ⌥⌘U
+View Source | viewPageSource: | ⌥⌘U
 Developer Tools | toggleDevTools: | ⌥⌘I
 !Inspect Elements | ⌥⌘C
 !JavaScript Console | ⌥⌘J
@@ -259,7 +259,7 @@ Previous Tab | previousTab: | ⌥⌘↑
 ~+selectTabFromMenu:#6
 ~+selectTabFromMenu:#7
 ~+selectTabFromMenu:#8
-!Reveal Tab in Sidebar
+Reveal Tab in Sidebar | revealCurrentTabInSidebar:
 ---
 Clear Unpinned Tabs | clearToday: | ⇧⌘K
 Reset all tabs in this Space | resetAllPinnedTabs:
@@ -274,7 +274,7 @@ Go Forward | goForward: | ⌘]
 ---
 View History | showHistory: | ⌘Y
 View Archive | showArchive:
-!Clear Archive
+Clear Archive | clearArchive:
 +clearHistory:
 +clearBrowsingData:
 # Extensions
@@ -289,23 +289,23 @@ Zoom | performZoom:
 ---
 View Library | showLibrary: | ⇧⌘L
 View Downloads | showDownloads: | ⇧⌘J
-!View Easels & Notes
-!View Media
-!View Boosts
+View Easels & Notes | showEaselsAndNotes:
+View Media | showMediaLibrary:
+View Boosts | showBoostsLibrary:
 ---
 Bring All to Front | arrangeInFront:
 # Help
 !Getting Started
 Essential Keyboard Shortcuts | showKeyboardShortcuts:
-!Release Notes
+Release Notes | showReleaseNotes:
 !Restore Data
 !Export Notes
 ---
 > Troubleshooting
 !Open Task Manager
 ---
-!Reveal NotArc Data
-!Copy NotArc Info
+Reveal NotArc Data | revealAppData:
+Copy NotArc Info | copyAppInfo:
 <
 )";
 

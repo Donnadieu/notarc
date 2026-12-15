@@ -264,11 +264,88 @@ static void RunMenuBarCheck(BOOL dump) {
   std::fflush(stdout);
 }
 
-void RunParityChecksAtLaunch(void) {
-  if (![NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"menubar"]) RunMenuBarCheck(NO);
+
+// SELFTEST-MENUCMDS: the Arc menu commands NotArc gained with the Arc menu bar do what Arc's do.
+// downloads/media/easels/boosts: Window > View … opens that Library section in the sidebar, and again closes it.
+// archive: Archive > Clear Archive empties it. stop: View > Stop Loading leaves the page not loading. source: View >
+// Developer > View Source opens view-source: of the page in a new tab. reveal: Tabs > Reveal Tab in Sidebar shows the
+// hidden sidebar with the tab's row selected and on screen. notes: Help > Release Notes opens NotArc's changelog.
+// info: Copy NotArc Info's text names the version, macOS and Chromium (the check doesn't touch the clipboard).
+// wired: Set as Default Browser, Paste and Match Style and Reveal NotArc Data reach a handler (not run: they'd
+// change the default browser, the clipboard or open Finder).
+static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
+  BOOL (^section)(SEL, NSString*) = ^BOOL(SEL sel, NSString* sid) {
+    [NSApp sendAction:sel to:w from:nil];
+    BOOL open = [w.librarySectionForTest isEqual:sid] && w.libraryInSidebar && w.libraryShown;
+    [NSApp sendAction:sel to:w from:nil];
+    return open && !w.libraryShown;
+  };
+  BOOL downloads = section(@selector(showDownloads:), @"downloads");
+  BOOL media = section(@selector(showMediaLibrary:), @"media");
+  BOOL easels = section(@selector(showEaselsAndNotes:), @"easels");
+  BOOL boosts = section(@selector(showBoostsLibrary:), @"boosts");
+  ArcSpace* space = [w currentSpace];
+  ArcItem* gone = [ArcItem new];
+  gone.url = @"https://menu-archived.example/";
+  gone.title = @"Archived for the check";
+  [w archiveItem:gone space:space reason:@"selftest"];
+  BOOL had = w.archivedTabs.count > 0;
+  [NSApp sendAction:@selector(clearArchive:) to:w from:nil];
+  BOOL archive = had && w.archivedTabs.count == 0;
+  BrowserClient::SetTestResponse("https://menu-cmds.example/",
+                                 "<html><head><title>Menu Commands</title></head><body><p>menu</p></body></html>");
+  BrowserClient::SetTestResponse("https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md",
+                                 "<html><head><title>Changelog</title></head><body>notes</body></html>");
+  [w openInNewTab:@"https://menu-cmds.example/page"];
+  [NSApp sendAction:@selector(stopLoadingPage:) to:w from:nil];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    BOOL stop = ![w isLoading];
+    [w reloadPage:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      ArcItem* page = [w shownItem];
+      [NSApp sendAction:@selector(viewPageSource:) to:w from:nil];
+      BOOL source = [[w shownItem].url isEqualToString:@"view-source:https://menu-cmds.example/page"];
+      [w showItem:page];
+      if (![w sidebarHidden]) [w toggleSidebar:nil];
+      BOOL hidden = [w sidebarHidden];
+      [NSApp sendAction:@selector(revealCurrentTabInSidebar:) to:w from:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        BOOL reveal = hidden && [w shownTabRevealedForTest];
+        [NSApp sendAction:@selector(showReleaseNotes:) to:nil from:nil];
+        BOOL notes = [[w shownItem].url isEqualToString:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];
+        NSString* text = [(id)NSApp.delegate performSelector:@selector(appInfoText)];
+        BOOL info = [text hasPrefix:@"NotArc "] && [text containsString:@"\nmacOS "] && [text containsString:@"\nChromium "];
+        BOOL wired = [NSApp targetForAction:@selector(setAsDefaultBrowser:)] != nil &&
+                     [NSApp targetForAction:@selector(revealAppData:)] != nil &&
+                     [w respondsToSelector:@selector(pasteAsPlainText:)];
+        std::printf("SELFTEST-MENUCMDS downloads=%d media=%d easels=%d boosts=%d archive=%d stop=%d source=%d reveal=%d "
+                    "notes=%d info=%d wired=%d\n",
+                    downloads, media, easels, boosts, archive, stop, source, reveal, notes, info, wired);
+        if (!source || !notes) std::printf("SELFTEST-MENUCMDS-DEBUG shown=%s\n", [w shownItem].url.UTF8String ?: "-");
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://menu-cmds.example/", "");
+        BrowserClient::SetTestResponse("https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md", "");
+        done();
+      });
+    });
+  });
 }
 
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
+  if ([only isEqualToString:@"parity"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuBarCheck(NO);
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, done); });
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"menucmds"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuCommandsCheck(window, done);
+    });
+    return YES;
+  }
   if ([only isEqualToString:@"menubar"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(YES);

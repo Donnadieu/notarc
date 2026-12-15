@@ -13604,6 +13604,12 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (mi.action == @selector(exportNoteAsMarkdown:) || mi.action == @selector(copyNoteAsMarkdown:))
     return [self noteForExport] != nil;
   if (mi.action == @selector(newNoteInSplitView:)) return _space != nil && _splitItems.count < 4;
+  if (mi.action == @selector(clearArchive:)) return [self archive].count > 0;
+  if (mi.action == @selector(stopLoadingPage:)) return [self isLoading];
+  if (mi.action == @selector(viewPageSource:) || mi.action == @selector(clearCacheAndRefresh:))
+    return [[self currentURL] hasPrefix:@"http"];
+  if (mi.action == @selector(revealCurrentTabInSidebar:)) return _shown != nil;
+  if (mi.action == @selector(pasteAsPlainText:)) return [self currentBrowser] != nullptr;
   if (mi.action == @selector(fillPassword:)) return _shown.browserId != 0 && [_shown.url hasPrefix:@"http"];
   if (mi.action == @selector(captureAreaToEasel:) || mi.action == @selector(captureFullPageToEasel:) ||
       mi.action == @selector(liveClipToEasel:))
@@ -13872,6 +13878,78 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   _responderBeforeLibrary = self.window.firstResponder;
   [_library focusSearch];
 }
+// Arc's Window menu opens each Library section in the sidebar: View Downloads (Shift-Cmd-J), View Media, View Easels
+// & Notes, View Boosts. A second time on the same section closes the Library, as the Library button does.
+- (void)showLibrarySection:(NSString*)section {
+  if (_libraryShown && [_library.section isEqual:section]) {
+    [self hideLibrary];
+    return;
+  }
+  [self libraryPanel];
+  [_library openSection:section];
+  _libraryShown = YES;
+  [self layoutSidebar];
+  [self applyLibraryColors];
+  _responderBeforeLibrary = self.window.firstResponder;
+}
+- (IBAction)showDownloads:(id)sender { [self showLibrarySection:@"downloads"]; }
+- (IBAction)showMediaLibrary:(id)sender { [self showLibrarySection:@"media"]; }
+- (IBAction)showEaselsAndNotes:(id)sender { [self showLibrarySection:@"easels"]; }
+- (IBAction)showBoostsLibrary:(id)sender { [self showLibrarySection:@"boosts"]; }
+
+// Archive > Clear Archive: asks first (it can't be undone), then empties the Archive.
+- (IBAction)clearArchive:(id)sender {
+  if (![self archive].count) return;
+  if (!self.selfTestProfiles) {
+    NSAlert* a = [NSAlert new];
+    a.messageText = @"Clear your Archive?";
+    a.informativeText = [NSString stringWithFormat:@"%lu archived tabs will be removed. This can't be undone.",
+                                                   (unsigned long)_archive.count];
+    [a addButtonWithTitle:@"Clear Archive"];
+    [a addButtonWithTitle:@"Cancel"];
+    if ([a runModal] != NSAlertFirstButtonReturn) return;
+  }
+  [self clearArchiveNow];
+}
+- (void)clearArchiveNow {
+  [[self archive] removeAllObjects];
+  if (self.archivePath) ArchiveStoreSave(_archive, self.archivePath);
+  if (_libraryShown) [_library reload];
+}
+
+// View menu: Stop Loading (Cmd-.), Clear Cache and Refresh (the site's caches, then a reload past the HTTP cache).
+- (IBAction)stopLoadingPage:(id)sender {
+  if (auto b = [self currentBrowser]) b->StopLoad();
+}
+- (IBAction)clearCacheAndRefresh:(id)sender { [self siteSettingsClearCache:sender]; }
+
+// View > Developer > View Source (Opt-Cmd-U): the page's source in a new tab, as Chromium does.
+- (IBAction)viewPageSource:(id)sender {
+  NSString* url = [self currentURL];
+  if ([url hasPrefix:@"http"]) [self openInNewTab:[@"view-source:" stringByAppendingString:url]];
+}
+
+// Edit > Paste and Match Style (Shift-Cmd-V) in a page. A text field in NotArc's own UI handles it first.
+- (IBAction)pasteAsPlainText:(id)sender {
+  if (auto b = [self currentBrowser]) b->GetFocusedFrame()->PasteAndMatchStyle();
+}
+
+// Tabs > Reveal Tab in Sidebar: shows the sidebar if it's hidden, then selects and scrolls to the shown tab's row.
+- (IBAction)revealCurrentTabInSidebar:(id)sender {
+  if (!_shown) return;
+  if (_libraryShown) [self hideLibrary];
+  if (_sidebar.hidden) [self toggleSidebar:sender];
+  for (ArcItem* p = [self parentOfItem:_shown]; p; p = [self parentOfItem:p]) [_outline expandItem:p];
+  [self selectSidebarRowFor:_shown];
+  NSInteger row = [_outline rowForItem:_shown];
+  if (row >= 0) [_outline scrollRowToVisible:row];
+}
+- (BOOL)shownTabRevealedForTest {
+  NSInteger row = [_outline rowForItem:_shown];
+  return !_sidebar.hidden && row >= 0 && _outline.selectedRow == row &&
+         NSIntersectsRect([_outline rectOfRow:row], _outline.visibleRect);
+}
+
 - (LibraryPanelView*)libraryPanel {
   if (_library) return _library;
   __weak MainWindowController* weakSelf = self;

@@ -54,6 +54,7 @@
 #include "app/browser_client.h"
 #import "app/history_store.h"
 #import "app/arc_menu_bar.h"
+#include "include/cef_version.h"
 #import "app/parity_selftests.h"
 #import "app/updater.h"
 #import "app/downloads.h"
@@ -4267,7 +4268,6 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     return;
   }
-  RunParityChecksAtLaunch();  // MENUBAR
   // Arc parity checks (app/parity_selftests.mm), one at a time: NOTARC_SELFTEST_ONLY=historypage, ...
   if (RunParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
@@ -8094,7 +8094,41 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication*)app { return YES; }
 
 // Links clicked in other apps (when NotArc is the default browser) open in a Little Window.
-- (IBAction)showDownloads:(id)sender { [[DownloadManager shared] showWindow]; }
+// Arc: View Downloads opens Downloads in the Library, in the sidebar. With no browser window, the downloads window.
+- (IBAction)showDownloads:(id)sender {
+  if (self.window.window.isVisible) [self.window showDownloads:sender];
+  else [[DownloadManager shared] showWindow];
+}
+
+// Arc menu commands that aren't about one window (app/arc_menu_bar.mm lays them out).
+- (IBAction)setAsDefaultBrowser:(id)sender { MakeNotArcDefaultBrowser(^(BOOL ok){}); }  // macOS asks to confirm
+- (BOOL)validateMenuItem:(NSMenuItem*)mi {
+  if (mi.action == @selector(setAsDefaultBrowser:)) return !NotArcIsDefaultBrowser();
+  return YES;
+}
+- (IBAction)showReleaseNotes:(id)sender {
+  [self.window openInNewTab:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];
+}
+- (NSString*)appDataFolder {  // Application Support/NotArc (the self-test's own home in a test run)
+  return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
+      stringByAppendingPathComponent:@"NotArc"];
+}
+- (IBAction)revealAppData:(id)sender {
+  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:[self appDataFolder]] ]];
+}
+// Help > Troubleshooting > Copy NotArc Info: what a bug report needs, never any browsing data.
+- (NSString*)appInfoText {
+  NSDictionary* info = NSBundle.mainBundle.infoDictionary;
+  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+  return [NSString stringWithFormat:@"NotArc %@ (%@)\nmacOS %ld.%ld.%ld\nChromium %d.%d.%d.%d (CEF %s)\nChrome-style pages: %@",
+                                    info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], (long)v.majorVersion,
+                                    (long)v.minorVersion, (long)v.patchVersion, CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,
+                                    CHROME_VERSION_BUILD, CHROME_VERSION_PATCH, CEF_VERSION, ChromePagesEnabled() ? @"on" : @"off"];
+}
+- (IBAction)copyAppInfo:(id)sender {
+  [NSPasteboard.generalPasteboard clearContents];
+  [NSPasteboard.generalPasteboard setString:[self appInfoText] forType:NSPasteboardTypeString];
+}
 
 - (IBAction)checkForUpdates:(id)sender { [[Updater shared] checkInteractive:YES]; }
 

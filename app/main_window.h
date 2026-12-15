@@ -712,6 +712,20 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (void)reopenArchivedTab:(ArchivedTab*)tab;
 - (NSUInteger)archiveWindowCountForQuery:(NSString*)query;  // tests: opens the window, filters
 - (NSArray*)archivedTabs;
+// Arc menu commands (app/arc_menu_bar.mm lays them out).
+- (void)showLibrarySection:(NSString*)section;
+- (IBAction)showDownloads:(id)sender;
+- (IBAction)showMediaLibrary:(id)sender;
+- (IBAction)showEaselsAndNotes:(id)sender;
+- (IBAction)showBoostsLibrary:(id)sender;
+- (IBAction)clearArchive:(id)sender;
+- (void)clearArchiveNow;
+- (void)archiveItem:(ArcItem*)item space:(ArcSpace*)space reason:(NSString*)reason;
+- (IBAction)stopLoadingPage:(id)sender;
+- (IBAction)clearCacheAndRefresh:(id)sender;
+- (IBAction)viewPageSource:(id)sender;
+- (IBAction)revealCurrentTabInSidebar:(id)sender;
+- (BOOL)shownTabRevealedForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):
 // the tab comes back at the same place in the sidebar and leaves the Archive.
 @property(nonatomic, readonly) NSUndoManager* sidebarUndoManager;

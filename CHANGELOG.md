@@ -8,8 +8,13 @@ or later. From 0.5.0 on, NotArc updates itself.
   with Arc's names and keys (Archive Tab Cmd+W, Close Window Shift+Cmd+W, New Note Ctrl+Shift+N, New Easel
   Ctrl+Shift+E, Capture Shift+Cmd+2, Show/Hide Toolbar Shift+Cmd+D, View History Cmd+Y in Archive). NotArc's own
   commands sit next to the Arc commands they go with; Split View and Format moved into View and Edit as in Arc. A
-  shortcut you set yourself follows its command. New check: MENUBAR (82 of Arc's 123 commands so far, all with Arc's
+  shortcut you set yourself follows its command. New check: MENUBAR (96 of Arc's 123 commands so far, all with Arc's
   keys and in Arc's order).
+- New menu commands from Arc: Set as Default Browser, Paste and Match Style, Stop Loading, Clear Cache and Refresh,
+  View Source, Reveal Tab in Sidebar, Clear Archive (asks first), View Easels & Notes, View Media, View Boosts,
+  Release Notes, Reveal NotArc Data and Copy NotArc Info. View Downloads (Shift+Cmd+J) opens Downloads in the
+  Library in the sidebar, as in Arc, instead of a separate window. New check: MENUCMDS. The Arc parity checks run as
+  their own part of the suite, beside the others.
 - History (Cmd+Y, File > Show History) opens as a page in a new Today tab, as in Arc, instead of its own window: it's
   Chromium's own history page (the one Arc shows at arc://history), with Chromium's "By group" view turned off as Arc
   does. Needs Chrome-style pages (Settings); without them History keeps its own window. New check: HISTORYPAGE.
