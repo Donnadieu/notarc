@@ -592,6 +592,96 @@ static void ParityWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
   });
 }
 
+// Front-to-back place of a window among the windows on screen (CGWindowList order), or -1.
+static long ScreenOrderOf(NSWindow* win) {
+  if (!win) return -1;
+  CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+  long at = -1;
+  for (CFIndex i = 0; list && i < CFArrayGetCount(list); ++i) {
+    NSDictionary* d = (__bridge NSDictionary*)CFArrayGetValueAtIndex(list, i);
+    if ([d[(id)kCGWindowNumber] longValue] == win.windowNumber) { at = i; break; }
+  }
+  if (list) CFRelease(list);
+  return at;
+}
+
+// SELFTEST-FLOATABOVE: the floating video (Arc's mini video over the sidebar's bottom-left, when you leave a tab that
+// plays one) is in front of the page, never under it (Omar, Dec 15 2026: in 0.30.15 the white page covered the
+// video's right side). The page is the shown tab's own window with Chrome-style pages, else the NotArc window.
+// floated: leaving the playing tab floats its video; overlaps: the video reaches over the page (so the order shows);
+// above: the video is in front of the page; afterSwitch / afterResize: still in front after showing another tab and
+// after the window changes size (both re-place the page); attached: the page stays on its card (PR #242).
+static void RunFloatAboveCheck(MainWindowController* w, void (^done)(void)) {
+  NSString* dir = [NSHomeDirectory() stringByAppendingPathComponent:@"NotArcMediaTest"];
+  NSData* html = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"media-test.html"]];
+  NSData* webm = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"media-test.webm"]];
+  if (!html || !webm) {
+    std::printf("SELFTEST-FLOATABOVE chromePages=%d floated=0 overlaps=0 above=0 afterSwitch=0 afterResize=0 attached=0 "
+                "fixture=0\n", ChromePagesEnabled());
+    std::fflush(stdout);
+    return done();
+  }
+  auto serve = [](NSString* url, NSData* d) {
+    BrowserClient::SetTestResponse(url.UTF8String, d ? std::string((const char*)d.bytes, d.length) : std::string());
+  };
+  serve(@"https://floatabove.example/watch", html);
+  serve(@"https://floatabove.example/media-test.webm", webm);
+  // A narrow sidebar, as in Omar's screenshot: the video (222 pt, 20 pt in) then reaches over the page card.
+  CGFloat sidebarWas = w.sidebarWidth;
+  [w setSidebarWidth:200];
+  [w openInNewTab:@"https://floatabove.example/watch"];
+  ArcItem* t = w.shownItem;
+  BOOL (^floating)(void) = ^BOOL { return w.floatingVideoWindow != nil && w.floatingVideoItem == t; };
+  NSWindow* (^page)(void) = ^NSWindow* {
+    ChromePageHost* h = w.chromePageOfShownForTest;
+    return h ? h.pageWindow : w.window;
+  };
+  BOOL (^above)(void) = ^BOOL {
+    long v = ScreenOrderOf(w.floatingVideoWindow), p = ScreenOrderOf(page());
+    return v >= 0 && p >= 0 && v < p;
+  };
+  ParityWaitUntil(^{ [w pollMediaNow]; return t.mediaPlaying; }, 30, ^{
+    [w openInNewTab:@"https://example.com/float-above-1"];
+    ParityWaitUntil(floating, 16, ^{
+      // Let the new tab's page settle on its card (it's attached as the window's child once it has a frame).
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        BOOL floated = floating();
+        NSRect vf = w.floatingVideoWindow.frame, pf = page().frame;
+        BOOL overlaps = NSIntersectsRect(vf, pf);
+        BOOL above1 = above();
+        std::printf("FLOATABOVE-DEBUG video=%s page=%s orderVideo=%ld orderPage=%ld main=%ld children=%lu\n",
+                    NSStringFromRect(vf).UTF8String, NSStringFromRect(pf).UTF8String, ScreenOrderOf(w.floatingVideoWindow),
+                    ScreenOrderOf(page()), ScreenOrderOf(w.window), (unsigned long)w.window.childWindows.count);
+        [w openInNewTab:@"https://example.com/float-above-2"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+          BOOL afterSwitch = floating() && above();
+          NSRect was = w.window.frame;
+          [w.window setFrame:NSInsetRect(was, 10, 10) display:YES];
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1000 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            BOOL afterResize = floating() && above();
+            ChromePageHost* h = w.chromePageOfShownForTest;
+            NSRect card = h ? [h.placeholder.window convertRectToScreen:[h.placeholder convertRect:h.placeholder.bounds toView:nil]]
+                            : NSZeroRect;
+            BOOL attached = !h || (h.pageWindow.parentWindow == w.window && NSEqualRects(NSIntegralRect(h.pageWindow.frame),
+                                                                                         NSIntegralRect(card)));
+            std::printf("SELFTEST-FLOATABOVE chromePages=%d floated=%d overlaps=%d above=%d afterSwitch=%d afterResize=%d "
+                        "attached=%d fixture=1\n", ChromePagesEnabled(), floated, overlaps, above1, afterSwitch, afterResize,
+                        attached);
+            std::fflush(stdout);
+            [w.window setFrame:was display:YES];
+            [w setSidebarWidth:sidebarWas];
+            [w pressFloatingControl:@"close"];
+            [w runJS:@"document.querySelectorAll('video,audio').forEach(m=>m.pause())" inItem:t];
+            serve(@"https://floatabove.example/watch", nil);
+            serve(@"https://floatabove.example/media-test.webm", nil);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), done);
+          });
+        });
+      });
+    });
+  });
+}
+
 // SELFTEST-MENUCMDS2: four more of Arc's menu commands. quote: Copy URL as Quote with "brown fox" selected copies
 // the page's address plus a text-fragment link to it (#:~:text=brown%20fox), on the test pasteboard; quoteEscape: the
 // fragment's own syntax characters are escaped; findSeed: Use Selection to Find takes the selection and Find opens
@@ -734,7 +824,7 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, done); }); }); }); }); }); }); }); });
     });
     return YES;
   }
@@ -785,6 +875,12 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(YES);
       done();
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"floatabove"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunFloatAboveCheck(window, done);
     });
     return YES;
   }

@@ -133,6 +133,18 @@ static void KeepPageWindowOutOfFullScreen(NSWindow* w) {
 }
 @end
 
+// NotArc's own windows over the page card (the floating video with its controls) stay in front of the pages. A
+// page is attached as the window's newest child each time its tab is shown, which put it in front of every earlier
+// child: the floating video, already over the sidebar, went under the new tab's page (Omar, Dec 15 2026). Each
+// other child goes back on top, in its order; pages keep theirs.
+static void KeepOverlaysAbovePages(NSWindow* main) {
+  for (NSWindow* child in [main.childWindows copy]) {
+    if ([objc_getAssociatedObject(child, kPageWindowKey) boolValue]) continue;
+    [main removeChildWindow:child];
+    [main addChildWindow:child ordered:NSWindowAbove];
+  }
+}
+
 @implementation ChromePageHost {
   CefRefPtr<CefBrowserView> _view;
   CefRefPtr<PageWindowDelegate> _delegate;
@@ -228,7 +240,10 @@ static void KeepPageWindowOutOfFullScreen(NSWindow* w) {
   }
   if (page.movable) page.movable = NO;
   [page setFrame:[self screenRect] display:YES];
-  if (page.parentWindow != main) [main addChildWindow:page ordered:NSWindowAbove];
+  if (page.parentWindow != main) {
+    [main addChildWindow:page ordered:NSWindowAbove];
+    KeepOverlaysAbovePages(main);
+  }
   // The page card's corners: the card's own radius, square when the card is (sidebar hidden, focus mode); a rounded
   // page on a square card left the window background showing in its corners.
   NSView* content = page.contentView;
