@@ -756,6 +756,16 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (void)applyWindowActive;
 - (void)applyWebAppearanceToAll;
 - (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive;  // tests
+// Window drags, as in Arc: a press on the window's own chrome (sidebar top and empty sidebar space, the margin round
+// the page card) moves the window; a press on a control, a row, the page or the sidebar's right edge doesn't.
+- (BOOL)windowDragsFromPoint:(NSPoint)p;  // p in window coordinates
+- (BOOL)pressIsOnPage:(NSPoint)p;          // the page card's: never a window drag
+// Tests: points (window coordinates) for each kind of place a press can land, named sidebarTop, sidebarEmpty,
+// cardTop, cardRight, cardBottom, cardLeft (the sidebar's right edge), page, pageTop (just inside the card's top),
+// button (the reload button), pill (the address pill). Window drags are counted, not run, while counting is on.
+- (NSDictionary<NSString*, NSValue*>*)windowDragPointsForTest;
+- (void)setCountsWindowDragsForTest:(BOOL)on;
+- (NSInteger)windowDragsForTest;
 - (BOOL)toolbarShown;
 - (NSUInteger)nativeFullScreenTogglesForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):

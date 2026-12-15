@@ -519,6 +519,83 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
   });
 }
 
+// SELFTEST-WINDOWDRAG: which presses move the window, as in Arc (Omar, Dec 15: "In Arc, if I click either on the web
+// view or the browser window, everything moves together"). A press is sent to the window like a real one (a mouse
+// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). Moves the window:
+// sidebarTop, sidebarEmpty (below the last tab), cardTop/cardRight/cardBottom (the margin round the page card), and
+// with the sidebar hidden hiddenTop/hiddenLeft/hiddenRight/hiddenBottom. Doesn't: cardLeft (the sidebar's right edge
+// resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card: the page's own).
+// stayed: the page is still on the card afterwards (PR #242), window: the window didn't really move.
+static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  BrowserClient::SetTestResponse("https://windowdrag.example/",
+      "<!doctype html><title>wd</title><body style='margin:0;font:20px sans-serif'><p>Some text to select</p>"
+      "<a href='https://example.com/'>a link</a></body>");
+  [w openInNewTab:@"https://windowdrag.example/"];
+  ArcItem* t = w.shownItem;
+  NSRect start = win.frame;
+  [w setCountsWindowDragsForTest:YES];
+  NSMutableArray<NSString*>* debug = [NSMutableArray array];
+  // Presses at every named point; returns name -> 1 when the press started a window drag.
+  NSDictionary* (^pressAll)(NSString*) = ^NSDictionary*(NSString* prefix) {
+    NSMutableDictionary* got = [NSMutableDictionary dictionary];
+    NSDictionary<NSString*, NSValue*>* pts = [w windowDragPointsForTest];
+    for (NSString* name in [pts.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+      NSPoint p = pts[name].pointValue;
+      NSView* hit = [win.contentView.superview hitTest:p];
+      auto ev = ^(NSEventType type) {
+        return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:1
+                                  pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+      };
+      NSInteger before = [w windowDragsForTest];
+      [NSApp postEvent:ev(NSEventTypeLeftMouseUp) atStart:NO];  // ends any tracking loop the press starts
+      [win sendEvent:ev(NSEventTypeLeftMouseDown)];
+      while (NSEvent* left = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:nil inMode:NSDefaultRunLoopMode
+                                                  dequeue:YES])
+        (void)left;
+      NSString* key = prefix.length ? [prefix stringByAppendingString:[[name substringToIndex:1].uppercaseString
+                                                                          stringByAppendingString:[name substringFromIndex:1]]]
+                                    : name;
+      key = [key stringByReplacingOccurrencesOfString:@"hiddenCard" withString:@"hidden"];
+      got[key] = @([w windowDragsForTest] > before ? 1 : 0);
+      [debug addObject:[NSString stringWithFormat:@"%@=%@@%@", key, got[key], NSStringFromClass(hit.class)]];
+    }
+    return got;
+  };
+  PollTitle(t, @"wd", 30, ^(NSString*) {
+    NSMutableDictionary* got = [pressAll(@"") mutableCopy];
+    BOOL wasHidden = [w sidebarHidden];
+    if (!wasHidden) [w toggleSidebar:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      NSDictionary* hidden = pressAll(@"hidden");
+      for (NSString* k in @[ @"hiddenTop", @"hiddenLeft", @"hiddenRight", @"hiddenBottom", @"hiddenPage" ])
+        got[k] = hidden[k] ?: @(-1);
+      if (!wasHidden) [w toggleSidebar:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        ChromePageHost* host = [w chromePageOfShownForTest];
+        NSWindow* page = host.pageWindow;
+        BOOL stayed = !ChromePagesEnabled() || (page && page.parentWindow == win);
+        BOOL window = NSEqualPoints(win.frame.origin, start.origin);
+        [w setCountsWindowDragsForTest:NO];
+        auto yes = ^int(NSString* k) { return [got[k] intValue] == 1; };
+        auto no = ^int(NSString* k) { return [got[k] intValue] == 0; };
+        std::printf("SELFTEST-WINDOWDRAG sidebarTop=%d sidebarEmpty=%d cardTop=%d cardRight=%d cardBottom=%d cardLeft=%d "
+                    "button=%d pill=%d page=%d pageTop=%d hiddenTop=%d hiddenLeft=%d hiddenRight=%d hiddenBottom=%d "
+                    "hiddenPage=%d stayed=%d window=%d\n",
+                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), yes(@"cardRight"), yes(@"cardBottom"),
+                    no(@"cardLeft"), no(@"button"), no(@"pill"), no(@"page"), no(@"pageTop"), yes(@"hiddenTop"),
+                    yes(@"hiddenLeft"), yes(@"hiddenRight"), yes(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
+        std::printf("SELFTEST-WINDOWDRAG-DEBUG %s\n", [debug componentsJoinedByString:@" "].UTF8String);
+        std::fflush(stdout);
+        if (t && w.shownItem == t) [w closeCurrentTab];
+        BrowserClient::SetTestResponse("https://windowdrag.example/", "");
+        done();
+      });
+    });
+  });
+}
+
 // SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
 // the window really isn't the active one (Omar, Dec 15: clicking into a page made the sidebar lighter). pageMain:
 // with the window's own page window (a Chrome-style page, a child window) main and key, the window looks active;
@@ -734,13 +811,19 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunWindowDragCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"windowdrag"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunWindowDragCheck(window, done);
     });
     return YES;
   }

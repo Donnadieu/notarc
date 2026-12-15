@@ -1220,9 +1220,37 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 // The buttons ask the window's (private) -hasKeyAppearance; claiming it keeps the system buttons themselves in colour in
 // active and inactive windows alike. NotArc's own views don't follow it (the sidebar dims through applyWindowActive).
 @interface NotArcBrowserWindow : NSWindow
+@property(nonatomic) BOOL countsWindowDrags;  // tests: count window drags instead of running them
+@property(nonatomic) NSInteger windowDrags;
 @end
 @implementation NotArcBrowserWindow
 - (BOOL)hasKeyAppearance { return YES; }
+// Window drags, as in Arc: a press on the window's own chrome moves it, wherever that is (AppKit alone only moves a
+// window from its title bar strip), and a press on the page never does (AppKit moved it from the page's top 20 pt).
+- (void)sendEvent:(NSEvent*)e {
+  MainWindowController* owner = [self.delegate isKindOfClass:MainWindowController.class] ? (MainWindowController*)self.delegate : nil;
+  if (e.type == NSEventTypeLeftMouseDown && owner) {
+    NSPoint p = e.locationInWindow;
+    if (e.clickCount == 1 && [owner windowDragsFromPoint:p]) {
+      [self performWindowDragWithEvent:e];
+      return;
+    }
+    if ([owner pressIsOnPage:p] && self.movable) {
+      self.movable = NO;  // the title bar strip over the page's top: the press is the page's, not a window drag
+      [super sendEvent:e];
+      self.movable = YES;
+      return;
+    }
+  }
+  [super sendEvent:e];
+}
+- (void)performWindowDragWithEvent:(NSEvent*)e {
+  if (self.countsWindowDrags) {  // a hidden test window: a real drag loop would follow the real pointer
+    self.windowDrags++;
+    return;
+  }
+  [super performWindowDragWithEvent:e];
+}
 @end
 
 @interface PageDropView : NSView
@@ -11500,6 +11528,64 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
   [self applyWindowActive];
   BOOL dimmed = _sidebarScroll.alphaValue < 0.9 && _addressPill.alphaValue < 0.9 && _spaceBar.alphaValue < 0.9;
   return dimmed;
+}
+
+- (BOOL)windowDragsFromPoint:(NSPoint)p {
+  if ([self inNativeFullScreen] || _pageFullscreen) return NO;  // a full-screen window doesn't move
+  NSView* frame = self.window.contentView.superview;
+  NSView* hit = [frame hitTest:p];
+  if (!hit) return NO;
+  // The window's own backdrop and the bare parts of the sidebar: the sidebar top, the empty list below the last tab,
+  // and the margin round the page card (Arc moves the window from all of these).
+  if (hit == frame || hit == self.window.contentView || hit == _themeView || hit == _sidebar || hit == _sidebarNav ||
+      hit == _edgeStrip || hit == _sidebarScroll || hit == _sidebarScroll.contentView ||
+      ([hit isKindOfClass:NSVisualEffectView.class] && hit.superview == self.window.contentView))
+    return YES;
+  if (hit == _outline) return [_outline rowAtPoint:[_outline convertPoint:p fromView:nil]] < 0;
+  return NO;
+}
+
+// Whether a press at `p` lands on the page card (the page's own: never a window drag, also in the title bar strip).
+- (BOOL)pressIsOnPage:(NSPoint)p {
+  NSView* hit = [self.window.contentView.superview hitTest:p];
+  return hit && (hit == _content || [hit isDescendantOf:_content]);
+}
+
+- (NSDictionary<NSString*, NSValue*>*)windowDragPointsForTest {
+  NSView* root = self.window.contentView;
+  NSRect b = root.bounds, card = _content.frame;
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  auto put = ^(NSString* name, CGFloat x, CGFloat y) { d[name] = [NSValue valueWithPoint:[root convertPoint:NSMakePoint(x, y) toView:nil]]; };
+  if (!_sidebar.hidden) {
+    // Between the window buttons' line and the address pill, clear of the nav buttons.
+    put(@"sidebarTop", 130, NSMaxY(b) - 4);
+    // Below the last row of the tab list.
+    NSRect last = _outline.numberOfRows ? [_outline rectOfRow:_outline.numberOfRows - 1] : NSZeroRect;
+    NSRect lastIn = [root convertRect:last fromView:_outline];
+    NSRect list = [root convertRect:_sidebarScroll.bounds fromView:_sidebarScroll];
+    CGFloat y = _outline.numberOfRows ? NSMinY(lastIn) - 20 : NSMidY(list);
+    put(@"sidebarEmpty", NSMidX(list), MAX(NSMinY(list) + 6, MIN(y, NSMaxY(list) - 6)));
+    put(@"cardLeft", NSMinX(card) - 1, NSMidY(card));
+    NSRect reload = [root convertRect:_sidebarNav.subviews.lastObject.frame fromView:_sidebarNav];
+    put(@"button", NSMidX(reload), NSMidY(reload));
+    NSRect pill = [root convertRect:_addressPill.bounds fromView:_addressPill];
+    put(@"pill", NSMidX(pill) - 30, NSMidY(pill));
+  } else {
+    put(@"cardLeft", NSMinX(card) / 2 + 3.5, NSMidY(card));  // the margin, clear of the 6 pt peek strip
+  }
+  put(@"cardTop", NSMidX(card), (NSMaxY(card) + NSMaxY(b)) / 2);
+  put(@"cardRight", (NSMaxX(card) + NSMaxX(b)) / 2, NSMidY(card));
+  put(@"cardBottom", NSMidX(card), NSMinY(card) / 2);
+  put(@"page", NSMidX(card), NSMidY(card));
+  put(@"pageTop", NSMidX(card), NSMaxY(card) - 6);
+  return d;
+}
+
+- (void)setCountsWindowDragsForTest:(BOOL)on {
+  ((NotArcBrowserWindow*)self.window).countsWindowDrags = on;
+}
+- (NSInteger)windowDragsForTest {
+  return [self.window isKindOfClass:NotArcBrowserWindow.class] ? ((NotArcBrowserWindow*)self.window).windowDrags : -1;
 }
 
 #pragma mark Context menus
