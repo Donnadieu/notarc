@@ -8,6 +8,8 @@
 #import "app/chrome_page.h"
 #import "app/main_window.h"
 #import "app/settings.h"
+#import "app/shortcuts.h"
+#import "app/welcome.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -604,6 +606,27 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-GETTINGSTARTED: Help > Getting Started shows the welcome again, as Arc's does (its action is
+// showWelcomeToArc:). item: the menu item is there and can be chosen; shown: choosing it puts the welcome over the
+// window; closes: going through the welcome takes it away again; kept: the window's tabs are still there.
+static void RunGettingStartedCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Help/Getting Started");
+  NSUInteger tabs = w.currentSpace.unpinned.children.count;
+  BOOL item = it && it.action && [NSApp targetForAction:it.action to:it.target from:it] != nil;
+  if (item) [it.menu performActionForItemAtIndex:[it.menu indexOfItem:it]];
+  WelcomeView* wv = w.welcomeViewForTest;
+  BOOL shown = wv && wv.superview == w.window.contentView;
+  for (int i = 0; i < 12 && w.welcomeViewForTest; ++i) {
+    if ([wv.page isEqual:@"import"]) [wv skipImport];
+    else [wv next];
+  }
+  BOOL closes = shown && w.welcomeViewForTest == nil;
+  BOOL kept = w.currentSpace.unpinned.children.count == tabs;
+  std::printf("SELFTEST-GETTINGSTARTED item=%d shown=%d closes=%d kept=%d\n", item, shown, closes, kept);
+  std::fflush(stdout);
+  done();
+}
+
 // SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
 // the window really isn't the active one (Omar, Dec 15: clicking into a page made the sidebar lighter). pageMain:
 // with the window's own page window (a Chrome-style page, a child window) main and key, the window looks active;
@@ -819,13 +842,19 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"gettingstarted"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunGettingStartedCheck(window, done);
     });
     return YES;
   }

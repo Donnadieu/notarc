@@ -300,7 +300,7 @@ View Boosts | showBoostsLibrary:
 ---
 Bring All to Front | arrangeInFront:
 # Help
-!Getting Started
+Getting Started | showGettingStarted:
 Essential Keyboard Shortcuts | showKeyboardShortcuts:
 Release Notes | showReleaseNotes:
 !Restore Data

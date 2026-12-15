@@ -8113,6 +8113,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   if (mi.action == @selector(setWebAppearance:)) mi.state = mi.tag == WebAppearanceMode() ? NSControlStateValueOn : NSControlStateValueOff;
   return YES;
 }
+// Help > Getting Started (Arc: showWelcomeToArc:): the welcome again, over the front window.
+- (IBAction)showGettingStarted:(id)sender {
+  [self.window showWelcome];
+}
 - (IBAction)showReleaseNotes:(id)sender {
   [self.window openInNewTab:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];
 }
