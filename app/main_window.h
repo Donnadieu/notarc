@@ -493,6 +493,7 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests (PAGELOCK): the shown tab's Chrome-style page (nil with plain pages), and a Chrome-style page made over the
 // card like a tab's, so the check covers Chrome-style pages in either page mode. Close it with -close.
 - (ChromePageHost*)chromePageOfShownForTest;
+- (NSString*)devToolsSelectedPanelForTest;  // the panel Developer Tools opens on (its saved setting), or nil
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url;
 - (NSString*)sidebarAddressText;   // tests: the site shown in the sidebar address pill
 // Developer Mode (#68, per site): View > Turn On/Off Developer Mode for This Site, Site Settings, and the reset.

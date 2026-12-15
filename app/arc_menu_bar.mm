@@ -199,7 +199,7 @@ View Source | viewPageSource: | ⌥⌘U
 Developer Tools | toggleDevTools: | ⌥⌘I
 Inspect Elements | inspectElements: | ⌥⌘C
 JavaScript Console | showJavaScriptConsole: | ⌥⌘J
-!Network Inspector
+Network Inspector | networkInspector:
 Allow JavaScript from Apple Events | toggleJavaScriptFromAppleEvents:
 Toggle Developer Mode | toggleDeveloperMode: | ⌃D
 +resetDeveloperModeSites:

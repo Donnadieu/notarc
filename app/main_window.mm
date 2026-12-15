@@ -10996,6 +10996,13 @@ static NSArray<NSString*>* NewSpaceSwatches() {
                                     NSStringFromRect(want), host.pageWindow.contentView.layer.cornerRadius,
                                     _content.layer.cornerRadius];
 }
+- (NSString*)devToolsSelectedPanelForTest {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
+  CefRefPtr<CefValue> v = ctx ? ctx->GetPreference("devtools.preferences") : nullptr;
+  CefRefPtr<CefDictionaryValue> d = v && v->GetType() == VTYPE_DICTIONARY ? v->GetDictionary() : nullptr;
+  if (!d || !d->HasKey("panel-selected-tab")) return nil;
+  return [NSString stringWithUTF8String:d->GetString("panel-selected-tab").ToString().c_str()];
+}
 - (ChromePageHost*)chromePageOfShownForTest { return _shown ? _chromePages[@(_shown.browserId)] : nil; }
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url {
   if (!_client || !_content) return nil;
@@ -14350,6 +14357,25 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
 - (IBAction)showJavaScriptConsole:(id)sender {
   if (![self runChromeCommand:"IDC_DEV_TOOLS_CONSOLE"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
     [self toggleDevTools:sender];
+}
+// View > Developer > Network Inspector, as in Arc (networkInspector:): Developer Tools on the Network panel. The panel
+// Developer Tools opens on is its own saved setting (devtools.preferences, a JSON string), set before it opens.
+- (IBAction)networkInspector:(id)sender {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
+  if (ctx) {
+    CefRefPtr<CefValue> v = ctx->GetPreference("devtools.preferences");
+    CefRefPtr<CefDictionaryValue> d = v && v->GetType() == VTYPE_DICTIONARY ? v->GetDictionary()->Copy(false)
+                                                                             : CefDictionaryValue::Create();
+    d->SetString("panel-selected-tab", "\"network\"");
+    CefRefPtr<CefValue> nv = CefValue::Create();
+    nv->SetDictionary(d);
+    CefString error;
+    ctx->SetPreference("devtools.preferences", nv, error);
+  }
+  if (self.selfTestProfiles) return;  // test runs check the setting; no Developer Tools window on screen
+  auto b = [self currentBrowser];
+  if (b && b->GetHost()->HasDevTools()) b->GetHost()->CloseDevTools();
+  [self toggleDevTools:sender];
 }
 - (IBAction)openTaskManager:(id)sender { [self runChromeCommand:"IDC_TASK_MANAGER"]; }
 - (IBAction)castPage:(id)sender { [self runChromeCommand:"IDC_ROUTE_MEDIA"]; }

@@ -610,6 +610,20 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-NETWORKINSPECTOR: View > Developer > Network Inspector, as in Arc (networkInspector:): Developer Tools
+// open on the Network panel. item: the item is there under Developer and the window takes it; panel: choosing it
+// sets Developer Tools' own saved panel to Network (the test run doesn't open the Developer Tools window itself).
+static void RunNetworkInspectorCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"View/Developer/Network Inspector");
+  BOOL item = it && it.action && [w respondsToSelector:it.action];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  NSString* panel = w.devToolsSelectedPanelForTest;
+  std::printf("SELFTEST-NETWORKINSPECTOR item=%d panel=%d\n", item, [panel isEqualToString:@"\"network\""]);
+  if (![panel isEqualToString:@"\"network\""]) std::printf("NETWORKINSPECTOR-DEBUG panel=%s\n", panel.UTF8String ?: "-");
+  std::fflush(stdout);
+  done();
+}
+
 // SELFTEST-FINDREPLACE: Edit > Find > Find and Replace (Opt+Cmd+F), as in Arc (arc_performFindPanelAction:), in a
 // note: the find bar opens with its replace field. item: the item is there with Arc's keys and asks for the replace
 // interface; enabled: a note's page takes it; bar: choosing it shows the find bar over the note.
@@ -913,13 +927,20 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"networkinspector"]) {
+    [window openInNewTab:@"https://example.com/network-inspector"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunNetworkInspectorCheck(window, done);
     });
     return YES;
   }
