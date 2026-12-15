@@ -819,7 +819,7 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunWindowDragCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); }); });
     });
     return YES;
   }

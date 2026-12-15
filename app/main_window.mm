@@ -7774,7 +7774,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   if (!png) { NSBeep(); return nil; }
   _lastCapture = png;
   _lastCaptureLink = [self itemCurrentURL:_shown];
-  NSPasteboard* pb = _captureDirectory ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  NSPasteboard* pb = _captureDirectory ? SelfTestPasteboard()
                                        : NSPasteboard.generalPasteboard;
   [pb clearContents];
   [pb setData:png forType:NSPasteboardTypePNG];
@@ -7852,7 +7852,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 }
 - (IBAction)copyLastCapture:(id)sender {
   if (!_lastCapture) return;
-  NSPasteboard* pb = _captureDirectory ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  NSPasteboard* pb = _captureDirectory ? SelfTestPasteboard()
                                        : NSPasteboard.generalPasteboard;
   [pb clearContents];
   [pb setData:_lastCapture forType:NSPasteboardTypePNG];
@@ -8458,8 +8458,16 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 
 // Arc: "Share Split View" copied an arc.net link to the whole split. Arc's link service is gone, so NotArc copies
 // every pane's address (one per line as text, plus a Markdown list) so the split can be shared and reopened.
+// The self-test's stand-in for the clipboard: one per process, so parts running side by side (and the parity part)
+// never read each other's copies (Dec 15 2026: CONTEXTMENU.copyImage read 0 when the parity part copied meanwhile).
+NSPasteboard* SelfTestPasteboard(void) {
+  static NSPasteboard* pb = [NSPasteboard
+      pasteboardWithName:[NSString stringWithFormat:@"io.github.donnadieu.notarc.selftest.%d", NSProcessInfo.processInfo.processIdentifier]];
+  return pb;
+}
+
 - (NSPasteboard*)copyPasteboard {
-  return self.selfTestProfiles ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  return self.selfTestProfiles ? SelfTestPasteboard()
                                : NSPasteboard.generalPasteboard;
 }
 
@@ -11563,8 +11571,9 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
     NSRect last = _outline.numberOfRows ? [_outline rectOfRow:_outline.numberOfRows - 1] : NSZeroRect;
     NSRect lastIn = [root convertRect:last fromView:_outline];
     NSRect list = [root convertRect:_sidebarScroll.bounds fromView:_sidebarScroll];
+    // Only when the list has room below its last tab (a full list has no empty space to press).
     CGFloat y = _outline.numberOfRows ? NSMinY(lastIn) - 20 : NSMidY(list);
-    put(@"sidebarEmpty", NSMidX(list), MAX(NSMinY(list) + 6, MIN(y, NSMaxY(list) - 6)));
+    if (y > NSMinY(list) + 6) put(@"sidebarEmpty", NSMidX(list), MIN(y, NSMaxY(list) - 6));
     put(@"cardLeft", NSMinX(card) - 1, NSMidY(card));
     NSRect reload = [root convertRect:_sidebarNav.subviews.lastObject.frame fromView:_sidebarNav];
     put(@"button", NSMidX(reload), NSMidY(reload));

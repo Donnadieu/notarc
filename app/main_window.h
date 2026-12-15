@@ -43,6 +43,9 @@ NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 
 NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
 
+// Self-tests: the stand-in clipboard, one per process (main_window.mm).
+NSPasteboard* SelfTestPasteboard(void);
+
 @interface MainWindowController : NSWindowController <NSWindowDelegate>
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID;
 // Self-test: Space profiles live in separate "SelfTest Space ..." folders and Arc cookies are not imported,
