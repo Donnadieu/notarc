@@ -44,6 +44,7 @@
 #import "app/main_window_max.h"
 #import "app/ad_blockers_window.h"
 #include "app/content_blocker.h"
+#include "include/cef_id_mappers.h"
 #include "include/cef_devtools_message_observer.h"
 
 #include <cstdio>
@@ -2033,6 +2034,9 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
   NSSearchField* _findField;
+  NSString* _findSeed;
+  NSMenu* _lastPoppedMenu;  // tests: a menu a command would have shown
+  std::set<int> _schemeEmulated;  // classic pages given View > Appearance's Light or Dark  // Use Selection to Find's text, put in the Find field when it opens
   NSTextField* _findLabel;
   int _lastFindCount;
   NSMutableArray<ArcItem*>* _splitItems;  // panes of the active split, in order; nil when no split
@@ -2127,6 +2131,13 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSView* _watchedTitlebar;         // the title bar container whose frame changes are watched
   CFAbsoluteTime _windowButtonsFixWindow;
   NSUInteger _windowButtonsFixCount;
+  BOOL _pageFullscreen;              // a page is in its own full screen (a video's full-screen button)
+  BOOL _pageFullscreenEnteredNative; // ...and it took the window into macOS full screen (leaving takes it out again)
+  BOOL _pageFullscreenSidebarWasHidden;
+  int _pageFullscreenBrowser;
+  NSUInteger _nativeFullScreenTogglesForTest;
+  BOOL _testNativeFullScreen;        // a hidden test window's stand-in for macOS full screen
+  NSArray* _activeWatchers;          // main/key/app-active observers for the sidebar's dimming
 }
 
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID {
@@ -2597,7 +2608,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   _placingWindowButtons = YES;
   CGFloat h = [self sidebarCollapsed] && !_sidebarPeeking ? kToolbarHeight : 47;
   // Arc: the window buttons go with the sidebar and come back with it (or with the toolbar); never in focus mode.
-  BOOL hideButtons = _focusMode || (_sidebar.hidden && !_sidebarPeeking && _toolbar.hidden);
+  BOOL hideButtons = _focusMode || _pageFullscreen || (_sidebar.hidden && !_sidebarPeeking && _toolbar.hidden);
   for (NSWindowButton k : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton})
     [win standardWindowButton:k].hidden = hideButtons;
   NSRect cf = container.frame;
@@ -2654,7 +2665,6 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   return [close convertRect:close.bounds toView:nil];
 }
 - (void)windowDidEndLiveResize:(NSNotification*)note { [self positionWindowButtons]; }
-- (void)windowDidExitFullScreen:(NSNotification*)note { [self positionWindowButtons]; }
 - (void)windowDidBecomeMain:(NSNotification*)note {
   if (note.object == self.window) gFrontWindow = self;
   [self positionWindowButtons];
@@ -2835,8 +2845,33 @@ NSString* CleanLinkURL(NSString* url) {
 
 // First time a Space's profile starts: copy that Arc profile's logins (cookies) in, then open tabs.
 // A marker file in the profile makes this one-time, so later Arc changes never overwrite ours.
+// View > Appearance (Arc: "Websites, Easels, and Notes will use:" Automatic, Light or Dark): the colour scheme pages
+// see (prefers-color-scheme) in every profile. 0 Automatic follows macOS, 1 Light, 2 Dark.
+NSInteger WebAppearanceMode() {
+  NSInteger m = [SettingObject(@"webAppearance") integerValue];
+  return m >= 0 && m <= 2 ? m : 0;
+}
+static void ApplyWebAppearance(CefRefPtr<CefRequestContext> ctx) {
+  if (!ctx) return;
+  NSInteger m = WebAppearanceMode();
+  ctx->SetChromeColorScheme(m == 1 ? CEF_COLOR_VARIANT_LIGHT : m == 2 ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_SYSTEM, 0);
+}
+- (void)applyWebAppearanceToAll {
+  MainWindowController* main = gMainWindow ?: self;
+  for (auto& kv : main->_contexts) ApplyWebAppearance(kv.second);
+  ApplyWebAppearance(CefRequestContext::GetGlobalContext());
+  for (NSWindow* win in NSApp.windows)
+    if ([win.delegate isKindOfClass:MainWindowController.class]) {
+      MainWindowController* c = (MainWindowController*)win.delegate;
+      std::vector<int> ids;
+      for (auto& kv : c->_browsers) ids.push_back(kv.first);
+      for (int bid : ids) [c applyWebAppearanceToBrowser:bid];
+    }
+}
+
 - (void)contextReady:(NSString*)profile {
   CefRefPtr<CefRequestContext> ctx = _contexts[profile.UTF8String];
+  ApplyWebAppearance(ctx);
   NSString* marker = [[NSString stringWithUTF8String:ctx->GetCachePath().ToString().c_str()]
       stringByAppendingPathComponent:@"ArcCookiesImported"];
   if (!self.selfTestProfiles && ![[NSFileManager defaultManager] fileExistsAtPath:marker]) {
@@ -3241,6 +3276,9 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
   _client->set_favicon_callback([weakSelf](int browserId, const std::string& url) {
     [OwnerOf(browserId, weakSelf) browser:browserId faviconURL:[NSString stringWithUTF8String:url.c_str()]];
   });
+  _client->set_fullscreen_callback([weakSelf](int browserId, bool on) {
+    [OwnerOf(browserId, weakSelf) browser:browserId pageFullscreen:on];
+  });
   _client->set_loading_callback([weakSelf](int browserId, bool loading) {
     MainWindowController* owner = OwnerOf(browserId, weakSelf);
     dispatch_async(dispatch_get_main_queue(), ^{ [owner browser:browserId loading:loading]; });
@@ -3327,6 +3365,27 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
 - (void)adoptBrowser:(int)browserId {
   if (!gBrowserOwners) gBrowserOwners = [NSMapTable strongToWeakObjectsMapTable];
   [gBrowserOwners setObject:self forKey:@(browserId)];
+  [self applyWebAppearanceToBrowser:browserId];
+}
+
+// Classic (Alloy) pages don't follow the request context's colour scheme: they follow macOS. View > Appearance's Light
+// or Dark reaches them through DevTools' media emulation instead (it lasts across the page's navigations).
+- (void)applyWebAppearanceToBrowser:(int)browserId {
+  if (ChromePagesEnabled()) return;
+  auto it = _browsers.find(browserId);
+  if (it == _browsers.end()) return;
+  NSInteger m = WebAppearanceMode();
+  NSString* value = m == 1 ? @"light" : m == 2 ? @"dark" : @"";
+  if (!m && !_schemeEmulated.count(browserId)) return;  // nothing to undo
+  if (m) _schemeEmulated.insert(browserId); else _schemeEmulated.erase(browserId);
+  CefRefPtr<CefDictionaryValue> feature = CefDictionaryValue::Create();
+  feature->SetString("name", "prefers-color-scheme");
+  feature->SetString("value", value.UTF8String);
+  CefRefPtr<CefListValue> features = CefListValue::Create();
+  features->SetDictionary(0, feature);
+  CefRefPtr<CefDictionaryValue> params = CefDictionaryValue::Create();
+  params->SetList("features", features);
+  it->second->GetHost()->ExecuteDevToolsMethod(0, "Emulation.setEmulatedMedia", params);
 }
 
 - (BOOL)hostsBrowserOfItem:(ArcItem*)item {  // tests
@@ -6307,7 +6366,7 @@ static NSString* RelativeAgo(NSDate* d) {
 - (BOOL)canGoBack { auto b = [self currentBrowser]; return b && b->CanGoBack(); }
 - (NSString*)currentURL {
   auto b = [self currentBrowser];
-  return b ? [NSString stringWithUTF8String:b->GetMainFrame()->GetURL().ToString().c_str()] : _shown.url;
+  return b ? [NSString stringWithUTF8String:MainFrameURL(b).c_str()] : _shown.url;
 }
 
 // Chromium zoom levels: 0 = 100%, each step is a factor of 1.2.
@@ -6378,6 +6437,10 @@ static NSString* RelativeAgo(NSDate* d) {
   [_findBar setFrameOrigin:NSMakePoint(NSMaxX(card) - 360 - 10, NSMaxY(card) - 40 - 10)];
   [self.window addChildWindow:_findBar ordered:NSWindowAbove];
   [_findBar makeKeyAndOrderFront:nil];
+  if (_findSeed.length) {  // Use Selection to Find
+    _findField.stringValue = _findSeed;
+    _findSeed = nil;
+  }
   [_findBar makeFirstResponder:_findField];
 }
 - (IBAction)closeFindBar:(id)sender { [self hideFindBar]; }
@@ -6522,6 +6585,84 @@ static NSString* RelativeAgo(NSDate* d) {
   if (!url.length) return;
   [NSPasteboard.generalPasteboard clearContents];
   [NSPasteboard.generalPasteboard setString:url forType:NSPasteboardTypeString];
+}
+
+// The page's selected text (empty when there's none), read through DevTools so it works on any page.
+- (void)selectedTextOf:(ArcItem*)item done:(void (^)(NSString*))done {
+  if (!item.browserId) { done(@""); return; }
+  [self devtools:item method:@"Runtime.evaluate"
+          params:@{@"expression" : @"String(getSelection()||'').trim()", @"returnByValue" : @YES}
+            done:^(NSDictionary* r) {
+              id v = r[@"result"][@"value"];
+              done([v isKindOfClass:NSString.class] ? v : @"");
+            }];
+}
+
+// A link that opens the page scrolled to, and highlighting, the selected text (a text fragment, #:~:text=…). With
+// nothing selected it's the page's address. NOTE: Arc's "Copy URL as Quote" makes a quote link; its exact format
+// isn't known, so NotArc uses the web's standard text-fragment link.
+NSString* QuoteLinkFor(NSString* url, NSString* quote) {
+  if (!url.length) return nil;
+  NSString* base = [url componentsSeparatedByString:@"#"].firstObject;
+  NSString* q = [[quote componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]].count
+                    ? [[[quote componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                          filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
+                          componentsJoinedByString:@" "]
+                    : @"";
+  if (!q.length) return url;
+  NSMutableCharacterSet* ok = [NSCharacterSet.URLFragmentAllowedCharacterSet mutableCopy];
+  [ok removeCharactersInString:@"-,&#%"];  // text-fragment syntax characters must be escaped
+  return [NSString stringWithFormat:@"%@#:~:text=%@", base, [q stringByAddingPercentEncodingWithAllowedCharacters:ok]];
+}
+
+- (IBAction)copyCurrentURLAsQuote:(id)sender {
+  NSString* url = [self currentURL];
+  ArcItem* item = _shown;
+  if (!url.length || !item) return;
+  __weak MainWindowController* weakSelf = self;
+  [self selectedTextOf:item done:^(NSString* text) {
+    MainWindowController* me = weakSelf;
+    if (!me) return;
+    NSPasteboard* pb = [me copyPasteboard];
+    [pb clearContents];
+    [pb setString:QuoteLinkFor(url, text) forType:NSPasteboardTypeString];
+  }];
+}
+
+// Edit > Find > Use Selection to Find: the selected text becomes what Find looks for (and goes on the shared Find
+// pasteboard, as in every Mac app; never from a test run).
+- (IBAction)useSelectionToFind:(id)sender {
+  ArcItem* item = _shown;
+  if (!item) return;
+  __weak MainWindowController* weakSelf = self;
+  [self selectedTextOf:item done:^(NSString* text) {
+    MainWindowController* me = weakSelf;
+    if (!me || !text.length) return;
+    me->_findSeed = text;
+    if (me->_findField) me->_findField.stringValue = text;
+    if (!me.selfTestProfiles) {
+      NSPasteboard* find = [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
+      [find clearContents];
+      [find setString:text forType:NSPasteboardTypeString];
+    }
+  }];
+}
+- (NSString*)findSeedForTest { return _findSeed; }
+
+// File > Share…: macOS's share menu for the page (Mail, Messages, AirDrop, Notes…), under the toolbar's right end.
+- (NSArray*)shareItems {
+  NSString* url = [self currentURL];
+  NSURL* u = url.length ? [NSURL URLWithString:url] : nil;
+  return u ? @[ u ] : @[];
+}
+- (IBAction)sharePage:(id)sender {
+  NSArray* items = [self shareItems];
+  if (!items.count) { NSBeep(); return; }
+  NSSharingServicePicker* picker = [[NSSharingServicePicker alloc] initWithItems:items];
+  NSView* host = self.window.contentView;
+  NSRect at = NSMakeRect(NSMaxX(host.bounds) - 60, NSMaxY(host.bounds) - 40, 1, 1);
+  [picker showRelativeToRect:at ofView:host preferredEdge:NSRectEdgeMinY];
 }
 
 - (IBAction)copyCurrentURLAsMarkdown:(id)sender {
@@ -7969,6 +8110,52 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
     if (r == NSModalResponseOK && ![self exportNote:note toPath:panel.URL.path]) NSBeep();
   }];
 }
+// Help > Export Notes (Arc: every note into an "Arc-Notes-Export-…" folder): each saved note, open or archived, as a
+// Markdown file named by its first line, in a "NotArc-Notes-Export-<date>" folder inside the chosen one. Returns the
+// new folder (nil when there's nothing to export or it can't be written).
+- (NSString*)exportAllNotesInto:(NSString*)parent {
+  [self saveNoteNow];
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSArray* files = [[fm contentsOfDirectoryAtPath:[self notesDirectory] error:nil]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self ENDSWITH '.rtf'"]];
+  if (!files.count || !parent.length) return nil;
+  NSDateFormatter* f = [NSDateFormatter new];
+  f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  f.dateFormat = @"yyyy-MM-dd-HHmmss";
+  NSString* dir = [parent stringByAppendingPathComponent:[@"NotArc-Notes-Export-" stringByAppendingString:[f stringFromDate:NSDate.date]]];
+  if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
+  NSMutableSet* used = [NSMutableSet set];
+  NSCharacterSet* bad = [NSCharacterSet characterSetWithCharactersInString:@"/:\\"];
+  for (NSString* file in [files sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributedString* text = NoteLoadRTF([[self notesDirectory] stringByAppendingPathComponent:file]);
+    NSString* md = NoteMarkdown(text) ?: @"";
+    NSString* first = [[text.string componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] firstObject];
+    NSString* name = [[[first ?: @"" componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!name.length) name = @"Untitled Note";
+    if (name.length > 80) name = [name substringToIndex:80];
+    NSString* unique = name;
+    for (int n = 2; [used containsObject:unique.lowercaseString]; ++n) unique = [NSString stringWithFormat:@"%@ %d", name, n];
+    [used addObject:unique.lowercaseString];
+    [md writeToFile:[dir stringByAppendingPathComponent:[unique stringByAppendingPathExtension:@"md"]] atomically:YES
+           encoding:NSUTF8StringEncoding error:nil];
+  }
+  return dir;
+}
+- (IBAction)exportAllNotes:(id)sender {
+  NSOpenPanel* panel = [NSOpenPanel openPanel];
+  panel.canChooseDirectories = YES;
+  panel.canChooseFiles = NO;
+  panel.canCreateDirectories = YES;
+  panel.prompt = @"Export";
+  panel.message = @"Choose where to save your notes as Markdown files.";
+  [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+    if (r != NSModalResponseOK) return;
+    NSString* dir = [self exportAllNotesInto:panel.URL.path];
+    if (dir) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:dir] ]];
+    else NSBeep();
+  }];
+}
 - (IBAction)copyNoteAsMarkdown:(id)sender {
   ArcItem* note = [self noteForExport];
   if (!note) { NSBeep(); return; }
@@ -8231,6 +8418,14 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   NSUInteger index = ([_splitItems indexOfObject:_shown] + n - 1) % n;
   [self showItem:_splitItems[index]];
   if (auto b = [self currentBrowser]) b->GetHost()->SetFocus(true);
+}
+
+// View > Separate Page from Split View: the shown pane leaves the split and stays open as its own tab, shown.
+- (IBAction)separatePageFromSplit:(id)sender {
+  if (![_splitItems containsObject:_shown]) return;
+  ArcItem* page = _shown;
+  [self detachFromSplit:page keep:YES];
+  [self showItem:page];
 }
 
 // Arc: "Share Split View" copied an arc.net link to the whole split. Arc's link service is gone, so NotArc copies
@@ -8619,7 +8814,7 @@ static NSString* SiteOf(NSString* url) {
   if (!pinnedOrFavorite) return NO;
   auto it = _browsers.find(item.browserId);
   NSString* current = it != _browsers.end()
-                          ? [NSString stringWithUTF8String:it->second->GetMainFrame()->GetURL().ToString().c_str()]
+                          ? [NSString stringWithUTF8String:MainFrameURL(it->second).c_str()]
                           : item.url;
   NSString* from = SiteOf(current), *to = SiteOf(url);
   return from.length && to.length && ![from isEqualToString:to];
@@ -9234,6 +9429,22 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   return top;
 }
 
+// Spaces > Change Profile (Arc: changeProfileForCurrentSpace:): the Space's profiles, ticked on its own, under the
+// Space's name at the top of the sidebar. A test run keeps the menu for the test instead of showing it.
+- (NSMenu*)changeProfileMenu {
+  NSMenu* m = [self profileMenuItem].submenu;
+  m.title = @"Change Profile";
+  return m;
+}
+- (IBAction)changeProfileForCurrentSpace:(id)sender {
+  NSMenu* m = [self changeProfileMenu];
+  if (self.selfTestProfiles) { _lastPoppedMenu = m; return; }
+  NSView* host = self.window.contentView;
+  NSPoint at = NSMakePoint(16, NSMaxY(host.bounds) - 44);
+  [m popUpMenuPositioningItem:nil atLocation:at inView:host];
+}
+- (NSMenu*)lastPoppedMenuForTest { return _lastPoppedMenu; }
+
 - (NSArray<NSString*>*)spaceMenuTitles {  // tests
   NSMutableArray* out = [NSMutableArray array];
   for (NSMenuItem* i in [self spaceMenu].itemArray) if (!i.isSeparatorItem) [out addObject:i.title];
@@ -9364,7 +9575,7 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   f->ExecuteJavaScript(BoostApplyScript(b).UTF8String, f->GetURL(), 0);
 }
 - (void)applyBoostsEverywhere {
-  for (auto& kv : _browsers) [self applyBoostToBrowser:kv.first url:[NSString stringWithUTF8String:kv.second->GetMainFrame()->GetURL().ToString().c_str()]];
+  for (auto& kv : _browsers) [self applyBoostToBrowser:kv.first url:[NSString stringWithUTF8String:MainFrameURL(kv.second).c_str()]];
   [self updateBoostIndicator];
 }
 - (Boost*)boostForCurrentSiteCreate:(BOOL)create {
@@ -10283,7 +10494,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 // the page (rounded, with a shadow, in the Space's colour); moving away slides it out again.
 - (void)updateEdgeStrip {
   NSView* root = self.window.contentView;
-  BOOL want = _sidebar.hidden && !_sidebarPeeking && !_focusMode;
+  BOOL want = _sidebar.hidden && !_sidebarPeeking && !_focusMode && !_pageFullscreen;  // a full-screen video: no peek
   if (!_edgeStrip) {
     _edgeStrip = [[NSView alloc] initWithFrame:NSZeroRect];
     _edgeStrip.autoresizingMask = NSViewHeightSizable;
@@ -10474,7 +10685,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 - (void)layoutContentArea {
   NSRect b = self.window.contentView.bounds;
   CGFloat x = [self sidebarCollapsed] ? 0 : _sidebarWidth;
-  BOOL bar = SettingBool(kSettingShowToolbar) && !_focusMode;
+  BOOL bar = SettingBool(kSettingShowToolbar) && !_focusMode && !_pageFullscreen;
   _toolbar.hidden = !bar;
   CGFloat top = bar ? kToolbarHeight : 0;
   _toolbar.frame = NSMakeRect(x, b.size.height - kToolbarHeight, b.size.width - x, kToolbarHeight);
@@ -10492,7 +10703,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   // Card insets; with no sidebar (and in focus mode) the page fills the window, as in Arc.
   // Arc 1.169: with the sidebar hidden the card keeps an even margin all round (kCardInsetSide); only focus mode
   // lets the page fill the window.
-  BOOL card = !_focusMode, alone = [self sidebarCollapsed];
+  BOOL card = !_focusMode && !_pageFullscreen, alone = [self sidebarCollapsed];
   [self updateEdgeStrip];
   CGFloat left = card && alone ? kCardInsetSide : 0, right = card ? kCardInsetSide : 0,
           bottom = card ? (alone ? kCardInsetSide : kCardInsetBottom) : 0;
@@ -10502,7 +10713,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   _cardEdge.frame = _content.frame;
   _cardEdge.hidden = !card;
   _sidebarEdge.frame = NSMakeRect(x - 4, 0, 8, b.size.height - 40);  // not over the window's top bar icons
-  _sidebarEdge.hidden = [self sidebarCollapsed] || _focusMode;
+  _sidebarEdge.hidden = [self sidebarCollapsed] || _focusMode || _pageFullscreen;
   if (_sidebarEdge.superview && _sidebarEdge != _sidebarEdge.superview.subviews.lastObject && !_sidebarPeeking)
     [_sidebarEdge.superview addSubview:_sidebarEdge positioned:NSWindowAbove relativeTo:nil];
   [self.window invalidateCursorRectsForView:_sidebarEdge];
@@ -10760,6 +10971,54 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 - (NSString*)pageCardEdgeDebug {
   return [NSString stringWithFormat:@"hidden=%d dark=%d radius=%.0f layerShadow=%.2f super=%d", _cardEdge.hidden, IsDark(_cardEdge),
                                     _content.layer.cornerRadius, _cardEdge.layer.shadowOpacity, _cardEdge.superview != nil];
+}
+
+// A page's own full screen, as in Arc ("web content" full screen): the window goes into macOS full screen in its own
+// Space (unless it's there already), the sidebar, toolbar and window buttons go, and the page fills the whole screen
+// with square corners. Leaving it (Esc, the page's own button, or the window leaving full screen) puts everything
+// back as it was, including the window's own size when the page took it into full screen.
+- (void)browser:(int)browserId pageFullscreen:(BOOL)on {
+  if (on == _pageFullscreen) return;
+  if (!on && browserId != _pageFullscreenBrowser) return;
+  _pageFullscreen = on;
+  _pageFullscreenBrowser = on ? browserId : 0;
+  BOOL native = [self inNativeFullScreen];
+  if (on) {
+    if (_sidebarPeeking) [self endSidebarPeek];
+    _pageFullscreenSidebarWasHidden = _sidebar.hidden;
+    _sidebar.hidden = YES;  // not toggleSidebar: no slide, and the saved choice stays as it was
+    _pageFullscreenEnteredNative = !native;
+    if (!native) [self toggleNativeFullScreen];
+  } else {
+    _sidebar.hidden = _pageFullscreenSidebarWasHidden;
+    if (_pageFullscreenEnteredNative && native) [self toggleNativeFullScreen];
+    _pageFullscreenEnteredNative = NO;
+  }
+  [self layoutContentArea];
+  [self positionWindowButtons];
+  [self updateEdgeStrip];
+}
+- (void)toggleNativeFullScreen {
+  ++_nativeFullScreenTogglesForTest;
+  if (self.selfTestProfiles) {  // a hidden test window never takes over a screen; it only keeps the state
+    _testNativeFullScreen = !_testNativeFullScreen;
+    return;
+  }
+  [self.window toggleFullScreen:nil];
+}
+- (BOOL)inNativeFullScreen {
+  return (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0 || _testNativeFullScreen;
+}
+- (BOOL)pageFullscreen { return _pageFullscreen; }
+- (NSUInteger)nativeFullScreenTogglesForTest { return _nativeFullScreenTogglesForTest; }
+- (void)windowDidExitFullScreen:(NSNotification*)note {
+  [self positionWindowButtons];
+  if (_pageFullscreen) {  // the window left full screen (green button, Ctrl-Cmd-F): the page leaves its own too
+    _pageFullscreenEnteredNative = NO;
+    auto it = _browsers.find(_pageFullscreenBrowser);
+    if (it != _browsers.end()) it->second->GetHost()->ExitFullscreen(true);
+    [self browser:_pageFullscreenBrowser pageFullscreen:NO];
+  }
 }
 
 - (IBAction)toggleFocusMode:(id)sender {
@@ -11187,9 +11446,49 @@ static const CGFloat kSwitcherTileW = 168, kSwitcherThumbH = 126, kSwitcherGap =
 - (void)windowDidResignMain:(NSNotification*)note {
   [self positionWindowButtons];  // AppKit lays the title bar out again on main changes
   [self applyWindowActive];
+  [self watchActiveWindowChanges];
 }
+// The main/key window changes after this window's own resign note (a page window becomes main a moment later), and
+// another app coming in front changes nothing in this window: look again on each of those.
+- (void)watchActiveWindowChanges {
+  if (_activeWatchers) return;
+  __weak MainWindowController* weakSelf = self;
+  void (^again)(NSNotification*) = ^(NSNotification*) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf applyWindowActive]; });
+  };
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  _activeWatchers = @[
+    [nc addObserverForName:NSWindowDidBecomeMainNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:again],
+    [nc addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:again],
+  ];
+}
+// Arc dims the sidebar only when its window really isn't the active one (another app or another window in front).
+// A Chrome-style page is a child window of its own and becomes main and key when it's clicked (Omar, Dec 15: clicking
+// into the page dimmed the sidebar); a page window of this window counts as this window.
+BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive) {
+  if (!appActive || !window) return NO;
+  for (NSWindow* w in @[ mainWindow ?: (id)NSNull.null, keyWindow ?: (id)NSNull.null ]) {
+    if (![w isKindOfClass:NSWindow.class]) continue;
+    for (NSWindow* p = w; p; p = p.parentWindow)
+      if (p == window) return YES;
+  }
+  return NO;
+}
+
 - (void)applyWindowActive {
-  BOOL active = self.window.isMainWindow || (self.selfTestProfiles && !_testInactive);
+  [self applyWindowActiveMain:NSApp.mainWindow key:NSApp.keyWindow appActive:NSApp.isActive];
+}
+- (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive {  // tests
+  [self applyWindowActiveMain:main key:key appActive:appActive];
+  BOOL dimmed = _sidebarScroll.alphaValue < 0.9 && _addressPill.alphaValue < 0.9 && _spaceBar.alphaValue < 0.9;
+  [self applyWindowActive];
+  return dimmed;
+}
+- (void)applyWindowActiveMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive {
+  BOOL active = WindowLooksActive(self.window, main, key, appActive) || (self.selfTestProfiles && !_testInactive &&
+                                                                         main == NSApp.mainWindow && key == NSApp.keyWindow);
   CGFloat a = active ? 1 : 0.55;
   for (NSView* v in @[ _sidebarNav ?: [NSNull null], _addressPill ?: [NSNull null], _favGrid ?: [NSNull null],
                        _spaceHeader ?: [NSNull null], _sidebarScroll ?: [NSNull null], _spaceBar ?: [NSNull null],
@@ -11791,7 +12090,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
 - (NSString*)itemCurrentURL:(ArcItem*)item {
   auto it = _browsers.find(item.browserId);
   if (it == _browsers.end()) return item.url;
-  std::string url = it->second->GetMainFrame()->GetURL().ToString();
+  std::string url = MainFrameURL(it->second);
   return url.empty() ? item.url : [NSString stringWithUTF8String:url.c_str()];
 }
 
@@ -13592,11 +13891,11 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   }
   if (mi.action == @selector(toggleDeveloperMode:)) {
     NSString* url = [self currentURL];
-    mi.title = DeveloperModeOnForURL(url) ? @"Turn Off Developer Mode for This Site" : @"Turn On Developer Mode for This Site";
+    mi.state = DeveloperModeOnForURL(url) ? NSControlStateValueOn : NSControlStateValueOff;  // Arc: "Toggle Developer Mode"
     NSURL* u = url.length ? [NSURL URLWithString:url] : nil;
     return u.host.length && ([u.scheme isEqualToString:@"http"] || [u.scheme isEqualToString:@"https"]);
   }
-  if (mi.action == @selector(toggleToolbar:)) mi.title = SettingBool(kSettingShowToolbar) ? @"Hide Toolbar" : @"Show Toolbar";
+  if (mi.action == @selector(toggleToolbar:)) mi.state = SettingBool(kSettingShowToolbar) ? NSControlStateValueOn : NSControlStateValueOff;
   if (mi.action == @selector(toggleSpaceHeader:))
     mi.title = SettingBool(kSettingShowSpaceHeader) ? @"Hide Space Header" : @"Show Space Header";
   if (mi.action == @selector(resetPinnedTab:) || mi.action == @selector(replacePinnedURL:))
@@ -13604,6 +13903,23 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (mi.action == @selector(exportNoteAsMarkdown:) || mi.action == @selector(copyNoteAsMarkdown:))
     return [self noteForExport] != nil;
   if (mi.action == @selector(newNoteInSplitView:)) return _space != nil && _splitItems.count < 4;
+  if (mi.action == @selector(clearArchive:)) return [self archive].count > 0;
+  if (mi.action == @selector(stopLoadingPage:)) return [self isLoading];
+  if (mi.action == @selector(viewPageSource:) || mi.action == @selector(clearCacheAndRefresh:))
+    return [[self currentURL] hasPrefix:@"http"];
+  if (mi.action == @selector(revealCurrentTabInSidebar:)) return _shown != nil;
+  if (mi.action == @selector(savePageAs:)) return [self canRunChromeCommand:"IDC_SAVE_PAGE"];
+  if (mi.action == @selector(separatePageFromSplit:)) return [_splitItems containsObject:_shown];
+  if (mi.action == @selector(sharePage:) || mi.action == @selector(copyCurrentURLAsQuote:)) return [self currentURL].length > 0;
+  if (mi.action == @selector(useSelectionToFind:)) return _shown.browserId != 0;
+  if (mi.action == @selector(openTaskManager:)) return [self canRunChromeCommand:"IDC_TASK_MANAGER"];
+  if (mi.action == @selector(castPage:)) return [self canRunChromeCommand:"IDC_ROUTE_MEDIA"];
+  if (mi.action == @selector(toggleJavaScriptFromAppleEvents:))
+    return [self canRunChromeCommand:"IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS"];
+  if (mi.action == @selector(inspectElements:) || mi.action == @selector(showJavaScriptConsole:) ||
+      mi.action == @selector(jumpToSelection:))
+    return [self currentBrowser] != nullptr;
+  if (mi.action == @selector(pasteAsPlainText:)) return [self currentBrowser] != nullptr;
   if (mi.action == @selector(fillPassword:)) return _shown.browserId != 0 && [_shown.url hasPrefix:@"http"];
   if (mi.action == @selector(captureAreaToEasel:) || mi.action == @selector(captureFullPageToEasel:) ||
       mi.action == @selector(liveClipToEasel:))
@@ -13872,6 +14188,114 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   _responderBeforeLibrary = self.window.firstResponder;
   [_library focusSearch];
 }
+// Arc's Window menu opens each Library section in the sidebar: View Downloads (Shift-Cmd-J), View Media, View Easels
+// & Notes, View Boosts. A second time on the same section closes the Library, as the Library button does.
+- (void)showLibrarySection:(NSString*)section {
+  if (_libraryShown && [_library.section isEqual:section]) {
+    [self hideLibrary];
+    return;
+  }
+  [self libraryPanel];
+  [_library openSection:section];
+  _libraryShown = YES;
+  [self layoutSidebar];
+  [self applyLibraryColors];
+  _responderBeforeLibrary = self.window.firstResponder;
+}
+- (IBAction)showDownloads:(id)sender { [self showLibrarySection:@"downloads"]; }
+- (IBAction)showMediaLibrary:(id)sender { [self showLibrarySection:@"media"]; }
+- (IBAction)showEaselsAndNotes:(id)sender { [self showLibrarySection:@"easels"]; }
+- (IBAction)showBoostsLibrary:(id)sender { [self showLibrarySection:@"boosts"]; }
+
+// Archive > Clear Archive: asks first (it can't be undone), then empties the Archive.
+- (IBAction)clearArchive:(id)sender {
+  if (![self archive].count) return;
+  if (!self.selfTestProfiles) {
+    NSAlert* a = [NSAlert new];
+    a.messageText = @"Clear your Archive?";
+    a.informativeText = [NSString stringWithFormat:@"%lu archived tabs will be removed. This can't be undone.",
+                                                   (unsigned long)_archive.count];
+    [a addButtonWithTitle:@"Clear Archive"];
+    [a addButtonWithTitle:@"Cancel"];
+    if ([a runModal] != NSAlertFirstButtonReturn) return;
+  }
+  [self clearArchiveNow];
+}
+- (void)clearArchiveNow {
+  [[self archive] removeAllObjects];
+  if (self.archivePath) ArchiveStoreSave(_archive, self.archivePath);
+  if (_libraryShown) [_library reload];
+}
+
+// View menu: Stop Loading (Cmd-.), Clear Cache and Refresh (the site's caches, then a reload past the HTTP cache).
+- (IBAction)stopLoadingPage:(id)sender {
+  if (auto b = [self currentBrowser]) b->StopLoad();
+}
+- (IBAction)clearCacheAndRefresh:(id)sender { [self siteSettingsClearCache:sender]; }
+
+// Arc's menu commands that are Chromium's own (Chrome-style pages): Save Page As, Inspect Elements, JavaScript
+// Console, Task Manager, Cast, Allow JavaScript from Apple Events. Without Chrome-style pages the two developer
+// commands open Developer Tools; the others are off.
+static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name(name); }
+- (BOOL)canRunChromeCommand:(const char*)name {
+  auto b = [self currentBrowser];
+  int cmd = ChromeCommandID(name);
+  return b && cmd > 0 && ChromePagesEnabled() && b->GetHost()->CanExecuteChromeCommand(cmd);
+}
+- (BOOL)runChromeCommand:(const char*)name {
+  if (![self canRunChromeCommand:name]) return NO;
+  [self currentBrowser]->GetHost()->ExecuteChromeCommand(ChromeCommandID(name), CEF_WOD_CURRENT_TAB);
+  return YES;
+}
+- (IBAction)savePageAs:(id)sender { [self runChromeCommand:"IDC_SAVE_PAGE"]; }
+- (IBAction)inspectElements:(id)sender {
+  if (![self runChromeCommand:"IDC_DEV_TOOLS_INSPECT"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
+    [self toggleDevTools:sender];
+}
+- (IBAction)showJavaScriptConsole:(id)sender {
+  if (![self runChromeCommand:"IDC_DEV_TOOLS_CONSOLE"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
+    [self toggleDevTools:sender];
+}
+- (IBAction)openTaskManager:(id)sender { [self runChromeCommand:"IDC_TASK_MANAGER"]; }
+- (IBAction)castPage:(id)sender { [self runChromeCommand:"IDC_ROUTE_MEDIA"]; }
+- (IBAction)toggleJavaScriptFromAppleEvents:(id)sender { [self runChromeCommand:"IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS"]; }
+
+// Edit > Find > Jump to Selection (Cmd-J): scrolls the page back to its selected text.
+- (IBAction)jumpToSelection:(id)sender {
+  if (_shown)
+    [self runJS:@"(()=>{const s=getSelection();if(!s.rangeCount)return;const r=s.getRangeAt(0);"
+                @"const e=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement;"
+                @"if(e)e.scrollIntoView({block:'center'});})()"
+          inItem:_shown];
+}
+
+// View > Developer > View Source (Opt-Cmd-U): the page's source in a new tab, as Chromium does.
+- (IBAction)viewPageSource:(id)sender {
+  NSString* url = [self currentURL];
+  if ([url hasPrefix:@"http"]) [self openInNewTab:[@"view-source:" stringByAppendingString:url]];
+}
+
+// Edit > Paste and Match Style (Shift-Cmd-V) in a page. A text field in NotArc's own UI handles it first.
+- (IBAction)pasteAsPlainText:(id)sender {
+  if (auto b = [self currentBrowser]) b->GetFocusedFrame()->PasteAndMatchStyle();
+}
+
+// Tabs > Reveal Tab in Sidebar: shows the sidebar if it's hidden, then selects and scrolls to the shown tab's row.
+- (IBAction)revealCurrentTabInSidebar:(id)sender {
+  if (!_shown) return;
+  if (_libraryShown) [self hideLibrary];
+  if (_sidebar.hidden) [self toggleSidebar:sender];
+  for (ArcItem* p = [self parentOfItem:_shown]; p; p = [self parentOfItem:p]) [_outline expandItem:p];
+  [self selectSidebarRowFor:_shown];
+  NSInteger row = [_outline rowForItem:_shown];
+  if (row >= 0) [_outline scrollRowToVisible:row];
+}
+- (BOOL)shownTabRevealedForTest {
+  NSInteger row = [_outline rowForItem:_shown];
+  return !_sidebar.hidden && row >= 0 && _outline.selectedRow == row &&
+         NSIntersectsRect([_outline rectOfRow:row], _outline.visibleRect);
+}
+
 - (LibraryPanelView*)libraryPanel {
   if (_library) return _library;
   __weak MainWindowController* weakSelf = self;
@@ -14170,7 +14594,18 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 
 - (NSArray<ArchivedTab*>*)historyVisits { return [self historyStore].visits ?: @[]; }
 
+// Arc: Cmd+Y "Opens your History in a new Today tab." Arc's arc://history is Chromium's own history page, so with
+// Chrome-style pages NotArc opens chrome://history the same way. Without them chrome:// pages can't load, and History
+// stays in its own window.
 - (IBAction)showHistory:(id)sender {
+  if (ChromePagesEnabled()) {
+    [self openInNewTab:@"chrome://history"];
+    return;
+  }
+  [self showHistoryWindow];
+}
+
+- (void)showHistoryWindow {
   if (!_historyWindow) {
     __weak MainWindowController* weakSelf = self;
     _historyWindow = [[ArchiveWindowController alloc]
@@ -14264,7 +14699,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
     if (done) done(0);
     return;
   }
-  std::string url = b->GetMainFrame()->GetURL().ToString();
+  std::string url = MainFrameURL(b);
   std::string host = HostOf(url);
   if (getenv("NOTARC_COOKIE_DEBUG"))
     fprintf(stderr, "COOKIE-CLEARSITE url=%s shown=%s\n", url.c_str(), _shown.url.UTF8String ?: "-");
@@ -14328,7 +14763,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 }
 
 - (NSUInteger)historyWindowCountForQuery:(NSString*)query {
-  [self showHistory:nil];
+  [self showHistoryWindow];
   [_historyWindow setQuery:query];
   return _historyWindow.visibleCount;
 }
@@ -14602,6 +15037,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 - (void)windowWillClose:(NSNotification*)notification {
   if (notification.object != self.window) return;  // the Archive window closing is not a quit
   [self closeTabSwitcher];
+  for (id o in _activeWatchers) [NSNotificationCenter.defaultCenter removeObserver:o];
+  _activeWatchers = nil;
   [_thumbTimer invalidate];
   _thumbTimer = nil;
   if (gMainWindow && gMainWindow != self) {

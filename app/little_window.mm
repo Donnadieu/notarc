@@ -261,7 +261,7 @@ static const CGFloat kToolbarHeight = 34;
 
 - (NSString*)currentURL {
   if (_browser) {
-    std::string u = _browser->GetMainFrame()->GetURL().ToString();
+    std::string u = MainFrameURL(_browser);
     if (!u.empty()) return [NSString stringWithUTF8String:u.c_str()];
   }
   return _lastURL;

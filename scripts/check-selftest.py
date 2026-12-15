@@ -20,6 +20,7 @@ EXPECTED_ZERO = {
     "CLEARDATA.recentLeft", "CLEARDATA.otherAfter", "DOWNLOADS.inProgress", "DOWNLOADS.filterNone",
     "PINNED.resetCount", "PINNED.unpinCleared",
     "REALPROFILE.blockedWrites",  # nothing tried to write a preference
+    "MENUBAR.leftOver",  # no command fell out of the menu bar when it was laid out like Arc's
 }
 
 # CI links the stock CEF build, which has no H.264/AAC (release builds use scripts/build-cef-codecs.sh), so there the

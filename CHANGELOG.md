@@ -3,6 +3,45 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
+  ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
+  123 menu commands.
+- View > Appearance, as in Arc: websites use Automatic (follows macOS), Light or Dark. Pages switch at once, in every
+  profile, and the choice is kept. 108 of Arc's 123 menu commands. New check: VIEWAPPEARANCE.
+- A video's full screen no longer also puts the page's own window into a separate full-screen Space of its own
+  (Chromium asked for that with Chrome-style pages); only NotArc's window goes full screen, with the page filling it.
+- Fixed a crash when the auto-archive timer looked at a tab whose page was closing (no main frame yet).
+- Four more of Arc's menu commands: File > Share… (macOS's share menu), Edit > Copy URL as Quote (Ctrl+Shift+Cmd+C:
+  a link that opens the page at the selected text), Edit > Find > Use Selection to Find, and View > Separate Page from
+  Split View (the page stays open as its own tab). 107 of Arc's 123 commands. New check: MENUCMDS2.
+- More of Arc's menu commands: Save Page As (Shift+Cmd+S), Jump to Selection (Cmd+J), Cast, Inspect Elements
+  (Opt+Cmd+C), JavaScript Console (Opt+Cmd+J), Allow JavaScript from Apple Events and Open Task Manager. They're
+  Chromium's own and need Chrome-style pages; without them the developer commands open Developer Tools. 103 of Arc's
+  123 commands are in place. New check: JUMPSELECTION.
+- Clicking into a page no longer makes the sidebar lighter (Omar, Dec 15). With Chrome-style pages a page is its own
+  small window inside NotArc's, and it counted as another window taking focus. As in Arc, the sidebar now dims only
+  when NotArc's window really isn't in front (another app or another window). New check: SIDEBARFOCUS.
+- A page's own full screen (a video's full-screen button) now fills the whole screen, as in Arc: NotArc's window goes
+  into full screen in its own Space, the sidebar, toolbar and window buttons go and the page fills it edge to edge.
+  Esc or the page's button puts everything back; leaving the window's full screen leaves the page's too. Before, the
+  video only filled the page card. New check: PAGEFULLSCREEN.
+- The menu bar is laid out like Arc's: NotArc, File, Edit, View, Spaces, Tabs, Archive, Extensions, Window and Help,
+  with Arc's names and keys (Archive Tab Cmd+W, Close Window Shift+Cmd+W, New Note Ctrl+Shift+N, New Easel
+  Ctrl+Shift+E, Capture Shift+Cmd+2, Show/Hide Toolbar Shift+Cmd+D, View History Cmd+Y in Archive). NotArc's own
+  commands sit next to the Arc commands they go with; Split View and Format moved into View and Edit as in Arc. A
+  shortcut you set yourself follows its command. New check: MENUBAR (103 of Arc's 123 commands so far, all with Arc's
+  keys and in Arc's order).
+- New menu commands from Arc: Set as Default Browser, Paste and Match Style, Stop Loading, Clear Cache and Refresh,
+  View Source, Reveal Tab in Sidebar, Clear Archive (asks first), View Easels & Notes, View Media, View Boosts,
+  Release Notes, Reveal NotArc Data and Copy NotArc Info. View Downloads (Shift+Cmd+J) opens Downloads in the
+  Library in the sidebar, as in Arc, instead of a separate window. New check: MENUCMDS. The Arc parity checks run as
+  their own part of the suite, beside the others.
+- History (Cmd+Y, File > Show History) opens as a page in a new Today tab, as in Arc, instead of its own window: it's
+  Chromium's own history page (the one Arc shows at arc://history), with Chromium's "By group" view turned off as Arc
+  does. Needs Chrome-style pages (Settings); without them History keeps its own window. New check: HISTORYPAGE.
+- Test runs report that they're silent (REALPROFILE silent=1).
+
 ## 0.30.15
 - A page can no longer be dragged out of the window (Omar, Dec 15: pressing and dragging on a GitHub page pulled the
   page loose from NotArc). With Chrome-style pages each page is its own window held over the page card, and it could

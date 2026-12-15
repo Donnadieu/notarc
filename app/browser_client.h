@@ -17,6 +17,13 @@
 #include "include/cef_resource_request_handler.h"
 #include "include/cef_request_handler.h"
 
+// The main frame's address, or "" while the browser has no main frame (it's closing, or its renderer is being
+// swapped): GetMainFrame() can be null then, and reading through it crashed NotArc's auto-archive timer.
+inline std::string MainFrameURL(CefRefPtr<CefBrowser> b) {
+  CefRefPtr<CefFrame> f = b ? b->GetMainFrame() : nullptr;
+  return f ? f->GetURL().ToString() : std::string();
+}
+
 class BrowserClient : public CefClient,
                       public CefDisplayHandler,
                       public CefLifeSpanHandler,
@@ -217,6 +224,13 @@ class BrowserClient : public CefClient,
   // The page started or stopped loading (spinner in the sidebar row, glow on the page card; back / forward state).
   using LoadingCallback = std::function<void(int browser_id, bool loading)>;
   void set_loading_callback(LoadingCallback cb) { on_loading_ = std::move(cb); }
+  // A page entered or left its own full screen (a video's full-screen button, element.requestFullscreen). Arc takes
+  // the whole window into full screen with the page filling it; NotArc's window does the same (pageFullscreen:).
+  using FullscreenCallback = std::function<void(int browser_id, bool fullscreen)>;
+  void set_fullscreen_callback(FullscreenCallback cb) { on_fullscreen_ = std::move(cb); }
+  void OnFullscreenModeChange(CefRefPtr<CefBrowser> browser, bool fullscreen) override {
+    if (on_fullscreen_) on_fullscreen_(browser->GetIdentifier(), fullscreen);
+  }
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) override {
     if (on_loading_) on_loading_(browser->GetIdentifier(), isLoading);
   }
@@ -264,6 +278,7 @@ class BrowserClient : public CefClient,
   ZapCallback on_zap_;
   LoadEndCallback on_load_end_;
   LoadingCallback on_loading_;
+  FullscreenCallback on_fullscreen_;
   LangCallback on_lang_;
   ThemeColorCallback on_theme_color_;
   NotifyCallback on_notify_;

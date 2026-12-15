@@ -37,6 +37,12 @@ NSDictionary* SiteSearchFor(NSString* typed);  // Site Search: the site a typed 
 @class WelcomeView;
 extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  // Arc's
 
+// Whether `window` should look active (its sidebar not dimmed): the app is active and the main or key window is it
+// or one of its child windows (a Chrome-style page).
+NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 2 Dark
+NSString* QuoteLinkFor(NSString* url, NSString* quote);
+BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
+
 @interface MainWindowController : NSWindowController <NSWindowDelegate>
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID;
 // Self-test: Space profiles live in separate "SelfTest Space ..." folders and Arc cookies are not imported,
@@ -712,6 +718,46 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (void)reopenArchivedTab:(ArchivedTab*)tab;
 - (NSUInteger)archiveWindowCountForQuery:(NSString*)query;  // tests: opens the window, filters
 - (NSArray*)archivedTabs;
+// Arc menu commands (app/arc_menu_bar.mm lays them out).
+- (void)showLibrarySection:(NSString*)section;
+- (IBAction)showDownloads:(id)sender;
+- (IBAction)showMediaLibrary:(id)sender;
+- (IBAction)showEaselsAndNotes:(id)sender;
+- (IBAction)showBoostsLibrary:(id)sender;
+- (IBAction)clearArchive:(id)sender;
+- (void)clearArchiveNow;
+- (void)archiveItem:(ArcItem*)item space:(ArcSpace*)space reason:(NSString*)reason;
+- (IBAction)stopLoadingPage:(id)sender;
+- (IBAction)clearCacheAndRefresh:(id)sender;
+- (IBAction)viewPageSource:(id)sender;
+- (IBAction)revealCurrentTabInSidebar:(id)sender;
+- (BOOL)shownTabRevealedForTest;
+- (BOOL)canRunChromeCommand:(const char*)name;
+- (IBAction)savePageAs:(id)sender;
+- (IBAction)inspectElements:(id)sender;
+- (IBAction)showJavaScriptConsole:(id)sender;
+- (IBAction)openTaskManager:(id)sender;
+- (IBAction)castPage:(id)sender;
+- (IBAction)toggleJavaScriptFromAppleEvents:(id)sender;
+- (IBAction)jumpToSelection:(id)sender;
+- (IBAction)separatePageFromSplit:(id)sender;
+- (IBAction)copyCurrentURLAsQuote:(id)sender;
+- (IBAction)useSelectionToFind:(id)sender;
+- (IBAction)sharePage:(id)sender;
+- (IBAction)changeProfileForCurrentSpace:(id)sender;
+- (IBAction)exportAllNotes:(id)sender;
+- (NSString*)exportAllNotesInto:(NSString*)parent;
+- (IBAction)newProfileForSpace:(id)sender;
+- (NSMenu*)lastPoppedMenuForTest;
+- (NSArray*)shareItems;
+- (NSString*)findSeedForTest;
+- (void)browser:(int)browserId pageFullscreen:(BOOL)on;
+- (BOOL)pageFullscreen;
+- (void)applyWindowActive;
+- (void)applyWebAppearanceToAll;
+- (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive;  // tests
+- (BOOL)toolbarShown;
+- (NSUInteger)nativeFullScreenTogglesForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):
 // the tab comes back at the same place in the sidebar and leaves the Archive.
 @property(nonatomic, readonly) NSUndoManager* sidebarUndoManager;

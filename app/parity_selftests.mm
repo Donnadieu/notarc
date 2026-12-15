@@ -1,0 +1,798 @@
+#import "app/parity_selftests.h"
+
+#include <cstdio>
+
+#import "app/arc_import.h"
+#import "app/arc_menu_bar.h"
+#import "app/browser_client.h"
+#import "app/chrome_page.h"
+#import "app/main_window.h"
+#import "app/settings.h"
+
+// SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
+// History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
+// clusters off (its disableHistoryClusters flag is 1), so the page has no "By date / By group" tabs.
+// Fields: chromePages (the run has Chrome-style pages on), tab (the shown tab is chrome://history), today (it's the
+// new first row of Today), noWindow (no separate History window), page (Chromium's history app loaded), noGroupTabs,
+// visit (a page visited just before is listed on it).
+static void RunHistoryPageCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* space = [w currentSpace];
+  BrowserClient::SetTestResponse("https://history-a.example/",
+                                 "<html><head><title>History Parity A</title></head><body>A</body></html>");
+  [w openInNewTab:@"https://history-a.example/visit"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    NSUInteger before = space.unpinned.children.count;
+    [w showHistory:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      ArcItem* t = [w shownItem];
+      BOOL tab = [t.url hasPrefix:@"chrome://history"];
+      BOOL today = space.unpinned.children.count == before + 1 && space.unpinned.children.firstObject == t;
+      BOOL noWindow = YES;
+      for (NSWindow* win in NSApp.windows)
+        if (win.isVisible && [win.title hasPrefix:@"History"]) noWindow = NO;
+      if (tab)
+        [w runJS:@"(() => {"
+                 @" const all = (root, sel, out = []) => { root.querySelectorAll('*').forEach(e => {"
+                 @"   if (e.matches(sel)) out.push(e); if (e.shadowRoot) all(e.shadowRoot, sel, out); }); return out; };"
+                 @" const a = document.querySelector('history-app');"
+                 @" const rows = all(document, 'history-item').filter(i => (i.item && i.item.title) === 'History Parity A');"
+                 @" document.title = 'hp:' + (a ? 1 : 0) + ':' + (a && a.showTabs_ ? 1 : 0) + ':' + rows.length; })()"
+            inItem:t];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        NSString* title = t.liveTitle ?: @"-";
+        NSArray* f = [title componentsSeparatedByString:@":"];
+        BOOL page = f.count == 4 && [f[1] isEqual:@"1"];
+        BOOL noGroupTabs = page && [f[2] isEqual:@"0"];
+        BOOL visit = page && [f[3] intValue] >= 1;
+        std::printf("SELFTEST-HISTORYPAGE chromePages=%d tab=%d today=%d noWindow=%d page=%d noGroupTabs=%d visit=%d\n",
+                    ChromePagesEnabled(), tab, today, noWindow, page, noGroupTabs, visit);
+        if (!tab || !page || !noGroupTabs || !visit)
+          std::printf("SELFTEST-HISTORYPAGE-DEBUG url=%s title=%s\n", t.url.UTF8String ?: "-", title.UTF8String);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://history-a.example/", "");
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-MENUBAR: the menu bar against Arc's (Arc 1.177's menus as its live menu bar shows them, with "Arc" read as
+// "NotArc" and Arc's account and company items left out). Separators and NotArc's own extra commands don't count.
+// Fields: arc (Arc's commands), built (how many NotArc has), keys (every built one has Arc's keys), order (they come in
+// Arc's order), leftOver (no NotArc command fell out of the menus). SELFTEST-MENUBAR-DEBUG lines name each difference.
+// NOTARC_SELFTEST_ONLY=menubar also prints the whole menu bar, one SELFTEST-MENU line per visible item.
+static const char* const kArcMenuBar[] = {
+  "NotArc/About NotArc | ",
+  "NotArc/Settings… | ⌘,",
+  "NotArc/Set as Default Browser | ",
+  "NotArc/Import from Another Browser… | ",
+  "NotArc/Check for Updates… | ",
+  "NotArc/Services | ",
+  "NotArc/Hide NotArc | ⌘H",
+  "NotArc/Hide Other Windows | ⌥⌘H",
+  "NotArc/Show All | ",
+  "NotArc/Quit NotArc | ⌘Q",
+  "File/New Tab… | ⌘T",
+  "File/New Window | ⌘N",
+  "File/Blank Window | ⌃⌘N",
+  "File/New Incognito Window | ⇧⌘N",
+  "File/New Little Window | ⌥⌘N",
+  "File/Restore Last Closed Tab | ⇧⌘T",
+  "File/Open Command Bar | ⌘L",
+  "File/New Profile | ",
+  "File/New Note | ⌃⇧N",
+  "File/New Easel | ⌃⇧E",
+  "File/Close Window | ⇧⌘W",
+  "File/Archive Tab | ⌘W",
+  "File/Share… | ",
+  "File/Capture… | ⇧⌘2",
+  "File/Capture Full Page | ",
+  "File/Capture in Portrait Mode | ",
+  "File/Save Page As | ⇧⌘S",
+  "File/Print | ⌘P",
+  "Edit/Undo | ⌘Z",
+  "Edit/Redo | ⇧⌘Z",
+  "Edit/Cut | ⌘X",
+  "Edit/Copy | ⌘C",
+  "Edit/Copy URL | ⇧⌘C",
+  "Edit/Copy URL as Markdown | ⌥⇧⌘C",
+  "Edit/Copy URL as Quote | ⌃⇧⌘C",
+  "Edit/Paste | ⌘V",
+  "Edit/Paste and Match Style | ⇧⌘V",
+  "Edit/Delete | ",
+  "Edit/Select All | ⌘A",
+  "Edit/Find | ",
+  "Edit/Find/Find… | ⌘F",
+  "Edit/Find/Find and Replace | ⌥⌘F",
+  "Edit/Find/Find Next | ⌘G",
+  "Edit/Find/Find Previous | ⇧⌘G",
+  "Edit/Find/Use Selection to Find | ",
+  "Edit/Find/Jump to Selection | ⌘J",
+  "Edit/Spelling and Grammar | ",
+  "Edit/Substitutions | ",
+  "Edit/Transformations | ",
+  "Edit/Speech | ",
+  "Edit/Format | ",
+  "Edit/Format/Font | ",
+  "Edit/Format/Font/Bold | ⌘B",
+  "Edit/Format/Font/Italic | ⌘I",
+  "Edit/Format/Font/Underline | ⌘U",
+  "View/Appearance | ",
+  "View/Appearance/Websites, Easels, and Notes will use: | ",
+  "View/Appearance/Automatic | ",
+  "View/Appearance/Light | ",
+  "View/Appearance/Dark | ",
+  "View/Show/Hide Sidebar | ⌘S",
+  "View/Stop Loading | ⌘.",
+  "View/Refresh the Page | ⌘R",
+  "View/Clear Cookies and Refresh | ",
+  "View/Clear Cache and Refresh | ",
+  "View/Add Split View | ⌃⇧=",
+  "View/Close this Split Pane | ⌃⇧-",
+  "View/Separate Page from Split View | ",
+  "View/Expand Current Split | ",
+  "View/Zoom to Actual Size | ⌘0",
+  "View/Zoom In | ⌘+",
+  "View/Zoom Out | ⌘-",
+  "View/Cast | ",
+  "View/Developer | ",
+  "View/Developer/View Source | ⌥⌘U",
+  "View/Developer/Developer Tools | ⌥⌘I",
+  "View/Developer/Inspect Elements | ⌥⌘C",
+  "View/Developer/JavaScript Console | ⌥⌘J",
+  "View/Developer/Network Inspector | ",
+  "View/Developer/Allow JavaScript from Apple Events | ",
+  "View/Developer/Toggle Developer Mode | ⌃D",
+  "View/Enter/Exit Full Screen | ⌃⌘F",
+  "View/Exit | ⎋",
+  "Spaces/New Space… | ",
+  "Spaces/Edit Theme… | ",
+  "Spaces/Rename Space | ",
+  "Spaces/Change Profile | ",
+  "Spaces/Next Space | ⌥⌘→",
+  "Spaces/Previous Space | ⌥⌘←",
+  "Spaces/Manage Spaces… | ",
+  "Tabs/New Tab… | ⌘T",
+  "Tabs/Pin/Unpin Tab | ⌘D",
+  "Tabs/Open Little Window or Peek in… | ⌘O",
+  "Tabs/New Folder… | ",
+  "Tabs/Next Tab | ⌥⌘↓",
+  "Tabs/Previous Tab | ⌥⌘↑",
+  "Tabs/Reveal Tab in Sidebar | ",
+  "Tabs/Clear Unpinned Tabs | ⇧⌘K",
+  "Tabs/Reset all tabs in this Space | ",
+  "Archive/Go Back | ⌘[",
+  "Archive/Go Forward | ⌘]",
+  "Archive/View History | ⌘Y",
+  "Archive/View Archive | ",
+  "Archive/Clear Archive | ",
+  "Extensions/Add Extension… | ",
+  "Extensions/Manage Extensions… | ",
+  "Window/Minimize Window | ⌘M",
+  "Window/Zoom | ",
+  "Window/View Library | ⇧⌘L",
+  "Window/View Downloads | ⇧⌘J",
+  "Window/View Easels & Notes | ",
+  "Window/View Media | ",
+  "Window/View Boosts | ",
+  "Window/Bring All to Front | ",
+  "Help/Getting Started | ",
+  "Help/Essential Keyboard Shortcuts | ",
+  "Help/Release Notes | ",
+  "Help/Restore Data | ",
+  "Help/Export Notes | ",
+  "Help/Troubleshooting | ",
+  "Help/Troubleshooting/Open Task Manager | ",
+  "Help/Troubleshooting/Reveal NotArc Data | ",
+  "Help/Troubleshooting/Copy NotArc Info | ",
+};
+
+static NSString* MenuKeys(NSMenuItem* it) {
+  NSString* k = it.keyEquivalent;
+  if (!k.length) return @"";
+  NSEventModifierFlags m = it.keyEquivalentModifierMask;
+  if (k.length == 1 && ![k isEqualToString:k.lowercaseString]) m |= NSEventModifierFlagShift;
+  NSMutableString* s = [NSMutableString string];
+  if (m & NSEventModifierFlagControl) [s appendString:@"⌃"];
+  if (m & NSEventModifierFlagOption) [s appendString:@"⌥"];
+  if (m & NSEventModifierFlagShift) [s appendString:@"⇧"];
+  if (m & NSEventModifierFlagCommand) [s appendString:@"⌘"];
+  unichar c = [k characterAtIndex:0];
+  NSDictionary* names = @{ @(NSUpArrowFunctionKey) : @"↑", @(NSDownArrowFunctionKey) : @"↓",
+                           @(NSLeftArrowFunctionKey) : @"←", @(NSRightArrowFunctionKey) : @"→", @(0x1B) : @"⎋",
+                           @(0x08) : @"⌫", @(0x7F) : @"⌫", @(0x09) : @"⇥", @(0x0D) : @"↩" };
+  NSString* name = names[@(c)];
+  if (!name && c >= NSF1FunctionKey && c <= NSF12FunctionKey) name = [NSString stringWithFormat:@"F%d", c - NSF1FunctionKey + 1];
+  [s appendString:name ?: k.uppercaseString];
+  return s;
+}
+
+static void FlattenMenu(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* out) {
+  [menu update];  // validation can retitle items (AppKit does for full screen); read what a person would see
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isHidden || it.isAlternate) continue;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : it.title];
+    [out addObject:@[ p, MenuKeys(it) ]];
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) FlattenMenu(it.submenu, p, out);
+  }
+}
+
+// Every item that can take a key press, in the order AppKit tries them (depth first, top to bottom; hidden items only
+// when their keys still work), with its path.
+static void KeyItems(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* out) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isSeparatorItem) continue;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.title];
+    BOOL live = !it.isHidden;
+    if (@available(macOS 12.0, *)) live = live || it.allowsKeyEquivalentWhenHidden;
+    if (live && it.keyEquivalent.length) [out addObject:@[ p, MenuKeys(it), it ]];
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) KeyItems(it.submenu, p, out);
+  }
+}
+
+static NSArray<NSArray*>* MenuBarNow(void) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+    NSString* title = top.submenu.title.length ? top.submenu.title : @"NotArc";
+    [out addObject:@[ title, @"" ]];
+    FlattenMenu(top.submenu, title, out);
+  }
+  return out;
+}
+
+static void RunMenuBarCheck(BOOL dump) {
+  NSArray<NSArray*>* now = MenuBarNow();
+  if (dump)
+    for (NSArray* r in now)
+      std::printf("SELFTEST-MENU %s%s%s\n", [r[0] UTF8String], [r[0] containsString:@"/"] ? " | " : "",
+                  [r[1] UTF8String]);
+  NSMutableDictionary<NSString*, NSNumber*>* index = [NSMutableDictionary dictionary];
+  for (NSUInteger i = 0; i < now.count; ++i)
+    if (!index[now[i][0]]) index[now[i][0]] = @(i);
+  size_t arc = sizeof(kArcMenuBar) / sizeof(kArcMenuBar[0]);
+  int built = 0, keysOff = 0, orderOff = 0;
+  long last = -1;
+  NSMutableArray* missing = [NSMutableArray array];
+  for (size_t i = 0; i < arc; ++i) {
+    NSArray* f = [@(kArcMenuBar[i]) componentsSeparatedByString:@" | "];
+    NSNumber* at = index[f[0]];
+    if (!at) { [missing addObject:f[0]]; continue; }
+    ++built;
+    NSString* keys = now[at.unsignedIntegerValue][1];
+    // macOS (14+) moves Enter Full Screen to fn-F in every app's menu, Arc's too; it prints as "F".
+    BOOL fullScreen = [f[0] hasSuffix:@"Full Screen"] && [keys isEqualToString:@"F"];
+    if (![keys isEqualToString:f[1]] && !fullScreen) {
+      ++keysOff;
+      std::printf("SELFTEST-MENUBAR-DEBUG keys %s: %s, Arc %s\n", [f[0] UTF8String], keys.UTF8String, [f[1] UTF8String]);
+    }
+    if (at.longValue < last) {
+      ++orderOff;
+      std::printf("SELFTEST-MENUBAR-DEBUG order %s comes before an Arc command that's above it in Arc\n", [f[0] UTF8String]);
+    }
+    last = MAX(last, at.longValue);
+  }
+  // reach: pressing each of Arc's shortcuts gets to that command: no other item earlier in AppKit's order has the same
+  // keys and takes the press first.
+  NSMutableArray<NSArray*>* keyItems = [NSMutableArray array];
+  for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+    KeyItems(top.submenu, top.submenu.title.length ? top.submenu.title : @"NotArc", keyItems);
+  int shadowed = 0, reached = 0;
+  for (size_t i = 0; i < arc; ++i) {
+    NSArray* f = [@(kArcMenuBar[i]) componentsSeparatedByString:@" | "];
+    if (f.count < 2 || ![f[1] length] || [f[0] hasSuffix:@"Full Screen"]) continue;
+    NSArray* first = nil;
+    for (NSArray* k in keyItems)
+      if ([k[1] isEqualToString:f[1]]) { first = k; break; }
+    if (!first) continue;  // not built yet (MENUBAR's missing list)
+    NSMenuItem* want = nil;
+    for (NSArray* k in keyItems)
+      if ([k[0] isEqualToString:f[0]]) want = k[2];
+    NSMenuItem* got = first[2];
+    // The same command in two menus (Arc has New Tab… in File and Tabs) is the same press.
+    if ([first[0] isEqualToString:f[0]] || (want && got.action == want.action && got.tag == want.tag)) { ++reached; continue; }
+    ++shadowed;
+    std::printf("SELFTEST-MENUBAR-DEBUG reach %s (%s) is taken first by %s\n", [f[0] UTF8String], [f[1] UTF8String],
+                [first[0] UTF8String]);
+  }
+  for (NSString* m in missing) std::printf("SELFTEST-MENUBAR-DEBUG missing %s\n", m.UTF8String);
+  for (NSString* l in MenuItemsLeftOver()) std::printf("SELFTEST-MENUBAR-DEBUG leftOver %s\n", l.UTF8String);
+  std::printf("SELFTEST-MENUBAR arc=%zu built=%d keys=%d order=%d leftOver=%lu reach=%d reached=%d\n", arc, built,
+              keysOff == 0, orderOff == 0, (unsigned long)MenuItemsLeftOver().count, shadowed == 0, reached);
+  std::fflush(stdout);
+}
+
+
+// SELFTEST-MENUCMDS: the Arc menu commands NotArc gained with the Arc menu bar do what Arc's do.
+// downloads/media/easels/boosts: Window > View … opens that Library section in the sidebar, and again closes it.
+// archive: Archive > Clear Archive empties it. stop: View > Stop Loading leaves the page not loading. source: View >
+// Developer > View Source opens view-source: of the page in a new tab. reveal: Tabs > Reveal Tab in Sidebar shows the
+// hidden sidebar with the tab's row selected and on screen. notes: Help > Release Notes opens NotArc's changelog.
+// info: Copy NotArc Info's text names the version, macOS and Chromium (the check doesn't touch the clipboard).
+// wired: Set as Default Browser, Paste and Match Style and Reveal NotArc Data reach a handler (not run: they'd
+// change the default browser, the clipboard or open Finder). chromeCmds: Save Page As, Task Manager, Inspect Elements
+// and JavaScript Console can run on a web page (Chrome-style pages), not run here.
+static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
+  BOOL (^section)(SEL, NSString*) = ^BOOL(SEL sel, NSString* sid) {
+    [NSApp sendAction:sel to:w from:nil];
+    BOOL open = [w.librarySectionForTest isEqual:sid] && w.libraryInSidebar && w.libraryShown;
+    [NSApp sendAction:sel to:w from:nil];
+    return open && !w.libraryShown;
+  };
+  BOOL downloads = section(@selector(showDownloads:), @"downloads");
+  BOOL media = section(@selector(showMediaLibrary:), @"media");
+  BOOL easels = section(@selector(showEaselsAndNotes:), @"easels");
+  BOOL boosts = section(@selector(showBoostsLibrary:), @"boosts");
+  ArcSpace* space = [w currentSpace];
+  ArcItem* gone = [ArcItem new];
+  gone.url = @"https://menu-archived.example/";
+  gone.title = @"Archived for the check";
+  [w archiveItem:gone space:space reason:@"selftest"];
+  BOOL had = w.archivedTabs.count > 0;
+  [NSApp sendAction:@selector(clearArchive:) to:w from:nil];
+  BOOL archive = had && w.archivedTabs.count == 0;
+  BrowserClient::SetTestResponse("https://menu-cmds.example/",
+                                 "<html><head><title>Menu Commands</title></head><body><p>menu</p></body></html>");
+  BrowserClient::SetTestResponse("https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md",
+                                 "<html><head><title>Changelog</title></head><body>notes</body></html>");
+  [w openInNewTab:@"https://menu-cmds.example/page"];
+  [NSApp sendAction:@selector(stopLoadingPage:) to:w from:nil];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    BOOL stop = ![w isLoading];
+    [w reloadPage:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      ArcItem* page = [w shownItem];
+      // Chromium's own commands are there for a web page with Chrome-style pages (not run: they open dialogs and
+      // windows); the developer ones always have a target.
+      BOOL chromeCmds = !ChromePagesEnabled() ||
+                    ([w canRunChromeCommand:"IDC_SAVE_PAGE"] && [w canRunChromeCommand:"IDC_TASK_MANAGER"] &&
+                     [w canRunChromeCommand:"IDC_DEV_TOOLS_INSPECT"] && [w canRunChromeCommand:"IDC_DEV_TOOLS_CONSOLE"]);
+      chromeCmds = chromeCmds && [NSApp targetForAction:@selector(inspectElements:) to:w from:nil] &&
+                 [NSApp targetForAction:@selector(showJavaScriptConsole:) to:w from:nil];
+      if (!chromeCmds)
+        std::printf("SELFTEST-MENUCMDS-DEBUG save=%d task=%d inspect=%d console=%d url=%s\n",
+                  [w canRunChromeCommand:"IDC_SAVE_PAGE"], [w canRunChromeCommand:"IDC_TASK_MANAGER"],
+                  [w canRunChromeCommand:"IDC_DEV_TOOLS_INSPECT"], [w canRunChromeCommand:"IDC_DEV_TOOLS_CONSOLE"],
+                  w.currentURL.UTF8String ?: "-");
+      [NSApp sendAction:@selector(viewPageSource:) to:w from:nil];
+      BOOL source = [[w shownItem].url isEqualToString:@"view-source:https://menu-cmds.example/page"];
+      [w showItem:page];
+      if (![w sidebarHidden]) [w toggleSidebar:nil];
+      BOOL hidden = [w sidebarHidden];
+      [NSApp sendAction:@selector(revealCurrentTabInSidebar:) to:w from:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        BOOL reveal = hidden && [w shownTabRevealedForTest];
+        [NSApp sendAction:@selector(showReleaseNotes:) to:nil from:nil];
+        BOOL notes = [[w shownItem].url isEqualToString:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];
+        NSString* text = [(id)NSApp.delegate performSelector:@selector(appInfoText)];
+        BOOL info = [text hasPrefix:@"NotArc "] && [text containsString:@"\nmacOS "] && [text containsString:@"\nChromium "];
+        BOOL wired = [NSApp targetForAction:@selector(setAsDefaultBrowser:)] != nil &&
+                     [NSApp targetForAction:@selector(revealAppData:)] != nil &&
+                     [w respondsToSelector:@selector(pasteAsPlainText:)];
+        std::printf("SELFTEST-MENUCMDS downloads=%d media=%d easels=%d boosts=%d archive=%d stop=%d source=%d reveal=%d "
+                    "notes=%d info=%d wired=%d chromeCmds=%d\n",
+                    downloads, media, easels, boosts, archive, stop, source, reveal, notes, info, wired, chromeCmds);
+        if (!source || !notes) std::printf("SELFTEST-MENUCMDS-DEBUG shown=%s\n", [w shownItem].url.UTF8String ?: "-");
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://menu-cmds.example/", "");
+        BrowserClient::SetTestResponse("https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md", "");
+        done();
+      });
+    });
+  });
+}
+
+// Waits (up to `tries` half-seconds) for the tab's title to start with `prefix`, then hands it over.
+static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSString*)) {
+  NSString* title = t.liveTitle ?: @"";
+  if ([title hasPrefix:prefix] || tries <= 0) return got(title);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    PollTitle(t, prefix, tries - 1, got);
+  });
+}
+
+// SELFTEST-EMOJI: emoji show in pages as in Chrome/Arc (Omar, Dec 15: Google Meet's reactions, chat and captions
+// showed no emoji). A page served as meet.google.com, so NotArc's blockers see Meet's real requests. glyph: emoji text
+// has real glyphs (not the missing-glyph box); color: an emoji drawn on a canvas is in colour (Apple Color Emoji);
+// anim: a CSS-animated reaction bubble moves; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
+// loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
+// normal Chrome one. webp and lottie need the network.
+static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://meet.google.com/", "<html><head><title>emoji</title><style>body{font:64px -apple-system;margin:0}\n"
+"@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-200px)}}\n"
+"#bubble{position:absolute;left:10px;top:300px;animation:rise 2s linear infinite;font-size:48px}</style></head>\n"
+"<body><span id=e>&#x1F600;&#x1F496;&#x1F44D;&#x1F389;</span><br><span id=t>&#x10FFFD;&#x10FFFD;&#x10FFFD;&#x10FFFD;</span>\n"
+"<div id=bubble>&#x1F496;</div><canvas id=c width=80 height=80></canvas>\n"
+"<img id=w crossorigin=anonymous src=\"https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/512.webp\" width=64></body></html>\n");
+  [w openInNewTab:@"https://meet.google.com/emoji-check"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(async () => {\n"
+@" const r = {};\n"
+@" const e = document.getElementById('e').getBoundingClientRect().width, t = document.getElementById('t').getBoundingClientRect().width;\n"
+@" r.glyph = e > 0 && Math.abs(e - t) > 4 ? 1 : 0;\n"
+@" const c = document.getElementById('c').getContext('2d'); c.font = '64px sans-serif'; c.textBaseline = 'top'; c.fillText('\\u{1F496}', 4, 4);\n"
+@" const d = c.getImageData(0, 0, 80, 80).data; let col = 0;\n"
+@" for (let i = 0; i < d.length; i += 4) if (d[i+3] > 128 && (Math.abs(d[i]-d[i+1]) > 40 || Math.abs(d[i+1]-d[i+2]) > 40)) col++;\n"
+@" r.color = col > 200 ? 1 : 0;\n"
+@" const b = document.getElementById('bubble'); const y0 = b.getBoundingClientRect().top;\n"
+@" await new Promise(f => setTimeout(f, 400)); r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0;\n"
+@" const w = document.getElementById('w'); for (let i = 0; i < 40 && !w.complete; i++) await new Promise(f => setTimeout(f, 100));\n"
+@" r.webp = w.naturalWidth === 512 ? 1 : 0;\n"
+@" try { const j = await (await fetch('https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/lottie.json')).json(); r.lottie = j && j.layers ? 1 : 0; } catch (x) { r.lottie = 0; }\n"
+@" try { const blob = await (await fetch('https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/512.webp')).arrayBuffer();\n"
+@"   const dec = new ImageDecoder({data: blob, type: 'image/webp'}); await dec.tracks.ready;\n"
+@"   const f = await dec.decode({frameIndex: 1}); r.decoder = dec.tracks.selectedTrack.frameCount > 1 && f.image.displayWidth === 512 ? 1 : 0; } catch (x) { r.decoder = 0; r.err = String(x); }\n"
+@" try { const wk = new Worker(URL.createObjectURL(new Blob([\"onmessage=e=>{const c=new OffscreenCanvas(8,8);const g=c.getContext('2d');g.fillRect(0,0,8,8);postMessage(g.getImageData(0,0,1,1).data[3])}\"])));\n"
+@"   r.offscreen = await new Promise(f => { wk.onmessage = e => f(e.data === 255 ? 1 : 0); wk.onerror = () => f(0); wk.postMessage(0); setTimeout(() => f(0), 3000); }); } catch (x) { r.offscreen = 0; }\n"
+@" try { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&text=%F0%9F%92%96'; document.head.appendChild(l);\n"
+@"   await new Promise(f => { l.onload = f; l.onerror = f; setTimeout(f, 4000); }); await document.fonts.load('64px \"Noto Color Emoji\"', '\u{1F496}');\n"
+@"   const n = document.createElement('canvas'); n.width = n.height = 80; const k = n.getContext('2d'); k.font = '64px \"Noto Color Emoji\"'; k.textBaseline = 'top'; k.fillText('\u{1F496}', 4, 4);\n"
+@"   const q = k.getImageData(0, 0, 80, 80).data; let nc = 0; for (let i = 0; i < q.length; i += 4) if (q[i+3] > 128 && (Math.abs(q[i]-q[i+1]) > 40 || Math.abs(q[i+1]-q[i+2]) > 40)) nc++;\n"
+@"   r.noto = document.fonts.check('64px \"Noto Color Emoji\"', '\u{1F496}') && nc > 200 ? 1 : 0; } catch (x) { r.noto = 0; r.err = String(x); }\n"
+@" const g = document.createElement('canvas').getContext('webgl2'); r.webgl = g ? 1 : 0;\n"
+@" let ren = '-'; if (g) { const x = g.getExtension('WEBGL_debug_renderer_info'); ren = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }\n"
+@" r.ua = /Chrome\\/\\d+/.test(navigator.userAgent) && !/HeadlessChrome/.test(navigator.userAgent) ? 1 : 0;\n"
+@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-');\n"
+@"})()\n" inItem:t];
+    PollTitle(t, @"em|", 20, ^(NSString* title) {
+      NSArray* f = [title componentsSeparatedByString:@"|"];
+      int v[10] = {0};
+      for (int i = 0; i < 10 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
+      std::printf("SELFTEST-EMOJI chromePages=%d glyph=%d color=%d anim=%d webp=%d lottie=%d webgl=%d ua=%d decoder=%d "
+                  "offscreen=%d noto=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
+      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s\n", f.count > 11 ? [f[11] UTF8String] : "-",
+                  f.count > 12 ? [f[12] UTF8String] : "-", f.count > 13 ? [f[13] UTF8String] : "-");
+      std::fflush(stdout);
+      BrowserClient::SetTestResponse("https://meet.google.com/", "");
+      done();
+    });
+  });
+}
+
+// SELFTEST-PAGEFULLSCREEN: a page's own full screen (a video's full-screen button) takes the window into full screen
+// with the page filling it, as Arc does (Omar, Dec 15: "full screen does not work full screen"). A real click on a
+// button that calls requestFullscreen(). entered: NotArc heard the page go full screen; native: it asked macOS for
+// full screen once (a hidden test window only counts the ask); fills: the page card is the whole window with square
+// corners; chromeGone: sidebar, toolbar and window buttons are hidden and the left edge doesn't peek the sidebar;
+// pageSize: the page's full-screen element is as big as the card; left: document.exitFullscreen() brings everything
+// back (sidebar shown again, rounded card, a second ask to leave full screen); saved: the person's sidebar choice
+// wasn't touched.
+static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://fullscreen.example/",
+      "<html><head><title>fs</title><style>html,body{margin:0;height:100%}#b{position:fixed;left:0;top:0;width:200px;"
+      "height:200px}#v{background:#123;width:320px;height:180px;margin-top:220px}</style></head><body>"
+      "<button id=b onclick=\"document.getElementById('v').requestFullscreen()\">full</button><div id=v></div>"
+      "<script>document.addEventListener('fullscreenchange',()=>{const v=document.getElementById('v');"
+      "document.title='fs|'+(document.fullscreenElement?1:0)+'|'+v.clientWidth+'|'+v.clientHeight;});</script>"
+      "</body></html>");
+  if ([w sidebarHidden]) [w toggleSidebar:nil];
+  BOOL savedBefore = SettingBool(@"sidebarHidden");
+  [w openInNewTab:@"https://fullscreen.example/page"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    NSUInteger asks = w.nativeFullScreenTogglesForTest;
+    NSRect cardBefore = w.pageCardFrame;
+    __block BOOL pageWindowStays = NO;
+    [w clickPageForTest:t x:60 y:60];
+    PollTitle(t, @"fs|1", 12, ^(NSString* title) {
+      NSRect wb = w.window.contentView.bounds, card = w.pageCardFrame;
+      BOOL entered = w.pageFullscreen;
+      BOOL native = w.nativeFullScreenTogglesForTest == asks + 1;
+      BOOL fills = NSEqualRects(card, wb) && w.pageCardRadius == 0;
+      BOOL chromeGone = [w sidebarHidden] && !w.toolbarShown &&
+                        [w.window standardWindowButton:NSWindowCloseButton].hidden;
+      NSArray* f = [title componentsSeparatedByString:@"|"];
+      BOOL pageSize = f.count == 4 && fabs([f[2] doubleValue] - card.size.width) < 2 &&
+                      fabs([f[3] doubleValue] - card.size.height) < 2;
+      // The page's own window (a Chrome-style page is a child window) must not take a screen of its own: only
+      // NotArc's window goes into full screen (Chromium starts its own full screen on the page window otherwise).
+      int otherFull = 0;
+      for (NSWindow* x in NSApp.windows)
+        if (x != w.window && (x.styleMask & NSWindowStyleMaskFullScreen)) ++otherFull;
+      pageWindowStays = otherFull == 0;
+      if (!pageWindowStays) std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG otherFullScreenWindows=%d\n", otherFull);
+      [w runJS:@"document.exitFullscreen()" inItem:t];
+      PollTitle(t, @"fs|0", 12, ^(NSString* title2) {
+        BOOL left = !w.pageFullscreen && ![w sidebarHidden] && w.pageCardRadius > 0 &&
+                    NSEqualRects(w.pageCardFrame, cardBefore) && w.nativeFullScreenTogglesForTest == asks + 2;
+        BOOL saved = SettingBool(@"sidebarHidden") == savedBefore;
+        // again: a second time in and out works the same (Chromium's own full-screen state came back out).
+        [w clickPageForTest:t x:60 y:60];
+        PollTitle(t, @"fs|1", 12, ^(NSString*) {
+          BOOL in2 = w.pageFullscreen;
+          [w runJS:@"document.exitFullscreen()" inItem:t];
+          PollTitle(t, @"fs|0", 12, ^(NSString*) {
+            BOOL again = in2 && !w.pageFullscreen && ![w sidebarHidden];
+            std::printf("SELFTEST-PAGEFULLSCREEN entered=%d native=%d fills=%d chromeGone=%d pageSize=%d left=%d saved=%d "
+                        "pageWindowStays=%d again=%d\n", entered, native, fills, chromeGone, pageSize, left, saved,
+                        pageWindowStays, again);
+            if (!pageSize || !left)
+              std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG title=%s after=%s card=%s window=%s\n", title.UTF8String,
+                          title2.UTF8String, NSStringFromRect(card).UTF8String, NSStringFromRect(wb).UTF8String);
+            std::fflush(stdout);
+            BrowserClient::SetTestResponse("https://fullscreen.example/", "");
+            done();
+          });
+        });
+      });
+    });
+  });
+}
+
+// SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
+// the window really isn't the active one (Omar, Dec 15: clicking into a page made the sidebar lighter). pageMain:
+// with the window's own page window (a Chrome-style page, a child window) main and key, the window looks active;
+// pageKey: the same with only the page key; otherWindow: another window in front dims it; otherApp: another app in
+// front dims it; realPage: with Chrome-style pages, the shown tab's page really is a child window of this window
+// (so the rule covers it).
+static void RunSidebarFocusCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  NSWindow* page = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskBorderless
+                                                 backing:NSBackingStoreBuffered defer:YES];
+  page.releasedWhenClosed = NO;
+  [win addChildWindow:page ordered:NSWindowAbove];
+  NSWindow* other = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered defer:YES];
+  other.releasedWhenClosed = NO;
+  // Through the sidebar itself: applies the state, reads the sidebar's brightness, puts it back.
+  BOOL pageMain = ![w sidebarDimmedForMain:page key:page appActive:YES];
+  BOOL pageKey = ![w sidebarDimmedForMain:win key:page appActive:YES] && ![w sidebarDimmedForMain:nil key:page appActive:YES];
+  BOOL otherWindow = [w sidebarDimmedForMain:other key:other appActive:YES];
+  BOOL otherApp = [w sidebarDimmedForMain:page key:page appActive:NO] && [w sidebarDimmedForMain:win key:win appActive:NO];
+  [win removeChildWindow:page];
+  BOOL realPage = !ChromePagesEnabled();
+  if (!realPage)
+    for (NSWindow* c in win.childWindows)
+      if (c.isVisible || c.frame.size.width > 1) realPage = YES;
+  std::printf("SELFTEST-SIDEBARFOCUS pageMain=%d pageKey=%d otherWindow=%d otherApp=%d realPage=%d\n", pageMain, pageKey,
+              otherWindow, otherApp, realPage);
+  std::fflush(stdout);
+  done();
+}
+
+// SELFTEST-JUMPSELECTION: Edit > Find > Jump to Selection (Cmd-J) scrolls the page back to its selected text, as
+// in Arc. selected: text far down the page is selected while the page is at the top; jumped: after the command
+// the page has scrolled so that text is on screen.
+static void RunJumpSelectionCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://jump.example/",
+      "<html><head><title>jump</title></head><body style='margin:0'><div style='height:5000px'></div>"
+      "<p id=x>far down</p><div style='height:2000px'></div></body></html>");
+  [w openInNewTab:@"https://jump.example/page"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('x'));"
+             @"getSelection().removeAllRanges();getSelection().addRange(r);scrollTo(0,0);"
+             @"document.title='js|'+getSelection().toString()+'|'+scrollY;})()"
+        inItem:t];
+    PollTitle(t, @"js|", 10, ^(NSString* before) {
+      BOOL selected = [before isEqualToString:@"js|far down|0"];
+      [NSApp sendAction:@selector(jumpToSelection:) to:w from:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [w runJS:@"(()=>{const b=document.getElementById('x').getBoundingClientRect();"
+                 @"document.title='jd|'+(b.top>=0&&b.bottom<=innerHeight?1:0)+'|'+scrollY;})()"
+            inItem:t];
+        PollTitle(t, @"jd|", 10, ^(NSString* after) {
+          BOOL jumped = [after hasPrefix:@"jd|1|"];
+          std::printf("SELFTEST-JUMPSELECTION selected=%d jumped=%d\n", selected, jumped);
+          if (!selected || !jumped) std::printf("SELFTEST-JUMPSELECTION-DEBUG %s %s\n", before.UTF8String, after.UTF8String);
+          std::fflush(stdout);
+          BrowserClient::SetTestResponse("https://jump.example/", "");
+          done();
+        });
+      });
+    });
+  });
+}
+
+// Calls `then` once `cond` holds, or after `tries` half-second checks.
+static void ParityWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
+  if (cond() || tries <= 0) return then();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ParityWaitUntil(cond, tries - 1, then);
+  });
+}
+
+// SELFTEST-MENUCMDS2: four more of Arc's menu commands. quote: Copy URL as Quote with "brown fox" selected copies
+// the page's address plus a text-fragment link to it (#:~:text=brown%20fox), on the test pasteboard; quoteEscape: the
+// fragment's own syntax characters are escaped; findSeed: Use Selection to Find takes the selection and Find opens
+// with it; separate: Separate Page from Split View leaves the page open as its own tab, shown, and the split gone;
+// share: Share… has the page's address to share (the menu itself isn't shown in a test run).
+static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://quote.example/",
+      "<html><head><title>quote</title></head><body><p id=x>The quick brown fox jumps</p></body></html>");
+  [w openInNewTab:@"https://quote.example/page#top"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(()=>{const n=document.getElementById('x').firstChild;const r=document.createRange();"
+             @"r.setStart(n,10);r.setEnd(n,19);getSelection().removeAllRanges();getSelection().addRange(r);"
+             @"document.title='sel|'+getSelection();})()"
+        inItem:t];
+    PollTitle(t, @"sel|", 10, ^(NSString*) {
+      [[w copyPasteboard] clearContents];
+      [NSApp sendAction:@selector(copyCurrentURLAsQuote:) to:w from:nil];
+      [NSApp sendAction:@selector(useSelectionToFind:) to:w from:nil];
+      // Both read the selection through DevTools, so wait for both answers (slow with four parts side by side).
+      ParityWaitUntil(^{ return (BOOL)([[w copyPasteboard] stringForType:NSPasteboardTypeString].length && [w findSeedForTest].length); },
+                      20, ^{
+        NSString* copied = [[w copyPasteboard] stringForType:NSPasteboardTypeString];
+        BOOL quote = [copied isEqualToString:@"https://quote.example/page#:~:text=brown%20fox"];
+        BOOL quoteEscape = [QuoteLinkFor(@"https://a.example/", @"a-b, c&d") isEqualToString:@"https://a.example/#:~:text=a%2Db%2C%20c%26d"] &&
+                           [QuoteLinkFor(@"https://a.example/x", @"  ") isEqualToString:@"https://a.example/x"];
+        BOOL seeded = [[w findSeedForTest] isEqualToString:@"brown fox"];
+        BOOL share = [[w shareItems].firstObject isEqual:[NSURL URLWithString:@"https://quote.example/page#top"]];
+        // Separate: split the page with a second one, then separate the shown pane.
+        BrowserClient::SetTestResponse("https://quote2.example/", "<html><head><title>two</title></head><body>2</body></html>");
+        [w openInNewTab:@"https://quote2.example/page"];
+        ArcItem* two = [w shownItem];
+        [w showItem:t];
+        BOOL split = [w splitShownWithItem:two side:0];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          [w showItem:two];
+          BOOL wasSplit = [w splitGroupOfShown] != nil;
+          [NSApp sendAction:@selector(separatePageFromSplit:) to:w from:nil];
+          BOOL separate = split && wasSplit && [w shownItem] == two && [w splitGroupOfShown] == nil;
+          // Spaces > Change Profile shows the Space's profiles, its own ticked, then New Profile… and Rename Profile….
+          [NSApp sendAction:@selector(changeProfileForCurrentSpace:) to:w from:nil];
+          NSMenu* pm = [w lastPoppedMenuForTest];
+          NSInteger ticked = 0;
+          for (NSMenuItem* i in pm.itemArray) if (i.state == NSControlStateValueOn) ++ticked;
+          BOOL changeProfile = pm.itemArray.count >= 4 && ticked == 1 &&
+                               [[pm.itemArray valueForKey:@"title"] containsObject:@"New Profile..."];
+          // File > New Profile is on NotArc's command (the name prompt is modal, so it isn't run here).
+          NSMenuItem* np = nil;
+          for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+            if ([top.title isEqualToString:@"File"])
+              for (NSMenuItem* i in top.submenu.itemArray) if ([i.title isEqualToString:@"New Profile"]) np = i;
+          BOOL newProfile = np.action == @selector(newProfileForSpace:) &&
+                            [w respondsToSelector:np.action];
+          // Help > Export Notes: every saved note as Markdown, named by its first line, in a new folder.
+          ArcItem* note = [w createNoteWithID:nil];
+          [w typeInNote:@"Parity export note\nsecond line"];
+          NSString* outDir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+          NSString* made = [w exportAllNotesInto:outDir];
+          NSString* md = [NSString stringWithContentsOfFile:[made stringByAppendingPathComponent:@"Parity export note.md"]
+                                                   encoding:NSUTF8StringEncoding error:nil];
+          BOOL exportNotes = note && [made.lastPathComponent hasPrefix:@"NotArc-Notes-Export-"] && [md containsString:@"second line"];
+          if (!exportNotes) std::printf("SELFTEST-MENUCMDS2-DEBUG made=%s files=%s\n", made.UTF8String ?: "-",
+              [[NSFileManager.defaultManager contentsOfDirectoryAtPath:made error:nil] componentsJoinedByString:@","].UTF8String ?: "-");
+          [NSFileManager.defaultManager removeItemAtPath:outDir error:nil];
+          std::printf("SELFTEST-MENUCMDS2 quote=%d quoteEscape=%d findSeed=%d separate=%d share=%d changeProfile=%d "
+                      "newProfile=%d exportNotes=%d\n", quote, quoteEscape, seeded, separate, share, changeProfile, newProfile,
+                      exportNotes);
+          if (!quote || !seeded || !separate)
+            std::printf("SELFTEST-MENUCMDS2-DEBUG copied=%s seed=%s split=%d wasSplit=%d\n", copied.UTF8String ?: "-",
+                        [w findSeedForTest].UTF8String ?: "-", split, wasSplit);
+          std::fflush(stdout);
+          BrowserClient::SetTestResponse("https://quote.example/", "");
+          BrowserClient::SetTestResponse("https://quote2.example/", "");
+          done();
+        });
+      });
+    });
+  });
+}
+
+// SELFTEST-VIEWAPPEARANCE: View > Appearance, as in Arc. menu: the submenu has Arc's label and Automatic, Light and Dark;
+// dark/light: picking one, pages see it (prefers-color-scheme) without a reload; checked: the picked item is ticked;
+// automatic: back to following macOS; kept: the choice is saved.
+static NSMenuItem* FindMenuItem(NSMenu* m, NSString* title, NSMenu* parentTitled) {
+  for (NSMenuItem* i in m.itemArray) {
+    if ([i.title isEqualToString:title] && (!parentTitled || i.menu == parentTitled)) return i;
+    if (i.submenu) {
+      NSMenuItem* f = FindMenuItem(i.submenu, title, parentTitled);
+      if (f) return f;
+    }
+  }
+  return nil;
+}
+static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://scheme.example/",
+      "<html><head><title>s</title><script>const q=matchMedia('(prefers-color-scheme: dark)');"
+      "const t=()=>document.title='scheme|'+(q.matches?'dark':'light');q.onchange=t;onload=t;</script></head>"
+      "<body>s</body></html>");
+  NSMenuItem* app = FindMenuItem(NSApp.mainMenu, @"Appearance", nil);
+  NSMenu* sub = app.submenu;
+  NSArray* titles = [sub.itemArray valueForKey:@"title"];
+  BOOL menu = [titles isEqualToArray:@[ @"Websites, Easels, and Notes will use:", @"Automatic", @"Light", @"Dark" ]] &&
+              [app.menu.title isEqualToString:@"View"];
+  if (!menu) { std::printf("SELFTEST-VIEWAPPEARANCE menu=0 dark=0 light=0 checked=0 automatic=0 kept=0\n"); std::fflush(stdout); done(); return; }
+  NSMenuItem *autoItem = sub.itemArray[1], *light = sub.itemArray[2], *dark = sub.itemArray[3];
+  [w openInNewTab:@"https://scheme.example/a"];
+  ArcItem* t = [w shownItem];
+  PollTitle(t, @"scheme|", 10, ^(NSString*) {
+    [NSApp sendAction:dark.action to:dark.target from:dark];
+    PollTitle(t, @"scheme|dark", 6, ^(NSString* d) {
+      BOOL isDark = [d isEqualToString:@"scheme|dark"];
+      [NSApp.mainMenu update];
+      [sub update];
+      BOOL checked = dark.state == NSControlStateValueOn && light.state == NSControlStateValueOff;
+      BOOL kept = [SettingObject(@"webAppearance") integerValue] == 2;
+      [NSApp sendAction:light.action to:light.target from:light];
+      PollTitle(t, @"scheme|light", 6, ^(NSString* l) {
+        BOOL isLight = [l isEqualToString:@"scheme|light"];
+        [NSApp sendAction:autoItem.action to:autoItem.target from:autoItem];
+        BOOL sysDark = [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+            isEqualToString:NSAppearanceNameDarkAqua];
+        NSString* want = sysDark ? @"scheme|dark" : @"scheme|light";
+        PollTitle(t, want, 6, ^(NSString* a) {
+        BOOL automatic = WebAppearanceMode() == 0 && [a isEqualToString:want];
+        std::printf("SELFTEST-VIEWAPPEARANCE menu=%d dark=%d light=%d checked=%d automatic=%d kept=%d\n", menu, isDark, isLight,
+                    checked, automatic, kept);
+        if (!isLight || !isDark) std::printf("SELFTEST-VIEWAPPEARANCE-DEBUG dark=%s light=%s system=%s\n", d.UTF8String, l.UTF8String,
+                                             [NSApp.effectiveAppearance.name UTF8String]);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://scheme.example/", "");
+        done();
+        });
+      });
+    });
+  });
+}
+
+BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
+  if ([only isEqualToString:@"parity"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuBarCheck(NO);
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, done); }); }); }); }); }); }); });
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"pagefullscreen"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"sidebarfocus"]) {
+    [window openInNewTab:@"about:blank"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunSidebarFocusCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"viewappearance"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunAppearanceCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"menucmds2"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuCmds2Check(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"jump"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunJumpSelectionCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"emoji"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunEmojiCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"menucmds"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuCommandsCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"menubar"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunMenuBarCheck(YES);
+      done();
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"historypage"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunHistoryPageCheck(window, done);
+    });
+    return YES;
+  }
+  return NO;
+}

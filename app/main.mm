@@ -53,6 +53,9 @@
 #import "app/ad_blockers_window.h"
 #include "app/browser_client.h"
 #import "app/history_store.h"
+#import "app/arc_menu_bar.h"
+#include "include/cef_version.h"
+#import "app/parity_selftests.h"
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
@@ -612,6 +615,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
       .keyEquivalentModifierMask = NSEventModifierFlagControl;
   [tabs addItemWithTitle:@"Tidy Today Tabs" action:@selector(tidyTodayTabs:) keyEquivalent:@""];  // Arc Max (#59)
   tabsItem.submenu = tabs;
+  ArrangeMenuBarLikeArc(bar);  // Arc's menus, order, titles and keys (app/arc_menu_bar.mm)
   NSApp.mainMenu = bar;
   ApplyShortcutOverrides(bar);  // the user's own shortcuts (Settings > Keyboard Shortcuts...)
 }
@@ -4264,6 +4268,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     return;
   }
+  // Arc parity checks (app/parity_selftests.mm), one at a time: NOTARC_SELFTEST_ONLY=historypage, ...
+  if (RunParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
+        std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+        std::fflush(stdout);
+        [self.window closeAllBrowsers];
+      }))
+    return;
   if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"settings"]) {  // quick local loop
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       [self runSettingsWindowSelfTest:^{
@@ -5256,12 +5267,12 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                        (easel.keyEquivalentModifierMask & NSEventModifierFlagOption) &&
                        [SettingObject(@"shortcutOverrides")[p][@"key"] isEqualToString:@"e"];
             // Taking New Tab's Cmd+T: New Tab loses it, Reset gives it back.
-            NSMenuItem* newTab = MenuItemAtPath(mm, @"File/New Tab");
+            NSMenuItem* newTab = MenuItemAtPath(mm, @"File/New Tab…");
             NSString* cleared = SetShortcut(mm, p, @"t", NSEventModifierFlagCommand);
-            BOOL conflict = [cleared isEqualToString:@"File/New Tab"] && newTab.keyEquivalent.length == 0;
-            SetShortcut(mm, @"File/New Tab", nil, 0);
+            BOOL conflict = [cleared isEqualToString:@"File/New Tab…"] && newTab.keyEquivalent.length == 0;
+            SetShortcut(mm, @"File/New Tab…", nil, 0);
             SetShortcut(mm, p, nil, 0);
-            BOOL reset = [newTab.keyEquivalent isEqualToString:@"t"] && easel.keyEquivalent.length == 0 &&
+            BOOL reset = [newTab.keyEquivalent isEqualToString:@"t"] && [easel.keyEquivalent isEqualToString:@"E"] &&  // Arc's Ctrl-Shift-E
                          !SettingObject(@"shortcutOverrides")[p];
             BOOL display = [ShortcutDisplay(@"n", NSEventModifierFlagCommand | NSEventModifierFlagShift) isEqualToString:@"⇧⌘N"];
             BOOL window = [ShortcutsWindowController shared].window != nil && ![ShortcutsWindowController shared].window.isVisible;
@@ -7901,13 +7912,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           [w showItem:t];
           BOOL offBefore = ![w devToolsButtonShown] && ![w itemKeptFromAutoArchive:t] && [w.sidebarAddressText isEqualToString:@"example.org"];
           NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggleDeveloperMode:) keyEquivalent:@""];
-          BOOL menuOn = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && [mi.title isEqualToString:@"Turn On Developer Mode for This Site"];
+          BOOL menuOn = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && mi.state == NSControlStateValueOff;
           [w toggleDeveloperMode:mi];
           BOOL toggled = DeveloperModeOnForHost(@"example.org") && [DeveloperModeChosenHosts() isEqualToArray:@[ @"example.org" ]];
           BOOL fullURL = [w.sidebarAddressText isEqualToString:@"example.org/devmode?x=1"];
           BOOL devTools = [w devToolsButtonShown];
           BOOL kept = [w itemKeptFromAutoArchive:t];
-          BOOL menuOff = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && [mi.title isEqualToString:@"Turn Off Developer Mode for This Site"];
+          BOOL menuOff = [(id<NSMenuItemValidation>)w validateMenuItem:mi] && mi.state == NSControlStateValueOn;
           BOOL listed = [sw.developerModeSitesText containsString:@"example.org"];
           [sw resetDeveloperModeSites:nil];
           BOOL reset = !DeveloperModeOnForHost(@"example.org") && DeveloperModeChosenHosts().count == 0 &&
@@ -8083,7 +8094,48 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication*)app { return YES; }
 
 // Links clicked in other apps (when NotArc is the default browser) open in a Little Window.
-- (IBAction)showDownloads:(id)sender { [[DownloadManager shared] showWindow]; }
+// Arc: View Downloads opens Downloads in the Library, in the sidebar. With no browser window, the downloads window.
+- (IBAction)showDownloads:(id)sender {
+  if (self.window.window.isVisible) [self.window showDownloads:sender];
+  else [[DownloadManager shared] showWindow];
+}
+
+// Arc menu commands that aren't about one window (app/arc_menu_bar.mm lays them out).
+- (IBAction)setAsDefaultBrowser:(id)sender { MakeNotArcDefaultBrowser(^(BOOL ok){}); }  // macOS asks to confirm
+- (IBAction)webAppearanceLabel:(id)sender {}
+- (IBAction)setWebAppearance:(NSMenuItem*)sender {
+  SettingSetObject(@"webAppearance", @(sender.tag));
+  [self.window applyWebAppearanceToAll];
+}
+- (BOOL)validateMenuItem:(NSMenuItem*)mi {
+  if (mi.action == @selector(setAsDefaultBrowser:)) return !NotArcIsDefaultBrowser();
+  if (mi.action == @selector(webAppearanceLabel:)) return NO;
+  if (mi.action == @selector(setWebAppearance:)) mi.state = mi.tag == WebAppearanceMode() ? NSControlStateValueOn : NSControlStateValueOff;
+  return YES;
+}
+- (IBAction)showReleaseNotes:(id)sender {
+  [self.window openInNewTab:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];
+}
+- (NSString*)appDataFolder {  // Application Support/NotArc (the self-test's own home in a test run)
+  return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
+      stringByAppendingPathComponent:@"NotArc"];
+}
+- (IBAction)revealAppData:(id)sender {
+  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:[self appDataFolder]] ]];
+}
+// Help > Troubleshooting > Copy NotArc Info: what a bug report needs, never any browsing data.
+- (NSString*)appInfoText {
+  NSDictionary* info = NSBundle.mainBundle.infoDictionary;
+  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+  return [NSString stringWithFormat:@"NotArc %@ (%@)\nmacOS %ld.%ld.%ld\nChromium %d.%d.%d.%d (CEF %s)\nChrome-style pages: %@",
+                                    info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], (long)v.majorVersion,
+                                    (long)v.minorVersion, (long)v.patchVersion, CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,
+                                    CHROME_VERSION_BUILD, CHROME_VERSION_PATCH, CEF_VERSION, ChromePagesEnabled() ? @"on" : @"off"];
+}
+- (IBAction)copyAppInfo:(id)sender {
+  [NSPasteboard.generalPasteboard clearContents];
+  [NSPasteboard.generalPasteboard setString:[self appInfoText] forType:NSPasteboardTypeString];
+}
 
 - (IBAction)checkForUpdates:(id)sender { [[Updater shared] checkInteractive:YES]; }
 
@@ -8251,7 +8303,9 @@ int main(int argc, char* argv[]) {
       break;
     }
   // Chrome-style pages (#66) load the extensions copied from Arc. Chromium keeps only the last --disable-features,
-  // so the self-test's occlusion switch is folded in here.
+  // so every disabled feature is folded into one switch here: Journeys always (Arc turns Chromium's history clusters
+  // off, so its history page has no "By group" tab), the extension switch when extensions load, the self-test's
+  // occlusion switch in test runs.
   static std::string loadExt, features;
   {
     BOOL testRun = NO;
@@ -8264,12 +8318,12 @@ int main(int argc, char* argv[]) {
     NSArray<NSString*>* paths = ChromePagesEnabled() || testRun ? ExtensionLoadPaths(extDir, disabled) : @[];
     if (paths.count) {
       loadExt = std::string("--load-extension=") + [paths componentsJoinedByString:@","].UTF8String;
-      features = std::string("--disable-features=DisableLoadExtensionCommandLineSwitch") +
-                 (testRun ? ",MacWebContentsOcclusion" : "");
-      for (auto& a : args) if (a == noMacOcclusion) a = features.data();
-      if (!testRun) args.push_back(features.data());
       args.push_back(loadExt.data());
     }
+    features = std::string("--disable-features=Journeys") + (paths.count ? ",DisableLoadExtensionCommandLineSwitch" : "") +
+               (testRun ? ",MacWebContentsOcclusion" : "");
+    for (auto& a : args) if (a == noMacOcclusion) a = features.data();
+    if (!testRun) args.push_back(features.data());
   }
   args.push_back(nullptr);
   argc = static_cast<int>(args.size()) - 1;
