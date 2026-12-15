@@ -7,6 +7,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/settings.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -399,12 +400,70 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-PAGEFULLSCREEN: a page's own full screen (a video's full-screen button) takes the window into full screen
+// with the page filling it, as Arc does (Omar, Dec 15: "full screen does not work full screen"). A real click on a
+// button that calls requestFullscreen(). entered: NotArc heard the page go full screen; native: it asked macOS for
+// full screen once (a hidden test window only counts the ask); fills: the page card is the whole window with square
+// corners; chromeGone: sidebar, toolbar and window buttons are hidden and the left edge doesn't peek the sidebar;
+// pageSize: the page's full-screen element is as big as the card; left: document.exitFullscreen() brings everything
+// back (sidebar shown again, rounded card, a second ask to leave full screen); saved: the person's sidebar choice
+// wasn't touched.
+static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://fullscreen.example/",
+      "<html><head><title>fs</title><style>html,body{margin:0;height:100%}#b{position:fixed;left:0;top:0;width:200px;"
+      "height:200px}#v{background:#123;width:320px;height:180px;margin-top:220px}</style></head><body>"
+      "<button id=b onclick=\"document.getElementById('v').requestFullscreen()\">full</button><div id=v></div>"
+      "<script>document.addEventListener('fullscreenchange',()=>{const v=document.getElementById('v');"
+      "document.title='fs|'+(document.fullscreenElement?1:0)+'|'+v.clientWidth+'|'+v.clientHeight;});</script>"
+      "</body></html>");
+  if ([w sidebarHidden]) [w toggleSidebar:nil];
+  BOOL savedBefore = SettingBool(@"sidebarHidden");
+  [w openInNewTab:@"https://fullscreen.example/page"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    NSUInteger asks = w.nativeFullScreenTogglesForTest;
+    NSRect cardBefore = w.pageCardFrame;
+    [w clickPageForTest:t x:60 y:60];
+    PollTitle(t, @"fs|1", 12, ^(NSString* title) {
+      NSRect wb = w.window.contentView.bounds, card = w.pageCardFrame;
+      BOOL entered = w.pageFullscreen;
+      BOOL native = w.nativeFullScreenTogglesForTest == asks + 1;
+      BOOL fills = NSEqualRects(card, wb) && w.pageCardRadius == 0;
+      BOOL chromeGone = [w sidebarHidden] && !w.toolbarShown &&
+                        [w.window standardWindowButton:NSWindowCloseButton].hidden;
+      NSArray* f = [title componentsSeparatedByString:@"|"];
+      BOOL pageSize = f.count == 4 && fabs([f[2] doubleValue] - card.size.width) < 2 &&
+                      fabs([f[3] doubleValue] - card.size.height) < 2;
+      [w runJS:@"document.exitFullscreen()" inItem:t];
+      PollTitle(t, @"fs|0", 12, ^(NSString* title2) {
+        BOOL left = !w.pageFullscreen && ![w sidebarHidden] && w.pageCardRadius > 0 &&
+                    NSEqualRects(w.pageCardFrame, cardBefore) && w.nativeFullScreenTogglesForTest == asks + 2;
+        BOOL saved = SettingBool(@"sidebarHidden") == savedBefore;
+        std::printf("SELFTEST-PAGEFULLSCREEN entered=%d native=%d fills=%d chromeGone=%d pageSize=%d left=%d saved=%d\n",
+                    entered, native, fills, chromeGone, pageSize, left, saved);
+        if (!pageSize || !left)
+          std::printf("SELFTEST-PAGEFULLSCREEN-DEBUG title=%s after=%s card=%s window=%s\n", title.UTF8String,
+                      title2.UTF8String, NSStringFromRect(card).UTF8String, NSStringFromRect(wb).UTF8String);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://fullscreen.example/", "");
+        done();
+      });
+    });
+  });
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, done); }); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, done); }); }); });
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"pagefullscreen"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunPageFullscreenCheck(window, done);
     });
     return YES;
   }

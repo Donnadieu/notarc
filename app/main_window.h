@@ -726,6 +726,10 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 - (IBAction)viewPageSource:(id)sender;
 - (IBAction)revealCurrentTabInSidebar:(id)sender;
 - (BOOL)shownTabRevealedForTest;
+- (void)browser:(int)browserId pageFullscreen:(BOOL)on;
+- (BOOL)pageFullscreen;
+- (BOOL)toolbarShown;
+- (NSUInteger)nativeFullScreenTogglesForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):
 // the tab comes back at the same place in the sidebar and leaves the Archive.
 @property(nonatomic, readonly) NSUndoManager* sidebarUndoManager;

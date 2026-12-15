@@ -2127,6 +2127,12 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSView* _watchedTitlebar;         // the title bar container whose frame changes are watched
   CFAbsoluteTime _windowButtonsFixWindow;
   NSUInteger _windowButtonsFixCount;
+  BOOL _pageFullscreen;              // a page is in its own full screen (a video's full-screen button)
+  BOOL _pageFullscreenEnteredNative; // ...and it took the window into macOS full screen (leaving takes it out again)
+  BOOL _pageFullscreenSidebarWasHidden;
+  int _pageFullscreenBrowser;
+  NSUInteger _nativeFullScreenTogglesForTest;
+  BOOL _testNativeFullScreen;        // a hidden test window's stand-in for macOS full screen
 }
 
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID {
@@ -2597,7 +2603,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   _placingWindowButtons = YES;
   CGFloat h = [self sidebarCollapsed] && !_sidebarPeeking ? kToolbarHeight : 47;
   // Arc: the window buttons go with the sidebar and come back with it (or with the toolbar); never in focus mode.
-  BOOL hideButtons = _focusMode || (_sidebar.hidden && !_sidebarPeeking && _toolbar.hidden);
+  BOOL hideButtons = _focusMode || _pageFullscreen || (_sidebar.hidden && !_sidebarPeeking && _toolbar.hidden);
   for (NSWindowButton k : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton})
     [win standardWindowButton:k].hidden = hideButtons;
   NSRect cf = container.frame;
@@ -2654,7 +2660,6 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   return [close convertRect:close.bounds toView:nil];
 }
 - (void)windowDidEndLiveResize:(NSNotification*)note { [self positionWindowButtons]; }
-- (void)windowDidExitFullScreen:(NSNotification*)note { [self positionWindowButtons]; }
 - (void)windowDidBecomeMain:(NSNotification*)note {
   if (note.object == self.window) gFrontWindow = self;
   [self positionWindowButtons];
@@ -3240,6 +3245,9 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
   });
   _client->set_favicon_callback([weakSelf](int browserId, const std::string& url) {
     [OwnerOf(browserId, weakSelf) browser:browserId faviconURL:[NSString stringWithUTF8String:url.c_str()]];
+  });
+  _client->set_fullscreen_callback([weakSelf](int browserId, bool on) {
+    [OwnerOf(browserId, weakSelf) browser:browserId pageFullscreen:on];
   });
   _client->set_loading_callback([weakSelf](int browserId, bool loading) {
     MainWindowController* owner = OwnerOf(browserId, weakSelf);
@@ -10283,7 +10291,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 // the page (rounded, with a shadow, in the Space's colour); moving away slides it out again.
 - (void)updateEdgeStrip {
   NSView* root = self.window.contentView;
-  BOOL want = _sidebar.hidden && !_sidebarPeeking && !_focusMode;
+  BOOL want = _sidebar.hidden && !_sidebarPeeking && !_focusMode && !_pageFullscreen;  // a full-screen video: no peek
   if (!_edgeStrip) {
     _edgeStrip = [[NSView alloc] initWithFrame:NSZeroRect];
     _edgeStrip.autoresizingMask = NSViewHeightSizable;
@@ -10474,7 +10482,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 - (void)layoutContentArea {
   NSRect b = self.window.contentView.bounds;
   CGFloat x = [self sidebarCollapsed] ? 0 : _sidebarWidth;
-  BOOL bar = SettingBool(kSettingShowToolbar) && !_focusMode;
+  BOOL bar = SettingBool(kSettingShowToolbar) && !_focusMode && !_pageFullscreen;
   _toolbar.hidden = !bar;
   CGFloat top = bar ? kToolbarHeight : 0;
   _toolbar.frame = NSMakeRect(x, b.size.height - kToolbarHeight, b.size.width - x, kToolbarHeight);
@@ -10492,7 +10500,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   // Card insets; with no sidebar (and in focus mode) the page fills the window, as in Arc.
   // Arc 1.169: with the sidebar hidden the card keeps an even margin all round (kCardInsetSide); only focus mode
   // lets the page fill the window.
-  BOOL card = !_focusMode, alone = [self sidebarCollapsed];
+  BOOL card = !_focusMode && !_pageFullscreen, alone = [self sidebarCollapsed];
   [self updateEdgeStrip];
   CGFloat left = card && alone ? kCardInsetSide : 0, right = card ? kCardInsetSide : 0,
           bottom = card ? (alone ? kCardInsetSide : kCardInsetBottom) : 0;
@@ -10502,7 +10510,7 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   _cardEdge.frame = _content.frame;
   _cardEdge.hidden = !card;
   _sidebarEdge.frame = NSMakeRect(x - 4, 0, 8, b.size.height - 40);  // not over the window's top bar icons
-  _sidebarEdge.hidden = [self sidebarCollapsed] || _focusMode;
+  _sidebarEdge.hidden = [self sidebarCollapsed] || _focusMode || _pageFullscreen;
   if (_sidebarEdge.superview && _sidebarEdge != _sidebarEdge.superview.subviews.lastObject && !_sidebarPeeking)
     [_sidebarEdge.superview addSubview:_sidebarEdge positioned:NSWindowAbove relativeTo:nil];
   [self.window invalidateCursorRectsForView:_sidebarEdge];
@@ -10760,6 +10768,54 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 - (NSString*)pageCardEdgeDebug {
   return [NSString stringWithFormat:@"hidden=%d dark=%d radius=%.0f layerShadow=%.2f super=%d", _cardEdge.hidden, IsDark(_cardEdge),
                                     _content.layer.cornerRadius, _cardEdge.layer.shadowOpacity, _cardEdge.superview != nil];
+}
+
+// A page's own full screen, as in Arc ("web content" full screen): the window goes into macOS full screen in its own
+// Space (unless it's there already), the sidebar, toolbar and window buttons go, and the page fills the whole screen
+// with square corners. Leaving it (Esc, the page's own button, or the window leaving full screen) puts everything
+// back as it was, including the window's own size when the page took it into full screen.
+- (void)browser:(int)browserId pageFullscreen:(BOOL)on {
+  if (on == _pageFullscreen) return;
+  if (!on && browserId != _pageFullscreenBrowser) return;
+  _pageFullscreen = on;
+  _pageFullscreenBrowser = on ? browserId : 0;
+  BOOL native = [self inNativeFullScreen];
+  if (on) {
+    if (_sidebarPeeking) [self endSidebarPeek];
+    _pageFullscreenSidebarWasHidden = _sidebar.hidden;
+    _sidebar.hidden = YES;  // not toggleSidebar: no slide, and the saved choice stays as it was
+    _pageFullscreenEnteredNative = !native;
+    if (!native) [self toggleNativeFullScreen];
+  } else {
+    _sidebar.hidden = _pageFullscreenSidebarWasHidden;
+    if (_pageFullscreenEnteredNative && native) [self toggleNativeFullScreen];
+    _pageFullscreenEnteredNative = NO;
+  }
+  [self layoutContentArea];
+  [self positionWindowButtons];
+  [self updateEdgeStrip];
+}
+- (void)toggleNativeFullScreen {
+  ++_nativeFullScreenTogglesForTest;
+  if (self.selfTestProfiles) {  // a hidden test window never takes over a screen; it only keeps the state
+    _testNativeFullScreen = !_testNativeFullScreen;
+    return;
+  }
+  [self.window toggleFullScreen:nil];
+}
+- (BOOL)inNativeFullScreen {
+  return (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0 || _testNativeFullScreen;
+}
+- (BOOL)pageFullscreen { return _pageFullscreen; }
+- (NSUInteger)nativeFullScreenTogglesForTest { return _nativeFullScreenTogglesForTest; }
+- (void)windowDidExitFullScreen:(NSNotification*)note {
+  [self positionWindowButtons];
+  if (_pageFullscreen) {  // the window left full screen (green button, Ctrl-Cmd-F): the page leaves its own too
+    _pageFullscreenEnteredNative = NO;
+    auto it = _browsers.find(_pageFullscreenBrowser);
+    if (it != _browsers.end()) it->second->GetHost()->ExitFullscreen(true);
+    [self browser:_pageFullscreenBrowser pageFullscreen:NO];
+  }
 }
 
 - (IBAction)toggleFocusMode:(id)sender {

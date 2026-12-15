@@ -4,6 +4,10 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- A page's own full screen (a video's full-screen button) now fills the whole screen, as in Arc: NotArc's window goes
+  into full screen in its own Space, the sidebar, toolbar and window buttons go and the page fills it edge to edge.
+  Esc or the page's button puts everything back; leaving the window's full screen leaves the page's too. Before, the
+  video only filled the page card. New check: PAGEFULLSCREEN.
 - The menu bar is laid out like Arc's: NotArc, File, Edit, View, Spaces, Tabs, Archive, Extensions, Window and Help,
   with Arc's names and keys (Archive Tab Cmd+W, Close Window Shift+Cmd+W, New Note Ctrl+Shift+N, New Easel
   Ctrl+Shift+E, Capture Shift+Cmd+2, Show/Hide Toolbar Shift+Cmd+D, View History Cmd+Y in Archive). NotArc's own
