@@ -177,10 +177,10 @@ NSString* TestIsolationReport(void) {
   os_unfair_lock_lock(&g_lock);
   NSUInteger blocked = g_blockedWrites;
   os_unfair_lock_unlock(&g_lock);
-  // Test runs never use the real speakers, mic or camera (Omar, Dec 15 2026): muted audio, fake devices, fake prompt.
+  // Test runs never use the real speakers, mic or camera (Omar, Dec 15 2026): muted audio and fake devices. Chromium's
+  // fake prompt answer stays opt-in (NOTARC_FAKE_MEDIA_UI): it skips NotArc's own permission card, which checks test.
   CefRefPtr<CefCommandLine> cmd = CefCommandLine::GetGlobalCommandLine();
-  BOOL silent = cmd && cmd->HasSwitch("mute-audio") && cmd->HasSwitch("use-fake-device-for-media-stream") &&
-                cmd->HasSwitch("use-fake-ui-for-media-stream");
+  BOOL silent = cmd && cmd->HasSwitch("mute-audio") && cmd->HasSwitch("use-fake-device-for-media-stream");
   return [NSString stringWithFormat:@"isolatedHome=%d prefsUntouched=%d dataUntouched=%d canaryHeld=%d silent=%d blockedWrites=%lu",
                                     TestIsolationHomeIsolated(), prefsSame, dataSame, canaryHeld, silent, (unsigned long)blocked];
 }

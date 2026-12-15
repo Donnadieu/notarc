@@ -331,12 +331,86 @@ static void RunMenuCommandsCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// Waits (up to `tries` half-seconds) for the tab's title to start with `prefix`, then hands it over.
+static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSString*)) {
+  NSString* title = t.liveTitle ?: @"";
+  if ([title hasPrefix:prefix] || tries <= 0) return got(title);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    PollTitle(t, prefix, tries - 1, got);
+  });
+}
+
+// SELFTEST-EMOJI: emoji show in pages as in Chrome/Arc (Omar, Dec 15: Google Meet's reactions, chat and captions
+// showed no emoji). A page served as meet.google.com, so NotArc's blockers see Meet's real requests. glyph: emoji text
+// has real glyphs (not the missing-glyph box); color: an emoji drawn on a canvas is in colour (Apple Color Emoji);
+// anim: a CSS-animated reaction bubble moves; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
+// loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
+// normal Chrome one. webp and lottie need the network.
+static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://meet.google.com/", "<html><head><title>emoji</title><style>body{font:64px -apple-system;margin:0}\n"
+"@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-200px)}}\n"
+"#bubble{position:absolute;left:10px;top:300px;animation:rise 2s linear infinite;font-size:48px}</style></head>\n"
+"<body><span id=e>&#x1F600;&#x1F496;&#x1F44D;&#x1F389;</span><br><span id=t>&#x10FFFD;&#x10FFFD;&#x10FFFD;&#x10FFFD;</span>\n"
+"<div id=bubble>&#x1F496;</div><canvas id=c width=80 height=80></canvas>\n"
+"<img id=w crossorigin=anonymous src=\"https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/512.webp\" width=64></body></html>\n");
+  [w openInNewTab:@"https://meet.google.com/emoji-check"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ArcItem* t = [w shownItem];
+    [w runJS:@"(async () => {\n"
+@" const r = {};\n"
+@" const e = document.getElementById('e').getBoundingClientRect().width, t = document.getElementById('t').getBoundingClientRect().width;\n"
+@" r.glyph = e > 0 && Math.abs(e - t) > 4 ? 1 : 0;\n"
+@" const c = document.getElementById('c').getContext('2d'); c.font = '64px sans-serif'; c.textBaseline = 'top'; c.fillText('\\u{1F496}', 4, 4);\n"
+@" const d = c.getImageData(0, 0, 80, 80).data; let col = 0;\n"
+@" for (let i = 0; i < d.length; i += 4) if (d[i+3] > 128 && (Math.abs(d[i]-d[i+1]) > 40 || Math.abs(d[i+1]-d[i+2]) > 40)) col++;\n"
+@" r.color = col > 200 ? 1 : 0;\n"
+@" const b = document.getElementById('bubble'); const y0 = b.getBoundingClientRect().top;\n"
+@" await new Promise(f => setTimeout(f, 400)); r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0;\n"
+@" const w = document.getElementById('w'); for (let i = 0; i < 40 && !w.complete; i++) await new Promise(f => setTimeout(f, 100));\n"
+@" r.webp = w.naturalWidth === 512 ? 1 : 0;\n"
+@" try { const j = await (await fetch('https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/lottie.json')).json(); r.lottie = j && j.layers ? 1 : 0; } catch (x) { r.lottie = 0; }\n"
+@" try { const blob = await (await fetch('https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/512.webp')).arrayBuffer();\n"
+@"   const dec = new ImageDecoder({data: blob, type: 'image/webp'}); await dec.tracks.ready;\n"
+@"   const f = await dec.decode({frameIndex: 1}); r.decoder = dec.tracks.selectedTrack.frameCount > 1 && f.image.displayWidth === 512 ? 1 : 0; } catch (x) { r.decoder = 0; r.err = String(x); }\n"
+@" try { const wk = new Worker(URL.createObjectURL(new Blob([\"onmessage=e=>{const c=new OffscreenCanvas(8,8);const g=c.getContext('2d');g.fillRect(0,0,8,8);postMessage(g.getImageData(0,0,1,1).data[3])}\"])));\n"
+@"   r.offscreen = await new Promise(f => { wk.onmessage = e => f(e.data === 255 ? 1 : 0); wk.onerror = () => f(0); wk.postMessage(0); setTimeout(() => f(0), 3000); }); } catch (x) { r.offscreen = 0; }\n"
+@" try { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&text=%F0%9F%92%96'; document.head.appendChild(l);\n"
+@"   await new Promise(f => { l.onload = f; l.onerror = f; setTimeout(f, 4000); }); await document.fonts.load('64px \"Noto Color Emoji\"', '\u{1F496}');\n"
+@"   const n = document.createElement('canvas'); n.width = n.height = 80; const k = n.getContext('2d'); k.font = '64px \"Noto Color Emoji\"'; k.textBaseline = 'top'; k.fillText('\u{1F496}', 4, 4);\n"
+@"   const q = k.getImageData(0, 0, 80, 80).data; let nc = 0; for (let i = 0; i < q.length; i += 4) if (q[i+3] > 128 && (Math.abs(q[i]-q[i+1]) > 40 || Math.abs(q[i+1]-q[i+2]) > 40)) nc++;\n"
+@"   r.noto = document.fonts.check('64px \"Noto Color Emoji\"', '\u{1F496}') && nc > 200 ? 1 : 0; } catch (x) { r.noto = 0; r.err = String(x); }\n"
+@" const g = document.createElement('canvas').getContext('webgl2'); r.webgl = g ? 1 : 0;\n"
+@" let ren = '-'; if (g) { const x = g.getExtension('WEBGL_debug_renderer_info'); ren = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }\n"
+@" r.ua = /Chrome\\/\\d+/.test(navigator.userAgent) && !/HeadlessChrome/.test(navigator.userAgent) ? 1 : 0;\n"
+@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-');\n"
+@"})()\n" inItem:t];
+    PollTitle(t, @"em|", 20, ^(NSString* title) {
+      NSArray* f = [title componentsSeparatedByString:@"|"];
+      int v[10] = {0};
+      for (int i = 0; i < 10 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
+      std::printf("SELFTEST-EMOJI chromePages=%d glyph=%d color=%d anim=%d webp=%d lottie=%d webgl=%d ua=%d decoder=%d "
+                  "offscreen=%d noto=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
+      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s\n", f.count > 11 ? [f[11] UTF8String] : "-",
+                  f.count > 12 ? [f[12] UTF8String] : "-", f.count > 13 ? [f[13] UTF8String] : "-");
+      std::fflush(stdout);
+      BrowserClient::SetTestResponse("https://meet.google.com/", "");
+      done();
+    });
+  });
+}
+
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, done); });
+      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, done); }); });
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"emoji"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunEmojiCheck(window, done);
     });
     return YES;
   }
