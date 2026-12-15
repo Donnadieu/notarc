@@ -14170,7 +14170,18 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 
 - (NSArray<ArchivedTab*>*)historyVisits { return [self historyStore].visits ?: @[]; }
 
+// Arc: Cmd+Y "Opens your History in a new Today tab." Arc's arc://history is Chromium's own history page, so with
+// Chrome-style pages NotArc opens chrome://history the same way. Without them chrome:// pages can't load, and History
+// stays in its own window.
 - (IBAction)showHistory:(id)sender {
+  if (ChromePagesEnabled()) {
+    [self openInNewTab:@"chrome://history"];
+    return;
+  }
+  [self showHistoryWindow];
+}
+
+- (void)showHistoryWindow {
   if (!_historyWindow) {
     __weak MainWindowController* weakSelf = self;
     _historyWindow = [[ArchiveWindowController alloc]
@@ -14328,7 +14339,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 }
 
 - (NSUInteger)historyWindowCountForQuery:(NSString*)query {
-  [self showHistory:nil];
+  [self showHistoryWindow];
   [_historyWindow setQuery:query];
   return _historyWindow.visibleCount;
 }

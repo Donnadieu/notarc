@@ -3,6 +3,12 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- History (Cmd+Y, File > Show History) opens as a page in a new Today tab, as in Arc, instead of its own window: it's
+  Chromium's own history page (the one Arc shows at arc://history), with Chromium's "By group" view turned off as Arc
+  does. Needs Chrome-style pages (Settings); without them History keeps its own window. New check: HISTORYPAGE.
+- Test runs report that they're silent (REALPROFILE silent=1).
+
 ## 0.30.15
 - A page can no longer be dragged out of the window (Omar, Dec 15: pressing and dragging on a GitHub page pulled the
   page loose from NotArc). With Chrome-style pages each page is its own window held over the page card, and it could

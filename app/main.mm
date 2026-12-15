@@ -53,6 +53,7 @@
 #import "app/ad_blockers_window.h"
 #include "app/browser_client.h"
 #import "app/history_store.h"
+#import "app/parity_selftests.h"
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
@@ -4264,6 +4265,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     return;
   }
+  // Arc parity checks (app/parity_selftests.mm), one at a time: NOTARC_SELFTEST_ONLY=historypage, ...
+  if (RunParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
+        std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+        std::fflush(stdout);
+        [self.window closeAllBrowsers];
+      }))
+    return;
   if ([NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"] isEqualToString:@"settings"]) {  // quick local loop
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       [self runSettingsWindowSelfTest:^{
@@ -8251,7 +8259,9 @@ int main(int argc, char* argv[]) {
       break;
     }
   // Chrome-style pages (#66) load the extensions copied from Arc. Chromium keeps only the last --disable-features,
-  // so the self-test's occlusion switch is folded in here.
+  // so every disabled feature is folded into one switch here: Journeys always (Arc turns Chromium's history clusters
+  // off, so its history page has no "By group" tab), the extension switch when extensions load, the self-test's
+  // occlusion switch in test runs.
   static std::string loadExt, features;
   {
     BOOL testRun = NO;
@@ -8264,12 +8274,12 @@ int main(int argc, char* argv[]) {
     NSArray<NSString*>* paths = ChromePagesEnabled() || testRun ? ExtensionLoadPaths(extDir, disabled) : @[];
     if (paths.count) {
       loadExt = std::string("--load-extension=") + [paths componentsJoinedByString:@","].UTF8String;
-      features = std::string("--disable-features=DisableLoadExtensionCommandLineSwitch") +
-                 (testRun ? ",MacWebContentsOcclusion" : "");
-      for (auto& a : args) if (a == noMacOcclusion) a = features.data();
-      if (!testRun) args.push_back(features.data());
       args.push_back(loadExt.data());
     }
+    features = std::string("--disable-features=Journeys") + (paths.count ? ",DisableLoadExtensionCommandLineSwitch" : "") +
+               (testRun ? ",MacWebContentsOcclusion" : "");
+    for (auto& a : args) if (a == noMacOcclusion) a = features.data();
+    if (!testRun) args.push_back(features.data());
   }
   args.push_back(nullptr);
   argc = static_cast<int>(args.size()) - 1;
