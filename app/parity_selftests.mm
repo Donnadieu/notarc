@@ -217,6 +217,19 @@ static void FlattenMenu(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* 
   }
 }
 
+// Every item that can take a key press, in the order AppKit tries them (depth first, top to bottom; hidden items only
+// when their keys still work), with its path.
+static void KeyItems(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* out) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isSeparatorItem) continue;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.title];
+    BOOL live = !it.isHidden;
+    if (@available(macOS 12.0, *)) live = live || it.allowsKeyEquivalentWhenHidden;
+    if (live && it.keyEquivalent.length) [out addObject:@[ p, MenuKeys(it), it ]];
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) KeyItems(it.submenu, p, out);
+  }
+}
+
 static NSArray<NSArray*>* MenuBarNow(void) {
   NSMutableArray* out = [NSMutableArray array];
   for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
@@ -258,10 +271,33 @@ static void RunMenuBarCheck(BOOL dump) {
     }
     last = MAX(last, at.longValue);
   }
+  // reach: pressing each of Arc's shortcuts gets to that command: no other item earlier in AppKit's order has the same
+  // keys and takes the press first.
+  NSMutableArray<NSArray*>* keyItems = [NSMutableArray array];
+  for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+    KeyItems(top.submenu, top.submenu.title.length ? top.submenu.title : @"NotArc", keyItems);
+  int shadowed = 0, reached = 0;
+  for (size_t i = 0; i < arc; ++i) {
+    NSArray* f = [@(kArcMenuBar[i]) componentsSeparatedByString:@" | "];
+    if (f.count < 2 || ![f[1] length] || [f[0] hasSuffix:@"Full Screen"]) continue;
+    NSArray* first = nil;
+    for (NSArray* k in keyItems)
+      if ([k[1] isEqualToString:f[1]]) { first = k; break; }
+    if (!first) continue;  // not built yet (MENUBAR's missing list)
+    NSMenuItem* want = nil;
+    for (NSArray* k in keyItems)
+      if ([k[0] isEqualToString:f[0]]) want = k[2];
+    NSMenuItem* got = first[2];
+    // The same command in two menus (Arc has New Tab… in File and Tabs) is the same press.
+    if ([first[0] isEqualToString:f[0]] || (want && got.action == want.action && got.tag == want.tag)) { ++reached; continue; }
+    ++shadowed;
+    std::printf("SELFTEST-MENUBAR-DEBUG reach %s (%s) is taken first by %s\n", [f[0] UTF8String], [f[1] UTF8String],
+                [first[0] UTF8String]);
+  }
   for (NSString* m in missing) std::printf("SELFTEST-MENUBAR-DEBUG missing %s\n", m.UTF8String);
   for (NSString* l in MenuItemsLeftOver()) std::printf("SELFTEST-MENUBAR-DEBUG leftOver %s\n", l.UTF8String);
-  std::printf("SELFTEST-MENUBAR arc=%zu built=%d keys=%d order=%d leftOver=%lu\n", arc, built, keysOff == 0,
-              orderOff == 0, (unsigned long)MenuItemsLeftOver().count);
+  std::printf("SELFTEST-MENUBAR arc=%zu built=%d keys=%d order=%d leftOver=%lu reach=%d reached=%d\n", arc, built,
+              keysOff == 0, orderOff == 0, (unsigned long)MenuItemsLeftOver().count, shadowed == 0, reached);
   std::fflush(stdout);
 }
 
