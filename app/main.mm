@@ -2692,8 +2692,8 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
 // macOS hasn't been asked yet, and Allow on that second one crashed Chromium. Each case prints its line before the next
 // starts, so a crash shows up as the missing line (and a short log).
 // Modes: default = fake camera + mic (--use-fake-device-for-media-stream, which also makes Chromium treat the macOS
-// permission as given); NOTARC_REAL_MEDIA_STATUS=1 = no fake devices, so Chromium reads this Mac's real camera status
-// for this build (an ad-hoc build has none: "not asked yet"), and every device request is refused so nothing opens;
+// permission as given); NOTARC_REAL_MEDIA_STATUS=1 = every device request is refused (test runs always use fake
+// devices since Dec 15 2026, so this no longer reads the Mac's real camera status);
 // NOTARC_FAKE_MEDIA_UI=1 = Chromium answers media requests itself (--use-fake-ui-for-media-stream), plus screen sharing.
 - (void)runMediaPermissionSelfTest:(void (^)(void))done {
   MainWindowController* w = self.window;
@@ -3423,7 +3423,8 @@ static int StartLoopbackPongServer(void) {
 }
 #pragma clang diagnostic pop
 
-// Manual check with real devices (NOTARC_SELFTEST_ONLY=realmedia NOTARC_REAL_DEVICES=1, never in the suite): permission
+// Manual check (NOTARC_SELFTEST_ONLY=realmedia NOTARC_REAL_DEVICES=1, never in the suite; since Dec 15 2026 test runs
+// always use fake devices, so it no longer opens the Mac's real camera or microphone): permission
 // state, device lists, levels and frame sizes across repeat requests and reloads. NOTARC_PROBE_CODECS=1 lists codecs.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-retain-cycles"
@@ -5741,10 +5742,14 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 BOOL resumed = m.mediaPlaying;
                 [w togglePlayItem:m];
-                // silent: test runs never reach the speakers (--mute-audio); "playing" above is the page's own state.
-                BOOL silent = CefCommandLine::GetGlobalCommandLine()->HasSwitch("mute-audio");
+                // Test runs never reach the speakers (silent: --mute-audio; "playing" above is the page's own state) or
+                // the real camera and microphone (fakeMedia: --use-fake-device-for-media-stream).
+                CefRefPtr<CefCommandLine> cl = CefCommandLine::GetGlobalCommandLine();
+                BOOL silent = cl->HasSwitch("mute-audio");
+                BOOL fakeMedia = cl->HasSwitch("use-fake-device-for-media-stream");
                 std::printf("SELFTEST-MEDIA playing=%d barHiddenOnSameTab=%d bar=%d mute=%d unmuted=%d paused=%d resumed=%d "
-                            "silent=%d\n", playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed, silent);
+                            "silent=%d fakeMedia=%d\n", playing, barHiddenWhileShown, bar, muted, !m.audioMuted, paused, resumed,
+                            silent, fakeMedia);
               });
             });
           }
@@ -8232,13 +8237,17 @@ int main(int argc, char* argv[]) {
       args.push_back(mockKeychain);
       args.push_back(muteAudio);
       args.push_back(autoplay);
-      if (!getenv("NOTARC_REAL_MEDIA_STATUS") && !getenv("NOTARC_REAL_DEVICES")) args.push_back(fakeDevices);  // media test: the Mac's own camera status
+      // Never the Mac's real camera, microphone or speakers in a test run (Omar, Dec 15 2026: a test used his real
+      // microphone): fake devices and muted output, always, with no switch to turn them off. Chromium's fake answer to
+      // device requests (--use-fake-ui-for-media-stream) stays opt-in: it skips NotArc's own permission card, which a
+      // dozen checks test, and fake devices already keep every request off the real ones.
+      args.push_back(fakeDevices);
+      if (getenv("NOTARC_FAKE_MEDIA_UI")) args.push_back(fakeMediaUI);
       args.push_back(noOcclusion);
       args.push_back(noBackground);
       args.push_back(noMediaSuspend);
       args.push_back(noTimerThrottle);
       args.push_back(noMacOcclusion);
-      if (getenv("NOTARC_FAKE_MEDIA_UI")) args.push_back(fakeMediaUI);  // media test: Chromium answers media requests itself
       break;
     }
   // Chrome-style pages (#66) load the extensions copied from Arc. Chromium keeps only the last --disable-features,
