@@ -597,6 +597,9 @@ static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
   [w openInNewTab:@"https://find.example/page"];
   ArcItem* t = [w shownItem];
   MenusPollTitle(t, @"find", 16, ^(NSString*) {
+  // The title comes in with the page's head, before its body is laid out: on main's run 49848569164 (Dec 16) the first
+  // Cmd+G found nothing ("No matches", then "2 of 3"...). So find only once the page has finished loading.
+  MenusWaitUntil(^{ return (BOOL)!t.loading; }, 40, ^{
     NSMenuItem* kf = Press(w, @"⌘F");
     NSSearchField* field = nil;
     NSTextField* label = nil;
@@ -630,6 +633,7 @@ static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
         done();
       });
     });
+  });
   });
 }
 
