@@ -12,6 +12,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
   Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
   Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
+- New check LITTLEOPEN: every way Arc opens a Little window works in NotArc (File > New Little Window ⌥⌘N, a typed
+  address there, the command bar's New Little Window, links from other apps when Air Traffic Control sends them to a
+  Little window, and both Little window settings on by default, as in Arc).
 - NotArc's Dock menu is Arc's: New Window, New Incognito Window, and while Little windows are open, Show Little Windows
   and Close Little Windows (closing archives their pages). Check: LITTLEDOCK.
 - The tab checks are split across the parity parts (the newest from SPACESLIDE on run after the menus, in the third), so none

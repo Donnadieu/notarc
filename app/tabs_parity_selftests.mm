@@ -8,6 +8,7 @@
 #import "app/arc_max.h"
 #import "app/archive_store.h"
 #import "app/browser_client.h"
+#import "app/link_routing.h"
 #import "app/main_window.h"
 #import "app/settings.h"
 #import "app/sidebar_store.h"
@@ -2440,6 +2441,101 @@ static void RunLittleDockCheck(MainWindowController *w, void (^done)(void)) {
       });
 }
 
+// SELFTEST-LITTLEOPEN (arc-parity 11, "Opens for links from other apps,
+// Cmd+Opt+N, from the command bar"). Arc's own strings: File > New Little Arc
+// Window ⌥⌘N ("Open Little Arc window for quick searches."), Links settings
+// "Open Little Arc when I press ⌥⌘N", "Links from other apps open in Little
+// Arc" (Air Traffic Control's default), "Open Little Arc when clicking on links
+// with ⌥⌘ held"; the command bar's Shift+Return opens the choice in Little Arc.
+// ⌥⌘-click is SELFTEST-LITTLECLICK; the global key is never installed by a test
+// run.
+static NSMenuItem *LittleOpenMenuItem(NSMenu *menu, SEL action) {
+  for (NSMenuItem *it in menu.itemArray) {
+    if (it.action == action)
+      return it;
+    NSMenuItem *got = it.submenu ? LittleOpenMenuItem(it.submenu, action) : nil;
+    if (got)
+      return got;
+  }
+  return nil;
+}
+static void RunLittleOpenCheck(MainWindowController *w, void (^done)(void)) {
+  [w closeAllLittleWindows:nil];
+  NSMenuItem *mi =
+      LittleOpenMenuItem(NSApp.mainMenu, @selector(newLittleWindow:));
+  BOOL menu = mi && [mi.keyEquivalent isEqual:@"n"] &&
+              mi.keyEquivalentModifierMask ==
+                  (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
+              [mi.menu.title isEqual:@"File"];
+  // 1. ⌥⌘N: the command bar, for a Little window; a typed address opens there.
+  [NSApp sendAction:@selector(newLittleWindow:) to:w from:mi];
+  NSTextField *field = [w valueForKey:@"_commandField"];
+  BOOL bar = [w commandBarWindow].isVisible;
+  field.stringValue = @"https://example.com/little-open-key";
+  [w commandBarHandleSelectorForTest:@selector(insertNewline:)];
+  WhenReady(
+      1.5,
+      ^BOOL {
+        return w.littleWindowCount == 1;
+      },
+      ^{
+        BOOL fromKey =
+            w.littleWindowCount == 1 && ![w commandBarWindow].isVisible;
+        // 2. The command bar's empty list offers New Little Window.
+        NSArray<NSDictionary *> *empty =
+            [w performSelector:@selector(commandSuggestionsFor:)
+                    withObject:@""];
+        BOOL action = NO;
+        for (NSDictionary *s in empty)
+          action = action || ([s[@"kind"] isEqual:@"action"] &&
+                              [s[@"title"] isEqual:@"New Little Window"]);
+        {
+          // 3. A link from another app, with Air Traffic Control's default
+          // set to Little Arc.
+          NSString *path = w.linkRoutingPath;
+          NSData *saved = [NSData dataWithContentsOfFile:path];
+          LinkRouting *little = [LinkRouting new];
+          little.rules = @[];
+          little.defaultDestination = @"little";
+          [little saveTo:path];
+          id migrated = SettingObject(kSettingLinksAsTabsMigrated);
+          SettingSetObject(kSettingLinksAsTabsMigrated,
+                           @YES); // a choice made in NotArc, kept
+          NSUInteger before = w.littleWindowCount;
+          [NSApp.delegate
+              performSelector:@selector(openExternalURLs:source:)
+                   withObject:@[
+                     [NSURL
+                         URLWithString:@"https://example.org/little-open-app"]
+                   ]
+                   withObject:@"com.apple.mail"];
+          WhenReady(
+              1.5,
+              ^BOOL {
+                return w.littleWindowCount == before + 1;
+              },
+              ^{
+                BOOL fromApp = w.littleWindowCount == before + 1;
+                if (saved)
+                  [saved writeToFile:path atomically:YES];
+                else
+                  [[NSFileManager defaultManager] removeItemAtPath:path
+                                                             error:nil];
+                SettingSetObject(kSettingLinksAsTabsMigrated, migrated);
+                BOOL setting =
+                    SettingBool(kSettingLittleHotkey) &&
+                    SettingBool(kSettingLittleModifierClick); // Arc: both on
+                [w closeAllLittleWindows:nil];
+                std::printf("SELFTEST-LITTLEOPEN menu=%d bar=%d fromKey=%d "
+                            "action=%d fromApp=%d settings=%d\n",
+                            menu, bar, fromKey, action, fromApp, setting);
+                std::fflush(stdout);
+                done();
+              });
+        }
+      });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2476,6 +2572,7 @@ static const struct {
     {"profilesets", RunProfileSetsCheck},
     {"spaceheader", RunSpaceHeaderCheck},
     {"littledock", RunLittleDockCheck},
+    {"littleopen", RunLittleOpenCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -2568,6 +2665,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"profilesets" : [NSValue valueWithPointer:(void *)RunProfileSetsCheck],
     @"spaceheader" : [NSValue valueWithPointer:(void *)RunSpaceHeaderCheck],
     @"littledock" : [NSValue valueWithPointer:(void *)RunLittleDockCheck],
+    @"littleopen" : [NSValue valueWithPointer:(void *)RunLittleOpenCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.
