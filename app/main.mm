@@ -353,6 +353,27 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
 
 @implementation AppDelegate
 
+// Arc's Dock menu (its app delegate): New Window, New Incognito Window, and while Little windows are open, Show / Close
+// Little Arc Windows ("Makes all Little Arc windows visible", "Closes all open Little Arc windows"). NotArc calls them
+// Little Windows, as its menu bar does.
+- (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+  MainWindowController* w = self.window;
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@""];
+  NSMenuItem* nw = [m addItemWithTitle:@"New Window" action:@selector(newWindow:) keyEquivalent:@""];
+  nw.toolTip = @"Creates a new window";
+  NSMenuItem* inc = [m addItemWithTitle:@"New Incognito Window" action:@selector(newIncognitoWindow:) keyEquivalent:@""];
+  inc.toolTip = @"Creates a new incognito window";
+  if (w.littleWindowCount) {
+    [m addItem:NSMenuItem.separatorItem];
+    NSMenuItem* show = [m addItemWithTitle:@"Show Little Windows" action:@selector(showAllLittleWindows:) keyEquivalent:@""];
+    show.toolTip = @"Makes all Little windows visible";
+    NSMenuItem* close = [m addItemWithTitle:@"Close Little Windows" action:@selector(closeAllLittleWindows:) keyEquivalent:@""];
+    close.toolTip = @"Closes all open Little windows";
+  }
+  for (NSMenuItem* i in m.itemArray) i.target = w;
+  return m;
+}
+
 - (void)buildMenu {
   NSMenu* bar = [NSMenu new];
   NSMenuItem* appItem = [NSMenuItem new];

@@ -1042,14 +1042,17 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
         RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, then); }); }); }); }); });
     };
     // Third: menus, keys and right-click menus (app/parity_menus_selftests.mm).
-    void (^runThird)(void (^)(void)) = ^(void (^then)(void)) { RunMenusParityChecks(window, then); };
+    // Then the newer tab and Space checks (RunTabsParityChecksSecondHalf): the first part ends with the older ones.
+    void (^runThird)(void (^)(void)) = ^(void (^then)(void)) {
+      RunMenusParityChecks(window, ^{ RunTabsParityChecksSecondHalf(window, then); });
+    };
     void (^last)(void) = done;
     if (all) last = ^{ runSecond(^{ runThird(done); }); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (third && !first) return runThird(done);
       if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, ^{ RunTabsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, ^{ RunTabsParityChecksFirstHalf(window, last); }); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }

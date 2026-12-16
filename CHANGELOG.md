@@ -12,6 +12,10 @@ or later. From 0.5.0 on, NotArc updates itself.
   Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
   Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
   Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
+- NotArc's Dock menu is Arc's: New Window, New Incognito Window, and while Little windows are open, Show Little Windows
+  and Close Little Windows (closing archives their pages). Check: LITTLEDOCK.
+- The tab checks are split across the parity parts (the newest from SPACESLIDE on run after the menus, in the third), so none
+  nears its 120 s stop on CI.
 - The Space title row behaves as Arc's: at rest only the name; on hover the row tints, a chevron fades in at its start,
   the name slides right and "…" shows. The chevron (and Arc's hidden View > Expand / Collapse Pinned Section) hides
   and shows the Space's pinned tabs, remembered per Space. Check: SPACEHEADER.

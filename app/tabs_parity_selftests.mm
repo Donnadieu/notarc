@@ -6,6 +6,7 @@
 #import "app/arc_alert.h"
 #import "app/arc_import.h"
 #import "app/arc_max.h"
+#import "app/archive_store.h"
 #import "app/browser_client.h"
 #import "app/main_window.h"
 #import "app/settings.h"
@@ -2204,8 +2205,9 @@ static void RunProfileSetsCheck(MainWindowController *w, void (^done)(void)) {
   NSString *url = @"https://example.com/";
   NSString *name =
       [NSString stringWithFormat:@"notarc_profile_%u", arc4random()];
-  // Wait for both profiles' cookie stores to start, then sign in on one.
-  After(2.0, ^{
+  // The new profile's cookie store starts with its first page; give it a
+  // moment, then sign in on one.
+  After(0.6, ^{
     [w testSetCookie:name
               forURL:url
              inSpace:sp
@@ -2349,6 +2351,72 @@ static void RunSpaceHeaderCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-LITTLEDOCK (arc-parity 11, "Close/archive behaviour, Show / Close
+// Little Windows"). Arc's Dock menu (its app delegate's strings): New Window,
+// New Incognito Window, then, while Little Arc windows are open, Show Little
+// Arc Windows ("Makes all Little Arc windows visible") and Close Little Arc
+// Windows ("Closes all open Little Arc windows"). NotArc names them Little
+// Windows, as its menu bar does. Closing a Little window archives its page
+// (reason littleWindow); "Archive Little Arcs after" closes idle ones the same
+// way (SELFTEST-SETTINGS).
+static void RunLittleDockCheck(MainWindowController *w, void (^done)(void)) {
+  [w closeAllLittleWindows:nil];
+  id<NSApplicationDelegate> app = NSApp.delegate;
+  NSArray * (^titles)(void) = ^NSArray * {
+    NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
+                    ? [app applicationDockMenu:NSApp]
+                    : nil;
+    NSMutableArray *t = [NSMutableArray array];
+    for (NSMenuItem *i in m.itemArray)
+      [t addObject:i.isSeparatorItem ? @"---" : i.title];
+    return t;
+  };
+  NSArray *none = titles();
+  BOOL plain = [none isEqual:@[ @"New Window", @"New Incognito Window" ]];
+  NSUInteger archivedBefore = [w archivedTabs].count;
+  [w openLittleWindow:@"https://example.com/little-dock-one"];
+  [w openLittleWindow:@"https://example.org/little-dock-two"];
+  After(1.5, ^{
+    NSArray *two = titles();
+    BOOL withLittle = [two isEqual:@[
+      @"New Window", @"New Incognito Window", @"---", @"Show Little Windows",
+      @"Close Little Windows"
+    ]];
+    NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
+                    ? [app applicationDockMenu:NSApp]
+                    : nil;
+    NSMenuItem *show = [m itemWithTitle:@"Show Little Windows"],
+               *close = [m itemWithTitle:@"Close Little Windows"];
+    BOOL actions =
+        show.action == @selector(showAllLittleWindows:) &&
+        close.action == @selector(closeAllLittleWindows:) &&
+        [m itemWithTitle:@"New Window"].action == @selector(newWindow:) &&
+        [m itemWithTitle:@"New Incognito Window"].action ==
+            @selector(newIncognitoWindow:);
+    [NSApp sendAction:close.action to:close.target from:close];
+    After(0.8, ^{
+      BOOL closed = w.littleWindowCount == 0;
+      NSInteger archived = 0;
+      for (ArchivedTab *t in [w archivedTabs])
+        if ([t.url containsString:@"little-dock-"] &&
+            [t.reason isEqual:@"littleWindow"])
+          ++archived;
+      BOOL archivedBoth =
+          archived == 2 && [w archivedTabs].count >= archivedBefore + 2;
+      BOOL gone = [titles() isEqual:none];
+      std::printf("SELFTEST-LITTLEDOCK plain=%d withLittle=%d actions=%d "
+                  "closed=%d archived=%d gone=%d\n",
+                  plain, withLittle, actions, closed, archivedBoth, gone);
+      if (!(plain && withLittle))
+        std::printf("SELFTEST-LITTLEDOCK-DEBUG none=%s two=%s\n",
+                    [none componentsJoinedByString:@"|"].UTF8String,
+                    [two componentsJoinedByString:@"|"].UTF8String);
+      std::fflush(stdout);
+      done();
+    });
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2384,14 +2452,15 @@ static const struct {
     {"themeeditor", RunThemeEditorCheck},
     {"profilesets", RunProfileSetsCheck},
     {"spaceheader", RunSpaceHeaderCheck},
+    {"littledock", RunLittleDockCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
 // (SELFTEST-TABSPARITY-DEBUG), so the suite's time budget stays visible as
 // checks are added.
-static void RunTabsChecksFrom(size_t i, MainWindowController *w,
+static void RunTabsChecksFrom(size_t i, size_t end, MainWindowController *w,
                               NSMutableString *times, void (^done)(void)) {
-  if (i == sizeof(kTabsChecks) / sizeof(kTabsChecks[0])) {
+  if (i == end) {
     std::printf("SELFTEST-TABSPARITY-DEBUG secs%s\n", times.UTF8String);
     std::fflush(stdout);
     return done();
@@ -2400,12 +2469,32 @@ static void RunTabsChecksFrom(size_t i, MainWindowController *w,
   kTabsChecks[i].run(w, ^{
     [times appendFormat:@" %s=%.1f", kTabsChecks[i].name,
                         CFAbsoluteTimeGetCurrent() - t0];
-    RunTabsChecksFrom(i + 1, w, times, done);
+    RunTabsChecksFrom(i + 1, end, w, times, done);
   });
 }
 
 void RunTabsParityChecks(MainWindowController *w, void (^done)(void)) {
-  RunTabsChecksFrom(0, w, [NSMutableString string], done);
+  RunTabsChecksFrom(0, sizeof(kTabsChecks) / sizeof(kTabsChecks[0]), w,
+                    [NSMutableString string], done);
+}
+// The parity part runs as two halves side by side (scripts/selftest.sh), each
+// stopped at 120 s on CI. With every tab check at the end of the first half it
+// took 118 s on CI and the second 103 s (Dec 16 2026), so the checks from
+// "spaceslide" on run at the end of the third part (parity3, menus and keys), the lightest.
+static size_t TabsHalfway() {
+  size_t n = sizeof(kTabsChecks) / sizeof(kTabsChecks[0]);
+  for (size_t i = 0; i < n; ++i)
+    if (!strcmp(kTabsChecks[i].name, "spaceslide"))
+      return i;
+  return n;
+}
+void RunTabsParityChecksFirstHalf(MainWindowController *w, void (^done)(void)) {
+  RunTabsChecksFrom(0, TabsHalfway(), w, [NSMutableString string], done);
+}
+void RunTabsParityChecksSecondHalf(MainWindowController *w,
+                                   void (^done)(void)) {
+  RunTabsChecksFrom(TabsHalfway(), sizeof(kTabsChecks) / sizeof(kTabsChecks[0]),
+                    w, [NSMutableString string], done);
 }
 
 static void RunTabsListFrom(NSArray<NSValue *> *runs, NSUInteger i,
@@ -2455,6 +2544,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"themeeditor" : [NSValue valueWithPointer:(void *)RunThemeEditorCheck],
     @"profilesets" : [NSValue valueWithPointer:(void *)RunProfileSetsCheck],
     @"spaceheader" : [NSValue valueWithPointer:(void *)RunSpaceHeaderCheck],
+    @"littledock" : [NSValue valueWithPointer:(void *)RunLittleDockCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.
