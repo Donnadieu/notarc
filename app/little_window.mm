@@ -200,6 +200,14 @@ static const CGFloat kToolbarHeight = 34;
 }
 
 - (void)cancelOperation:(id)sender { [self.window close]; }
+// View > Exit (Esc), as in Arc: closes a Peek (a Peek is key while it's open). A Little Window stays.
+- (IBAction)exit:(id)sender {
+  if (_peekMode) [self.window close];
+}
+- (BOOL)validateMenuItem:(NSMenuItem*)mi {
+  if (mi.action == @selector(exit:)) return _peekMode;
+  return YES;  // as before it had this method
+}
 - (IBAction)closeTab:(id)sender { [self.window close]; }  // Cmd+W closes a Peek or Little Window
 
 - (void)pageTitleChanged:(NSString*)title {

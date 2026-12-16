@@ -11,6 +11,7 @@
 #import "app/shortcuts.h"
 #import "app/welcome.h"
 #import "app/note_editor.h"
+#import "app/parity_menus_selftests.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -1013,8 +1014,11 @@ static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
 }
 
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if (RunMenusParitySelfTest(window, only, done)) return YES;  // sections 14-19 (app/parity_menus_selftests.mm)
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
+    void (^allDone)(void) = done;
+    done = ^{ RunMenusParityChecks(window, allDone); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunMenuBarCheck(NO);
       RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, done); }); }); }); }); }); }); }); }); }); }); }); }); });

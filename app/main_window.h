@@ -246,6 +246,7 @@ NSPasteboard* SelfTestPasteboard(void);
 // same command (Cmd+Opt+Shift+F) leaves it; full screen is the standard macOS one (Ctrl+Cmd+F).
 @property(nonatomic, readonly) BOOL focusMode;
 - (IBAction)toggleFocusMode:(id)sender;
+- (IBAction)exit:(id)sender;  // View > Exit (Esc): leaves a Peek, a page's full screen, focus mode
 // Space themes (Arc: Edit Theme Color, Change Space Icon). nil/empty colours = no theme.
 - (void)setTheme:(NSArray<NSString*>*)colors intensity:(double)intensity forSpace:(ArcSpace*)space;
 - (void)setIcon:(NSString*)emoji forSpace:(ArcSpace*)space;

@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- View > Exit (Esc), as in Arc: Esc closes a Peek, takes a page out of its own full screen, or leaves focus mode.
+  With none of them, or while typing in a field, Esc goes to the page as before. The Services menu is back in the
+  NotArc menu (it was dropped while empty at launch). 121 of Arc's 123 menu commands. New check: EXITCMD.
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
   of the page again. With Chrome-style pages, the next tab's page covered its right side. New check: FLOATABOVE.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own

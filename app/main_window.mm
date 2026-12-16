@@ -11077,6 +11077,32 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   [self layoutContentArea];
   [self positionWindowButtons];  // the window buttons: hidden in focus mode and with the sidebar
 }
+// View > Exit (Esc), as in Arc (exit:): leaves the context the window is in, the innermost first: a Peek, a page in
+// its own full screen, focus mode, the sidebar peeking in. With none of them, or while a field is being typed in
+// (the Command Bar, Find, a rename), the item is off, so Esc goes to the page or the field as usual.
+- (NSString*)exitContext {
+  if (_peek) return @"peek";
+  NSResponder* fr = self.window.firstResponder;
+  if (self.commandBarWindow.isVisible || ([fr isKindOfClass:NSTextView.class] && ((NSTextView*)fr).isFieldEditor)) return nil;
+  if (_pageFullscreen) return @"page";
+  if (_focusMode) return @"focus";
+  if (_sidebarPeeking) return @"sidebarPeek";
+  return nil;
+}
+- (IBAction)exit:(id)sender {
+  NSString* c = [self exitContext];
+  if ([c isEqualToString:@"peek"]) {
+    [_peek.window close];
+  } else if ([c isEqualToString:@"page"]) {
+    auto it = _browsers.find(_pageFullscreenBrowser);
+    if (it != _browsers.end()) it->second->GetHost()->ExitFullscreen(true);
+    else [self browser:_pageFullscreenBrowser pageFullscreen:NO];
+  } else if ([c isEqualToString:@"focus"]) {
+    [self toggleFocusMode:nil];
+  } else if ([c isEqualToString:@"sidebarPeek"]) {
+    [self endSidebarPeek];
+  }
+}
 - (ArcItem*)shownItem { return _shown; }
 
 - (void)selectTabAtIndex:(NSUInteger)index {
@@ -14006,6 +14032,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (mi.action == @selector(exportNoteAsMarkdown:) || mi.action == @selector(copyNoteAsMarkdown:))
     return [self noteForExport] != nil;
   if (mi.action == @selector(newNoteInSplitView:)) return _space != nil && _splitItems.count < 4;
+  if (mi.action == @selector(exit:)) return [self exitContext] != nil;
   if (mi.action == @selector(clearArchive:)) return [self archive].count > 0;
   if (mi.action == @selector(stopLoadingPage:)) return [self isLoading];
   if (mi.action == @selector(viewPageSource:) || mi.action == @selector(clearCacheAndRefresh:))

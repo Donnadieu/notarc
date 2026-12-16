@@ -207,7 +207,7 @@ Toggle Developer Mode | toggleDeveloperMode: | ⌃D
 ---
 Enter/Exit Full Screen | toggleFullScreen: | ⌃⌘F
 +toggleFocusMode:
-!Exit | ⎋
+Exit | exit: | ⎋
 ---
 +translatePage:
 +toggleCalendar:
@@ -366,7 +366,8 @@ static void TidySeparators(NSMenu* menu) {
     else if (!i.isHidden) lastWasSeparator = i.isSeparatorItem;
     if (i.submenu) {
       TidySeparators(i.submenu);
-      if (!i.submenu.numberOfItems && i.menu) [menu removeItem:i];  // every command in it is still to be built
+      // A submenu whose every command is still to be built goes; macOS's Services menu is empty until macOS fills it.
+      if (!i.submenu.numberOfItems && i.menu && i.submenu != NSApp.servicesMenu) [menu removeItem:i];
     }
   }
   while (menu.itemArray.lastObject.isSeparatorItem) [menu removeItem:menu.itemArray.lastObject];

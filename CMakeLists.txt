@@ -25,6 +25,8 @@ set(APP_SRCS
   app/arc_menu_bar.mm
   app/parity_selftests.h
   app/parity_selftests.mm
+  app/parity_menus_selftests.h
+  app/parity_menus_selftests.mm
   app/library_panel.h
   app/library_panel.mm
   app/tab_thumbnails.h
