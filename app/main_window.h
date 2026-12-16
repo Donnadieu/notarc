@@ -470,6 +470,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)sendKeyToItem:(ArcItem*)item;  // used by the self-test to trigger the hang monitor
 - (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y;  // tests: a real (trusted) click at page point x,y
 - (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y middle:(BOOL)middle command:(BOOL)command;
+- (void)movePageMouseForTest:(ArcItem*)item x:(int)x y:(int)y;  // tests: a real mouse move to page point x,y
 @property(nonatomic, readonly) ArcItem* hungItem;
 - (void)answerHungSheet:(BOOL)exitPage;  // page the Wait/Exit sheet is about, nil if none
 - (void)hideHoverCard;

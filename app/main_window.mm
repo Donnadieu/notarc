@@ -7014,6 +7014,15 @@ static NSString* AdBlockSiteKey(NSString* host) {
   it->second->GetHost()->SendMouseClickEvent(m, b, true, 1);
 }
 
+- (void)movePageMouseForTest:(ArcItem*)item x:(int)x y:(int)y {
+  auto it = _browsers.find(item.browserId);
+  if (it == _browsers.end()) return;
+  CefMouseEvent m;
+  m.x = x;
+  m.y = y;
+  it->second->GetHost()->SendMouseMoveEvent(m, false);
+}
+
 - (ArcItem*)hungItem { return _hungItem; }
 
 - (void)showHungSheetFor:(ArcItem*)item {
