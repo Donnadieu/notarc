@@ -8404,15 +8404,18 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   [self scheduleSave];
 }
 
-// Removes the focused pane from the split; its tab stays in the sidebar.
+// Arc's Close this Split Pane: "Closes the Split View page that's currently in focus". The page closes like any tab
+// (a Today page goes to the Archive, a pinned one unloads and stays pinned) and the pane next to it is shown.
+// Separate Page from Split View is the one that keeps the page as its own tab.
 - (IBAction)closeSplitPane:(id)sender {
   if (![_splitItems containsObject:_shown]) return;
-  NSUInteger index = [_splitItems indexOfObject:_shown];
+  ArcItem* page = _shown;
+  NSUInteger index = [_splitItems indexOfObject:page];
   NSArray<ArcItem*>* rest = [_splitItems filteredArrayUsingPredicate:
-      [NSPredicate predicateWithBlock:^BOOL(ArcItem* t, NSDictionary*) { return t != self->_shown; }]];
+      [NSPredicate predicateWithBlock:^BOOL(ArcItem* t, NSDictionary*) { return t != page; }]];
   ArcItem* next = rest[MIN(index, rest.count - 1)];
-  [self detachFromSplit:_shown keep:YES];
-  [self showItem:next];
+  [self showItem:next];  // first, so closing the page doesn't pick some other tab to show
+  [self closeSidebarTab:page];
 }
 
 - (IBAction)focusNextPane:(id)sender {

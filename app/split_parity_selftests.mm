@@ -173,11 +173,74 @@ static void RunSplitAddCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPLITCLOSE: Arc's Close this Split Pane (^Shift-) and Separate Page from Split View. Arc's own words: Close
+// "Closes the Split View page that's currently in focus"; Separate "removes the child item from its split view and opens
+// it in a separate tab". keys: the menu's Close this Split Pane is ^Shift-. closed: closing the focused pane of three
+// closes that page: it leaves the sidebar and goes to the Archive like any closed Today tab. rest: the other two stay a
+// split, one of them shown. separate: Separate Page takes the shown page out as its own Today tab, shown, and keeps the
+// other page too (a split of one is just that tab).
+static void RunSplitCloseCheck(MainWindowController* w, void (^done)(void)) {
+  for (NSString* n in @[ @"x1", @"x2", @"x3" ]) {
+    NSString* page = [NSString stringWithFormat:@"<html><head><title>Close %@</title></head><body>%@</body></html>", n, n];
+    BrowserClient::SetTestResponse([NSString stringWithFormat:@"https://close-%@.example/", n].UTF8String, page.UTF8String);
+  }
+  NSMutableArray<NSMenuItem*>* closeItems = [NSMutableArray array];
+  FindItems(NSApp.mainMenu, @selector(closeSplitPane:), closeItems);
+  NSMenuItem* close = closeItems.firstObject;
+  BOOL keys = close && [close.keyEquivalent isEqualToString:@"-"] &&
+              (close.keyEquivalentModifierMask & (NSEventModifierFlagControl | NSEventModifierFlagShift |
+                                                  NSEventModifierFlagCommand | NSEventModifierFlagOption)) ==
+                  (NSEventModifierFlagControl | NSEventModifierFlagShift);
+  [w openInNewTab:@"https://close-x1.example/p"];
+  After(1, ^{
+    [w openInSplit:@"https://close-x2.example/p" horizontal:NO];
+    After(1, ^{
+      [w openInSplit:@"https://close-x3.example/p" horizontal:NO];
+      After(1.2, ^{
+        ArcItem* x1 = [w tabWithURLPrefix:@"https://close-x1.example/"];
+        ArcItem* x2 = [w tabWithURLPrefix:@"https://close-x2.example/"];
+        ArcItem* x3 = [w tabWithURLPrefix:@"https://close-x3.example/"];
+        [w showItem:x2];
+        NSUInteger archivedBefore = [w archivedTabs].count;
+        [w closeSplitPane:close];
+        After(0.6, ^{
+          BOOL gone = ![w.currentSpace.allTabs containsObject:x2];
+          BOOL archived = [w archivedTabs].count == archivedBefore + 1 &&
+                          [[[w archivedTabs].lastObject valueForKey:@"url"] hasPrefix:@"https://close-x2.example/"];
+          BOOL closed = x2 && gone && archived;
+          ArcItem* group = [w splitGroupOfShown];
+          BOOL rest = group.isSplit && group.children.count == 2 && [group.children containsObject:x1] &&
+                      [group.children containsObject:x3] && (w.shownItem == x1 || w.shownItem == x3);
+          ArcItem* page = w.shownItem;
+          ArcItem* other = page == x1 ? x3 : x1;
+          [w separatePageFromSplit:nil];
+          After(0.6, ^{
+            NSArray* today = w.currentSpace.unpinned.children;
+            BOOL separate = w.shownItem == page && [today containsObject:page] && [today containsObject:other] &&
+                            ![w splitGroupOfShown] && [w.currentSpace.allTabs containsObject:other];
+            std::printf("SELFTEST-SPLITCLOSE keys=%d closed=%d rest=%d separate=%d\n", keys, closed, rest, separate);
+            if (!keys || !closed || !rest || !separate)
+              std::printf("SELFTEST-SPLITCLOSE-DEBUG key=%s mods=%lu gone=%d archived=%d group=%lu shown=%s\n",
+                          close.keyEquivalent.UTF8String ?: "-", (unsigned long)close.keyEquivalentModifierMask, gone,
+                          archived, (unsigned long)group.children.count, w.shownItem.url.UTF8String ?: "-");
+            std::fflush(stdout);
+            done();
+          });
+        });
+      });
+    });
+  });
+}
+
 void RunSplitParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunSplitFocusCheck(w, ^{ RunSplitAddCheck(w, done); });
+  RunSplitFocusCheck(w, ^{ RunSplitAddCheck(w, ^{ RunSplitCloseCheck(w, done); }); });
 }
 
 BOOL RunSplitParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqualToString:@"splitclose"]) {
+    After(3, ^{ RunSplitCloseCheck(window, done); });
+    return YES;
+  }
   if ([only isEqualToString:@"splitadd"]) {
     After(3, ^{ RunSplitAddCheck(window, done); });
     return YES;
