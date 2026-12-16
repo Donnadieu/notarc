@@ -5035,7 +5035,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                       [w.currentSpace.allTabs.lastObject.url hasPrefix:@"https://example.com/in-new-space"];
       [w assignSpace:made toProfile:original.profileDirectory];
       BOOL profBack = [made.profileDirectory isEqualToString:original.profileDirectory] && made.favorites == original.favorites;
-      BOOL inMenu = [w.spaceMenuTitles containsObject:@"Profile"];
+      BOOL inMenu = [w.spaceMenuTitles containsObject:@"Set Profile"];  // Arc's word
       std::printf("SELFTEST-PROFILES created=%d assigned=%d back=%d menu=%d\n", named, assigned, profBack, inMenu);
       NSUInteger idx = [w.spaces indexOfObject:made];
       [w moveSpace:made by:-1];
@@ -5051,8 +5051,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       // Arc's Space title row: shows the current Space's name (renamed above) and has the Space menu.
       BOOL header = [w.spaceHeaderText hasSuffix:@"SelfTest Renamed"];
       NSArray* menu = w.spaceMenuTitles;
-      BOOL menuOK = [menu containsObject:@"Rename Space..."] && [menu containsObject:@"Edit Theme Color..."] &&
-                    [menu containsObject:@"Delete Space..."];
+      BOOL menuOK = [menu containsObject:@"Rename Space…"] && [menu containsObject:@"Edit Theme Color…"] &&
+                    [menu containsObject:@"Delete Space"];  // Arc 1.177's words (shots/arc/16/ctx-space-title-*)
       std::printf("SELFTEST-SPACEBAR icons=%d current=%d click=%d header=%d menu=%d\n", barCount, barMarked, barClick, header,
                   menuOK);
       // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page pops.

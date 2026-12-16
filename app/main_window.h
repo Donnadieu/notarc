@@ -769,6 +769,11 @@ NSPasteboard* SelfTestPasteboard(void);
 - (IBAction)useSelectionToFind:(id)sender;
 - (IBAction)sharePage:(id)sender;
 - (IBAction)changeProfileForCurrentSpace:(id)sender;
+- (NSMenu*)spaceMenu;  // the current Space's
+- (NSMenu*)spaceMenuForSpace:(ArcSpace*)space;  // Arc's Space menu, for any Space (its switcher icon's)
+- (ArcItem*)exportSpace:(ArcSpace*)space intoFolderIn:(ArcSpace*)target;  // Export "<Space>" into Folder
+- (NSMenu*)spaceBarIconMenuForTest:(NSUInteger)index;
+
 - (IBAction)exportAllNotes:(id)sender;
 - (NSString*)exportAllNotesInto:(NSString*)parent;
 - (IBAction)newProfileForSpace:(id)sender;

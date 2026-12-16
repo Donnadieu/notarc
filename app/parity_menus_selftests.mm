@@ -1117,8 +1117,70 @@ static void RunPageMenusCheck(MainWindowController* w, void (^done)(void)) {
   MenusPollTitle(tab, @"pm|1", 16, ^(NSString*) { step(0); });
 }
 
+// SELFTEST-CTXSPACE: the Space menu, as Arc 1.177 has it from the Space's title and its switcher icon
+// (shots/arc/16/ctx-space-title-*, ctx-space-icon-*).
+//   rows: its rows, groups and words; noIcons: no row has an icon; option: Appearance shows with Option in place of
+//   Edit Theme Color…; profile/live: Set Profile ▸ lists the profiles, Live Folders ▸ has the + menu's kinds; icon: the
+//   switcher icon of another Space has that Space's menu; switches: a command from it switches to that Space first;
+//   export: Export "<Space>" into Folder ▸ <other> makes a folder of the Space (its name, icon and tabs, pinned and Today)
+//   in the other Space and the Space goes. (Delete Space and Export are grey with one Space left: not checked.)
+static void RunSpaceMenuCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://sp.example/", "<html><head><title>Sp</title></head><body>sp</body></html>");
+  ArcSpace* home = w.currentSpace;
+  ArcSpace* other = [w createSpaceNamed:@"Ctx Export"];
+  [w switchToSpace:home];
+  NSString* name = home.title ?: @"Space";
+  NSArray* rows = MenusDescribe(w.spaceMenu);
+  BOOL rowsOK = [rows isEqual:@[
+    @"Change Space Icon…", @"Rename Space…", @"Edit Theme Color…", @"Set Profile >", @"-", @"New Folder", @"Live Folders >",
+    @"-", @"Share Space…", [NSString stringWithFormat:@"Export “%@” into Folder >", name], @"-", @"Manage Spaces…", @"-",
+    @"Delete Space"
+  ]];
+  BOOL noIcons = YES;
+  for (NSMenuItem* mi in w.spaceMenu.itemArray)
+    if (mi.image && !mi.isAlternate) noIcons = NO;
+  NSMenu* sm = w.spaceMenu;
+  NSMenuItem* theme = MenusFind(sm, @"Edit Theme Color…");
+  NSInteger at = [sm indexOfItem:theme];
+  NSMenuItem* alt = at >= 0 && at + 1 < sm.numberOfItems ? [sm itemAtIndex:at + 1] : nil;
+  BOOL option = alt.isAlternate && [alt.title isEqual:@"Appearance"] && alt.submenu.numberOfItems == 3;
+  NSMenu* prof = MenusFind(sm, @"Set Profile").submenu;
+  BOOL profile = prof.numberOfItems >= (NSInteger)w.profileDirectories.count + 2;
+  NSMenu* live = MenusFind(sm, @"Live Folders").submenu;
+  BOOL liveOK = live.numberOfItems > 0 && live.numberOfItems == [w newLiveFolderMenuItem].submenu.numberOfItems;
+  // The other Space's switcher icon.
+  NSMenu* im = [w spaceBarIconMenuForTest:[w.spaces indexOfObject:other]];
+  BOOL icon = [MenusDescribe(im) containsObject:@"Export “Ctx Export” into Folder >"] && MenusDescribe(im).count == rows.count;
+  MenusRun(MenusFind(im, @"New Folder"));
+  BOOL switches = w.currentSpace == other && other.pinned.children.count + other.unpinned.children.count > 0;
+  // Export the other Space (a pinned tab, a Today tab, the folder just made) into a folder here.
+  [w openInNewTab:@"https://sp.example/today"];
+  [w openInNewTab:@"https://sp.example/pinned"];
+  ArcItem* pin = other.unpinned.children.firstObject;
+  [w moveItem:pin toParent:other.pinned index:0];
+  other.iconEmoji = @"🧪";
+  NSUInteger count = other.pinned.children.count + other.unpinned.children.count;
+  NSMenu* fromOther = [w spaceMenuForSpace:other];
+  MenusRun(MenusFind(MenusFind(fromOther, @"Export “Ctx Export” into Folder").submenu, name));
+  ArcItem* folder = nil;
+  for (ArcItem* it in home.pinned.children)
+    if (it.isFolder && [(it.displayTitle ?: it.title) isEqual:@"Ctx Export"]) folder = it;
+  BOOL exported = ![w.spaces containsObject:other] && w.currentSpace == home && folder &&
+                folder.children.count == count && [folder.iconEmoji isEqual:@"🧪"] && [folder.children containsObject:pin];
+  std::printf("SELFTEST-CTXSPACE rows=%d noIcons=%d option=%d profile=%d live=%d icon=%d switches=%d export=%d "
+              "spaces=%lu\n", rowsOK, noIcons, option, profile, liveOK, icon, switches, exported, (unsigned long)w.spaces.count);
+  if (!rowsOK || !icon || !exported)
+    std::printf("SELFTEST-CTXSPACE-DEBUG rows=[%s] icon=[%s] folder=%s kids=%lu/%lu\n", [rows componentsJoinedByString:@","].UTF8String,
+                [MenusDescribe(im) componentsJoinedByString:@","].UTF8String, (folder.displayTitle ?: folder.title).UTF8String,
+                (unsigned long)folder.children.count, (unsigned long)count);
+  std::fflush(stdout);
+  if (folder) [w deleteSidebarItem:folder];
+  BrowserClient::SetTestResponse("https://sp.example/", "");
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, done); }); }); }); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, done); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -1134,6 +1196,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
   if ([only isEqualToString:@"ctxsidebar"]) run = RunSidebarMenusCheck;
   if ([only isEqualToString:@"ctxpage"]) run = RunPageMenusCheck;
+  if ([only isEqualToString:@"ctxspace"]) run = RunSpaceMenuCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
