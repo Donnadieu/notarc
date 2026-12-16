@@ -272,12 +272,26 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                                     if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
                                       debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
                                     // The dark logo (the header in dark mode): NotArc's marigold mark, as Arc shows its own.
-                                    LoadAndWait(w, x, @"chrome://resources/images/chrome_logo_dark.svg", ^{
+                                    // Read as the page does: the header's own <source> for dark mode, fetched in History.
+                                    LoadAndWait(w, x, @"chrome://history/", ^{
                                       RunPageJS(w, x, @"gd",
-                                          @"const s = document.documentElement.outerHTML;"
-                                          @" done((s.includes('M10 22h40') ? 'mark' : 'other') + ':' + (s.includes('#FFC24B') ? 'marigold' : 'no'));",
+                                          @"until(() => all(document, 'cr-toolbar').length, 4000, () => {"
+                                          @" const tb = all(document, 'cr-toolbar')[0];"
+                                          @" const src = tb && tb.shadowRoot.querySelector('picture source');"
+                                          @" if (!src) return done('nosource:-');"
+                                          @" const u = new URL(src.getAttribute('srcset'), location.href).href;"
+                                          @" const img = new Image(); img.crossOrigin = 'anonymous';"
+                                          @" img.onerror = () => done('loadfail:' + u);"
+                                          @" img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 48;"
+                                          @"  const g = c.getContext('2d'); g.drawImage(img, 0, 0, 48, 48); let d;"
+                                          @"  try { d = g.getImageData(0, 0, 48, 48).data; } catch (e) { return done('tainted:' + u); }"
+                                          @"  let ink = 0, gold = 0;"
+                                          @"  for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 200) continue; ink++;"
+                                          @"   if (Math.abs(d[i] - 0xFF) < 30 && Math.abs(d[i + 1] - 0xC2) < 30 && Math.abs(d[i + 2] - 0x4B) < 40) gold++; }"
+                                          @"  done((ink > 20 && gold * 10 > ink * 9 ? 'mark:marigold' : 'other:' + gold + '/' + ink) + ':' + u); };"
+                                          @" img.src = u; });",
                                           ^(NSString* gd) {
-                                        r[@"darkMark"] = @([gd isEqualToString:@"mark:marigold"]);
+                                        r[@"darkMark"] = @([gd hasPrefix:@"mark:marigold:"]);
                                         if (![r[@"darkMark"] boolValue]) debug([@"darkLogo " stringByAppendingString:gd]);
                                         finish();
                                       });

@@ -9,6 +9,7 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include "app/notarc_dark_mark.h"
 #include "include/cef_pack_resources.h"
 #include "include/cef_pack_strings.h"
 #include "include/cef_resource_bundle.h"
@@ -30,13 +31,6 @@ bool NotArcLocalizedString(int string_id, std::string* out) {
 // both show Chromium's white logo (resources/images/chrome_logo_dark.svg, the same file in Arc).
 static const int kProductLogo32 = 14305;
 
-// Chromium's dark logo (resources/images/chrome_logo_dark.svg, IDR_WEBUI_IMAGES_CHROME_LOGO_DARK_SVG): the header logo
-// of Chromium's pages in dark mode, where Arc shows its own mark. NotArc's mark for dark grounds (assets/brand/
-// notarc-mark.svg, marigold) at the same 24 px.
-static const char kDarkMarkSVG[] =
-    "<svg width=\"24\" height=\"24\" viewBox=\"0 0 64 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">"
-    "<path d=\"M10 22h40a4 4 0 0 1 4 4v18\" stroke=\"#FFC24B\" stroke-width=\"10\" stroke-linecap=\"round\""
-    " stroke-linejoin=\"round\"/></svg>";
 
 // NotArc's mark for light grounds (assets/brand/notarc-mark-indigo.svg: "M10 22h40a4 4 0 0 1 4 4v18" on a 64 grid,
 // stroke 10, round caps and joins, #120C39) as a PNG `px` pixels square.
@@ -77,9 +71,9 @@ static std::vector<uint8_t> MarkPNG(int px) {
 }
 
 bool NotArcDataResource(int resource_id, float scale, const void** data, size_t* size) {
-  if (resource_id == IDR_WEBUI_IMAGES_CHROME_LOGO_DARK_SVG) {
-    *data = kDarkMarkSVG;
-    *size = sizeof(kDarkMarkSVG) - 1;
+  if (resource_id == kNotArcDarkLogoResource) {
+    *data = kNotArcDarkMarkSVG;
+    *size = sizeof(kNotArcDarkMarkSVG) - 1;
     return true;
   }
   if (resource_id != kProductLogo32) return false;
