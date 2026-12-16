@@ -1177,6 +1177,11 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                   });
                   [w summarizeItem:t done:^(NSString* s2, BOOL ai4) {
                     BOOL summaryAI = ai4 && [s2 isEqualToString:@"• Point one\n• Point two"] && [w.maxPanelAnswer isEqualToString:s2];
+                    if (!summaryAI)
+                      std::printf("SELFTEST-MAX-DEBUG summary ai=%d model=%s s2=[%s] panel=[%s] shown=%d\n", ai4, MaxModelAvailability().UTF8String,
+                                  [s2 stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String ?: "nil",
+                                  [w.maxPanelAnswer stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String ?: "nil",
+                                  w.shownItem == t);
                     [w hideMaxPanels];
                     [self runMaxPreviewAndTidyTest:t
                                            results:[NSString stringWithFormat:
