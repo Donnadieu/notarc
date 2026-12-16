@@ -226,11 +226,14 @@ static NSColor* gCommandPillColor;
 // blur of what's behind under a neutral tint (dark ~#1A181B at 80%, light near-white at 92%), measured from Omar's
 // Arc 1.169 screenshot and Arc's own new-tab video, so the Space's colour shows through; 10 pt corners, a brighter
 // hairline in dark mode. Other cards (find bar, capture card) keep the opaque look.
-static const CGFloat kCommandCardRadius = 10;
+// Arc 1.177 (shots/arc/7/bar-*, at 1x): 12 pt corners; the card reads #f8f9f9-ish / #191a1a-ish over the page; a dark
+// hairline round it (dark mode: black, with a faint light hairline just inside).
+static const CGFloat kCommandCardRadius = 12;
 static char kSiteExtensionKey;  // site control center: the extension behind a row's pin button or click
 @interface CommandBarCardView : NSView
 @property(nonatomic, readonly) NSVisualEffectView* blur;
 @property(nonatomic, readonly) NSView* tint;
+@property(nonatomic, readonly) NSView* innerEdge;  // dark mode's light hairline just inside the black one
 @end
 @implementation CommandBarCardView
 - (instancetype)initWithFrame:(NSRect)f {
@@ -246,6 +249,10 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
     _tint.wantsLayer = YES;
     _tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self addSubview:_tint];
+    _innerEdge = [[NSView alloc] initWithFrame:NSInsetRect(self.bounds, 1, 1)];
+    _innerEdge.wantsLayer = YES;
+    _innerEdge.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_innerEdge];
   }
   return self;
 }
@@ -255,8 +262,9 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
          NSAppearanceNameDarkAqua;
 }
 - (NSColor*)tintColor {
-  return self.isDark ? [NSColor colorWithSRGBRed:0.102 green:0.094 blue:0.106 alpha:0.80]
-                     : [NSColor colorWithSRGBRed:0.988 green:0.984 blue:0.984 alpha:0.92];
+  // Over Arc's page (#eee / #222) these read 248-249 / 23-24, as Arc 1.177's card does.
+  return self.isDark ? [NSColor colorWithSRGBRed:0.082 green:0.086 blue:0.086 alpha:0.86]
+                     : [NSColor colorWithSRGBRed:0.980 green:0.984 blue:0.984 alpha:0.94];
 }
 - (void)updateLayer {
   BOOL dark = self.isDark;
@@ -264,8 +272,13 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
   self.layer.masksToBounds = YES;
   self.layer.backgroundColor = NSColor.clearColor.CGColor;
   self.layer.borderWidth = 1;
-  self.layer.borderColor = (dark ? [NSColor colorWithWhite:1 alpha:0.20] : [NSColor colorWithWhite:0 alpha:0.08]).CGColor;
+  self.layer.borderColor = (dark ? [NSColor colorWithWhite:0 alpha:0.85] : [NSColor colorWithWhite:0 alpha:0.22]).CGColor;
   _tint.layer.backgroundColor = self.tintColor.CGColor;
+  _innerEdge.frame = NSInsetRect(self.bounds, 1, 1);
+  _innerEdge.hidden = !dark;
+  _innerEdge.layer.cornerRadius = kCommandCardRadius - 1;
+  _innerEdge.layer.borderWidth = 1;
+  _innerEdge.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.18].CGColor;
 }
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
@@ -12704,9 +12717,9 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   CGFloat footH = _commandInfoFooter.hidden ? 0 : kCommandInfoFooterHeight;
   CGFloat h = 64 + listH + footH;
   NSRect f = self.window.frame;
-  // Arc (measured from its own videos): about two thirds of the window wide, top a quarter of the way down.
-  CGFloat W = round(MIN(780, MAX(480, f.size.width * 0.65)));
-  CGFloat top = NSMaxY(f) - MAX(80, round(f.size.height * 0.26));
+  // Arc 1.177 (shots/arc/7/bar-*): in a 1280x876 window the card is 764 pt wide, centred, its top 270 pt down.
+  CGFloat W = round(MIN(764, MAX(480, f.size.width * 764.0 / 1280)));
+  CGFloat top = NSMaxY(f) - MAX(80, round(f.size.height * 270.0 / 876));
   if (top - h < NSMinY(f) + 20) top = MIN(NSMaxY(f) - 60, NSMinY(f) + 20 + h);
   CGFloat left = round(NSMidX(f) - W / 2);
   // Arc: Cmd+L (and clicking the address) opens the bar in place, its top-left on the address pill's, reaching
@@ -13041,7 +13054,10 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
   NSColor* sc = [self commandSpaceColor];
   BOOL dark = IsDark(root);
   NSColor* tint = sc ?: (dark ? ColorFromHex(@"#120C39") : [NSColor colorWithWhite:0.9 alpha:1]);
-  _commandScrim.layer.backgroundColor = [tint colorWithAlphaComponent:dark ? 0.55 : 0.5].CGColor;
+  (void)tint;
+  // Arc 1.177 doesn't dim the window behind the bar (shots/arc/7: example.org's own #eee / #222 show unchanged); the
+  // clear view stays so a click outside still closes it.
+  _commandScrim.layer.backgroundColor = NSColor.clearColor.CGColor;
   _commandScrim.frame = root.bounds;
   if (_commandScrim.superview != root) [root addSubview:_commandScrim positioned:NSWindowAbove relativeTo:nil];
   _commandScrim.hidden = NO;

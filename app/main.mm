@@ -6548,8 +6548,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           std::printf("SELFTEST-ADDRBAR compact=%d pageFirst=%d insideKeeps=%d outsideCloses=%d escCloses=%d focusCloses=%d bigForNewTab=%d\n",
                       compact, pageFirst, insideKeeps, outsideCloses, escCloses, focusCloses, bigForNewTab);
           if (!compact || !bigForNewTab) std::printf("SELFTEST-ADDRBAR-DEBUG compact: %s | big: %s\n", geo.UTF8String, big.UTF8String);
-          // Omar, Nov 11 (V71): Arc's command bar card is see-through (the Space's colour shows through) with 10 pt corners.
-          BOOL radius = [big containsString:@" radius=10 "], seeThrough = [big containsString:@" translucent=1"];
+          // Omar, Nov 11 (V71): Arc's command bar card is see-through (the Space's colour shows through); Arc 1.177's
+          // corners are 12 pt (SELFTEST-CMDLOOK).
+          BOOL radius = [big containsString:@" radius=12 "], seeThrough = [big containsString:@" translucent=1"];
           std::printf("SELFTEST-NEWTABLOOK radius=%d translucent=%d\n", radius, seeThrough);
         }
         {  // Visual parity V30/V31: empty bar shows recent tabs and actions; a site's name + Tab starts Site Search

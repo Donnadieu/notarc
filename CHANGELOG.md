@@ -42,6 +42,9 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Close this Split Pane (^Shift-) closes the focused page, as in Arc ("Closes the Split View page that's currently in
   focus"): a Today page goes to the Archive, a pinned one unloads. It used to keep the page as its own tab, which is
   what Separate Page from Split View does. New check: SPLITCLOSE.
+- Command bar card as in Arc 1.177: 764 pt wide in a 1280 pt window (in proportion when narrower), its top 31% of the
+  way down, 12 pt corners, Arc's card colours and dark hairline (with a faint light one inside in dark mode), and the
+  window behind is no longer dimmed (Arc doesn't); a click outside still closes it (SELFTEST-CMDLOOK).
 - Command bar results as in Arc 1.177: a strong match (an open tab whose address starts with what you typed, or an
   action like Add Split View) comes first and selected, then what you typed, then tabs, Spaces and actions, then
   history, with the engine's suggestions last; five rows at most; actions that can't run right now are left out.

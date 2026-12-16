@@ -493,15 +493,75 @@ static void RunCommandSearchCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-CMDLOOK: Arc 1.177's card (shots/arc/7/bar-*, a 1280x876 window, measured at 1x). place: 764 pt wide,
+// centred, its top 270 pt below the window's top. radius: 12 pt corners. fill: light #f8f9f9-ish / dark #191a1a-ish
+// over the blur (the page under it is #eeeeee / #222222 in Arc's shots and the card reads 247-249 / 23-26). edge: a
+// dark hairline round the card (light: black ~20%; dark: black, with a faint light hairline inside it). noDim: Arc
+// doesn't dim the window behind the bar (example.org's own #eee / #222 show unchanged), yet a click outside still
+// closes it (the clear catcher stays).
+static void RunCommandLookCheck(MainWindowController* w, void (^done)(void)) {
+  NSRect was = w.window.frame;
+  NSScreen* screen = w.window.screen ?: NSScreen.mainScreen;
+  NSRect vf = screen.visibleFrame;
+  [w.window setFrame:NSMakeRect(NSMinX(vf), NSMaxY(vf) - 876, 1280, 876) display:YES];
+  After(0.6, ^{
+    [w showCommandBarForNewTab:YES];
+    After(0.6, ^{
+      NSWindow* bar = [w commandBarWindow];
+      NSRect wf = w.window.frame, bf = bar.frame;
+      CGFloat left = NSMinX(bf) - NSMinX(wf), top = NSMaxY(wf) - NSMaxY(bf);
+      BOOL place = fabs(NSWidth(bf) - 764) <= 1 && fabs(left - 258) <= 1 && fabs(top - 270) <= 2;
+      NSView* card = bar.contentView.subviews.firstObject;
+      [card updateLayer];
+      BOOL radius = fabs(card.layer.cornerRadius - 12) < 0.5;
+      __block BOOL fill = NO, edge = NO;
+      NSColor* tint = [card valueForKey:@"tintColor"];
+      NSString* tintDesc = tint.description;
+      for (NSString* name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+        card.appearance = [NSAppearance appearanceNamed:name];
+        [card updateLayer];
+        BOOL dark = [name isEqual:NSAppearanceNameDarkAqua];
+        NSColor* t = [[card valueForKey:@"tintColor"] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        CGFloat page = dark ? 0x22 / 255.0 : 0xee / 255.0;
+        CGFloat seen = t.redComponent * t.alphaComponent + page * (1 - t.alphaComponent);  // over Arc's page
+        BOOL f = dark ? (seen >= 21 / 255.0 && seen <= 27 / 255.0) : (seen >= 246 / 255.0 && seen <= 250 / 255.0);
+        NSColor* b = [[NSColor colorWithCGColor:card.layer.borderColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        BOOL e = dark ? (b.redComponent < 0.1 && b.alphaComponent >= 0.5 && [card respondsToSelector:NSSelectorFromString(@"innerEdge")] && [card valueForKey:@"innerEdge"] != nil)
+                      : (b.redComponent < 0.1 && b.alphaComponent >= 0.15 && b.alphaComponent <= 0.3);
+        fill = dark ? fill && f : f;
+        edge = dark ? edge && e : e;
+      }
+      card.appearance = nil;
+      [card updateLayer];
+      NSView* scrim = [w valueForKey:@"_commandScrim"];
+      NSColor* sc = scrim.layer.backgroundColor ? [NSColor colorWithCGColor:scrim.layer.backgroundColor] : nil;
+      BOOL noDim = scrim && !scrim.hidden && scrim.superview && (!sc || sc.alphaComponent < 0.01);
+      [w hideCommandBar];
+      [w.window setFrame:was display:YES];
+      std::printf("SELFTEST-CMDLOOK place=%d radius=%d fill=%d edge=%d noDim=%d\n", place, radius, fill, edge, noDim);
+      if (!place || !radius || !fill || !edge || !noDim)
+        std::printf("SELFTEST-CMDLOOK-DEBUG bar=%s win=%s left=%.1f top=%.1f radius=%.1f tint=%s scrimAlpha=%.2f\n",
+                    NSStringFromRect(bf).UTF8String, NSStringFromRect(wf).UTF8String, left, top, card.layer.cornerRadius,
+                    tintDesc.UTF8String, sc ? sc.alphaComponent : -1);
+      std::fflush(stdout);
+      done();
+    });
+  });
+}
+
 void RunCommandBarParityChecks(MainWindowController* w, void (^done)(void)) {
   RunCommandBarChecks(w, ^{
     RunCommandFieldCheck(w, ^{
-      RunCommandOrderCheck(w, ^{ RunCommandRowsCheck(w, ^{ RunCommandSearchCheck(w, done); }); });
+      RunCommandOrderCheck(w, ^{ RunCommandRowsCheck(w, ^{ RunCommandSearchCheck(w, ^{ RunCommandLookCheck(w, done); }); }); });
     });
   });
 }
 
 BOOL RunCommandBarParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqualToString:@"cmdlook"]) {
+    After(3, ^{ RunCommandLookCheck(window, done); });
+    return YES;
+  }
   if ([only isEqualToString:@"cmdsearch"]) {
     After(3, ^{ RunCommandSearchCheck(window, done); });
     return YES;
