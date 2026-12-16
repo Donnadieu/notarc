@@ -856,7 +856,12 @@ static const NSTimeInterval kSpaceSpringDelay = 0.5;
   for (NSUInteger i = 0; i < n; ++i) {
     NSButton* b = order[i];
     BOOL current = [b.identifier isEqualToString:@"current"];
-    if (b.image)
+    NSString* symbol = [b.cell.representedObject isKindOfClass:NSString.class] ? b.cell.representedObject : nil;
+    NSImage* symImage = symbol ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : nil;
+    if (symImage)
+      b.image = [symImage imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:round(12 * scale)
+                                                                                                      weight:NSFontWeightMedium]];
+    else if (b.image)
       b.image = SpaceDotImage(round(kSpaceDotPoint * scale * 2) / 2);
     else
       b.font = [NSFont systemFontOfSize:round((current ? 15 : 13) * scale)];
@@ -1562,6 +1567,153 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @end
 
 // Arc's Space title row: just the name; the "..." button appears on hover; right-click opens the Space menu.
+// Arc's Space icon picker (shots/arc/4/icon-picker-*): a popover under the Space's icon with "Emoji" and "Icon" (the
+// chosen one a blue capsule) and a trash button that removes the icon, over a 6-column grid of 31 pt cells. Arc's Icon
+// glyphs are its own; these are the closest SF Symbols, in Arc's order. Picking sets the icon at once.
+static NSImage* EmojiImage(NSString* emoji, CGFloat size);
+NSArray<NSString*>* ArcSpaceIconSymbols(void) {
+  static NSArray<NSString*>* list;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableArray* ok = [NSMutableArray array];
+    for (NSString* n in @[
+           @"heart.fill", @"flag.fill", @"bolt.fill", @"triangle.fill", @"asterisk", @"bell.fill",
+           @"square.grid.2x2.fill", @"circle.grid.3x3.fill", @"square.stack.3d.up.fill", @"cylinder.split.1x2.fill",
+           @"tray.fill", @"square.on.square.fill", @"calendar", @"envelope.fill", @"checkmark.square.fill", @"doc.fill",
+           @"book.fill", @"bubble.left.fill", @"wrench.and.screwdriver.fill", @"square.fill", @"oval.portrait.fill",
+           @"circle.fill", @"moon.fill", @"sun.max.fill", @"cloud.fill", @"pawprint.fill", @"basket.fill", @"gift.fill",
+           @"bed.double.fill", @"fork.knife", @"music.note", @"paintpalette.fill", @"video.fill", @"bandage.fill",
+           @"chevron.left.forwardslash.chevron.right", @"basketball.fill", @"ladybug.fill", @"leaf.fill",
+           @"gamecontroller.fill", @"printer.fill", @"hand.thumbsup.fill", @"tram.fill", @"globe.americas.fill",
+           @"star.fill", @"house.fill", @"briefcase.fill", @"cart.fill", @"graduationcap.fill", @"airplane",
+           @"car.fill", @"camera.fill", @"figure.run", @"dumbbell.fill", @"lightbulb.fill"
+         ])
+      if ([NSImage imageWithSystemSymbolName:n accessibilityDescription:nil]) [ok addObject:n];
+    list = ok;
+  });
+  return list;
+}
+static NSArray<NSString*>* ArcSpaceIconEmoji(void) {
+  return [@"😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😎 🤓 🧐 🤩 🥳 😏 😴 🤯 🤠 🥸 😈 👻 💀 👽 🤖 🎃 "
+          @"👋 👍 👏 🙌 💪 🧠 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💯 ✨ 🔥 ⭐️ 🌈 ☀️ 🌙 ☁️ ⚡️ ❄️ 🌊 "
+          @"🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦉 🦋 🐝 🐢 🐙 🐠 🐬 🐳 🌵 🌲 🌴 🌱 🍀 🌸 🌻 🍄 "
+          @"🍎 🍊 🍋 🍉 🍇 🍓 🍒 🥑 🥕 🌽 🍞 🧀 🍕 🍔 🌮 🍜 🍣 🍩 🍪 🎂 ☕️ 🍵 🍺 🍷 "
+          @"⚽️ 🏀 🏈 ⚾️ 🎾 🏐 🏓 🎯 🎮 🎲 🧩 🎨 🎬 🎤 🎧 🎸 🎹 🏆 🥇 "
+          @"🚀 ✈️ 🚗 🚲 ⛵️ 🏠 🏢 🏝 ⛰ 🗺 🧭 "
+          @"💻 🖥 📱 ⌨️ 📷 💡 📚 📖 ✏️ 📝 📌 📎 🔒 🔑 🛠 🔧 🧪 🔬 💊 💰 💳 🛒 🎁 📦 📅 📈 💼 "
+          @"✅ ❌ ❓ ❗️ 💬 🔔 🎵 ♻️ 🏁 🚩" componentsSeparatedByString:@" "];
+}
+
+@interface SpaceIconGridView : NSView  // flipped: rows from the top
+@end
+@implementation SpaceIconGridView
+- (BOOL)isFlipped { return YES; }
+@end
+
+@interface SpaceIconPicker : NSViewController
+@property(nonatomic, weak) MainWindowController* owner;
+@property(nonatomic, strong) ArcSpace* space;
+@property(nonatomic) BOOL emojiTab;
+@property(nonatomic, strong) NSButton* emojiButton;
+@property(nonatomic, strong) NSButton* iconButton;
+@property(nonatomic, strong) NSButton* trashButton;
+@property(nonatomic, strong) NSScrollView* scroll;
+@property(nonatomic, strong) NSArray<NSButton*>* cells;
+- (void)showTab:(BOOL)emoji;
+@end
+@implementation SpaceIconPicker
+static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIconPad = 9;
+- (void)loadView {
+  NSView* v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kIconPickerW, kIconPickerH)];
+  CGFloat top = kIconPickerH - 8 - 26;
+  self.emojiButton = [self tabButton:@"Emoji" x:kIconPad y:top action:@selector(emojiTabClicked:)];
+  self.iconButton = [self tabButton:@"Icon" x:NSMaxX(self.emojiButton.frame) + 4 y:top action:@selector(iconTabClicked:)];
+  NSButton* trash = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:@"Remove Icon"]
+                                       target:self action:@selector(trashClicked:)];
+  trash.bordered = NO;
+  trash.toolTip = @"Remove Icon";
+  trash.contentTintColor = NSColor.labelColor;
+  trash.frame = NSMakeRect(NSMaxX(self.iconButton.frame) + 6, top, 26, 26);
+  self.trashButton = trash;
+  for (NSView* b in @[ self.emojiButton, self.iconButton, trash ]) [v addSubview:b];
+  NSScrollView* sc = [[NSScrollView alloc] initWithFrame:NSMakeRect(kIconPad - 2, 6, kIconPickerW - 2 * kIconPad + 4, top - 12)];
+  sc.drawsBackground = NO;
+  sc.hasVerticalScroller = YES;
+  sc.autohidesScrollers = YES;
+  sc.scrollerStyle = NSScrollerStyleOverlay;
+  self.scroll = sc;
+  [v addSubview:sc];
+  self.view = v;
+  [self showTab:self.emojiTab];
+}
+- (NSButton*)tabButton:(NSString*)title x:(CGFloat)x y:(CGFloat)y action:(SEL)action {
+  NSButton* b = [NSButton buttonWithTitle:title target:self action:action];
+  b.bordered = NO;
+  b.wantsLayer = YES;
+  b.layer.cornerRadius = 8;
+  b.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+  CGFloat w = ceil([title sizeWithAttributes:@{NSFontAttributeName : b.font}].width) + 24;
+  b.frame = NSMakeRect(x, y, w, 26);
+  return b;
+}
+- (void)styleTab:(NSButton*)b on:(BOOL)on {
+  // Arc: the chosen tab a blue capsule, the other on a faint grey one.
+  BOOL dark = [b.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  b.layer.backgroundColor = on ? NSColor.controlAccentColor.CGColor : [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.10 : 0.05].CGColor;
+  b.attributedTitle = [[NSAttributedString alloc]
+      initWithString:b.title
+          attributes:@{
+            NSFontAttributeName : [NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName : on ? NSColor.whiteColor : NSColor.labelColor
+          }];
+}
+- (void)showTab:(BOOL)emoji {
+  self.emojiTab = emoji;
+  [self styleTab:self.emojiButton on:emoji];
+  [self styleTab:self.iconButton on:!emoji];
+  NSArray<NSString*>* items = emoji ? ArcSpaceIconEmoji() : ArcSpaceIconSymbols();
+  NSUInteger cols = 6, rows = (items.count + cols - 1) / cols;
+  CGFloat W = NSWidth(self.scroll.frame) - 4;
+  CGFloat gap = (W - cols * kIconCell) / (cols - 1);
+  SpaceIconGridView* grid = [[SpaceIconGridView alloc] initWithFrame:NSMakeRect(0, 0, W, rows * (kIconCell + 1))];
+  NSMutableArray* cells = [NSMutableArray array];
+  for (NSUInteger i = 0; i < items.count; ++i) {
+    NSButton* b;
+    if (emoji) {
+      b = [NSButton buttonWithTitle:items[i] target:self action:@selector(cellClicked:)];
+      b.font = [NSFont systemFontOfSize:17];
+    } else {
+      NSImageSymbolConfiguration* cfg = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+      NSImage* img = [[NSImage imageWithSystemSymbolName:items[i] accessibilityDescription:items[i]] imageWithSymbolConfiguration:cfg];
+      b = [NSButton buttonWithImage:img target:self action:@selector(cellClicked:)];
+      b.contentTintColor = NSColor.secondaryLabelColor;
+      b.imagePosition = NSImageOnly;
+    }
+    b.bordered = NO;
+    b.identifier = items[i];
+    b.toolTip = emoji ? nil : items[i];
+    b.frame = NSMakeRect(round((i % cols) * (kIconCell + gap)), (i / cols) * (kIconCell + 1), kIconCell, kIconCell);
+    [grid addSubview:b];
+    [cells addObject:b];
+  }
+  self.cells = cells;
+  self.scroll.documentView = grid;
+}
+- (void)emojiTabClicked:(id)sender { [self showTab:YES]; }
+- (void)iconTabClicked:(id)sender { [self showTab:NO]; }
+- (void)cellClicked:(NSButton*)b {
+  if (self.emojiTab)
+    [self.owner setIcon:b.identifier forSpace:self.space];
+  else
+    [self.owner setIconSymbol:b.identifier forSpace:self.space];
+}
+- (void)trashClicked:(id)sender {
+  [self.owner setIcon:nil forSpace:self.space];
+  [self.owner setIconSymbol:nil forSpace:self.space];
+}
+@end
+
 // The Space title while it's being renamed in place (Arc): Return or clicking away keeps the name, Escape puts the
 // old one back.
 @interface SpaceTitleEditor : NSObject <NSTextFieldDelegate>
@@ -1583,8 +1735,14 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 @end
 
+// Arc's Space title row (shots/arc/4/space-header-hover-*): at rest only the name, at the row's start; on hover the
+// row tints (rounded 8), a chevron fades in at its start, the name slides right past it and "…" shows at the end.
 @interface SpaceHeaderView : NSView
 @property(nonatomic, weak) NSView* reveal;
+@property(nonatomic, weak) NSButton* chevron;
+@property(nonatomic, weak) NSView* title;
+@property(nonatomic, readonly) CALayer* tintLayer;
+@property(nonatomic) CGFloat restX, hoverX;
 @property(nonatomic, copy) NSMenu* (^menuProvider)(void);
 @end
 @implementation SpaceHeaderView
@@ -1596,8 +1754,53 @@ NSString* MediaBarTitle(NSString* pageTitle) {
                                                              NSTrackingInVisibleRect
                                                        owner:self userInfo:nil]];
 }
-- (void)mouseEntered:(NSEvent*)e { self.reveal.alphaValue = 1; }
-- (void)mouseExited:(NSEvent*)e { self.reveal.alphaValue = 0; }
+- (CALayer*)tintLayer {
+  if (!self.layer) self.wantsLayer = YES;
+  CALayer* t = self.layer.sublayers.firstObject;
+  if (![t.name isEqual:@"spaceHeaderTint"]) {
+    t = [CALayer layer];
+    t.name = @"spaceHeaderTint";
+    t.cornerRadius = 8;
+    t.opacity = 0;
+    [self.layer insertSublayer:t atIndex:0];
+  }
+  return t;
+}
+- (void)layout {
+  [super layout];
+  self.tintLayer.frame = NSInsetRect(self.bounds, 0, 1);
+}
+- (void)updateLayer {
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  self.tintLayer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.10 : 0.05].CGColor;
+}
+- (BOOL)wantsUpdateLayer { return YES; }
+- (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
+- (void)setHovered:(BOOL)on {
+  if (self.window && [self.window.firstResponder isKindOfClass:NSTextView.class] &&
+      [(NSView*)self.window.firstResponder isDescendantOf:self])
+    on = NO;  // renaming in place: Arc's own tint and Done, no hover look
+  [self updateLayer];
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15];
+  self.tintLayer.opacity = on ? 1 : 0;
+  [CATransaction commit];
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* c) {
+    c.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15;
+    self.reveal.animator.alphaValue = on ? 1 : 0;
+    self.chevron.animator.alphaValue = on ? 1 : 0;
+    if (self.title) {
+      NSRect f = self.title.frame;
+      CGFloat right = NSMaxX(f);
+      f.origin.x = on ? self.hoverX : self.restX;
+      f.size.width = right - f.origin.x;
+      self.title.animator.frame = f;
+    }
+  }];
+}
+- (void)mouseEntered:(NSEvent*)e { [self setHovered:YES]; }
+- (void)mouseExited:(NSEvent*)e { [self setHovered:NO]; }
 - (NSMenu*)menuForEvent:(NSEvent*)e { return self.menuProvider ? self.menuProvider() : nil; }
 @end
 
@@ -2627,6 +2830,7 @@ static char kSpaceIconFillerKey;
   NSTextField* _spaceHeaderTitle;
   SpaceTitleEditor* _spaceTitleEditor;  // while the Space is renamed in place
   NSButton* _spaceTitleDone;            // Arc's "Done" at the right of the title row while renaming
+  NSPopover* _spaceIconPopover;         // Arc's Emoji / Icon picker
   NSString* _lastSpaceSlide;   // tests: "left" / "right" / "none"
   NSString* _lastSidebarMotion;  // tests (V66)
   NSUInteger _liftedDrags;
@@ -2826,7 +3030,7 @@ static char kSpaceIconFillerKey;
     return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
   }];
   _spaceHeaderTitle.lineBreakMode = NSLineBreakByTruncatingTail;
-  _spaceHeaderTitle.frame = NSMakeRect(7, 8, _spaceHeader.bounds.size.width - 44, 18);
+  _spaceHeaderTitle.frame = NSMakeRect(9, 8, _spaceHeader.bounds.size.width - 44, 18);
   [_spaceHeader addSubview:_spaceHeaderTitle];
   NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"Space menu"]
                                       target:self action:@selector(showSpaceMenu:)];
@@ -2837,6 +3041,19 @@ static char kSpaceIconFillerKey;
   more.alphaValue = 0;
   [_spaceHeader addSubview:more];
   header.reveal = more;
+  // Arc: chevron centred 17 pt in, the name at 37 pt on hover (9 pt at rest), "…" centred 14 pt from the end.
+  NSButton* chev = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil]
+                                      target:self action:@selector(togglePinnedSection:)];
+  chev.bordered = NO;
+  chev.contentTintColor = NSColor.secondaryLabelColor;
+  chev.frame = NSMakeRect(17 - 9, 8, 18, 18);
+  chev.alphaValue = 0;
+  [_spaceHeader addSubview:chev];
+  header.chevron = chev;
+  header.title = _spaceHeaderTitle;
+  header.restX = NSMinX(_spaceHeaderTitle.frame);
+  header.hoverX = 37;
+  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 14 - 13, 4, 26, 26);
   header.menuProvider = ^NSMenu*{ return [weakOwner spaceMenu]; };
   NSClickGestureRecognizer* rename = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(renameCurrentSpace:)];
   rename.numberOfClicksRequired = 2;  // double-click the name to rename, as in Arc
@@ -3201,8 +3418,10 @@ static char kSpaceIconFillerKey;
   [_outline reloadData];
   [self updateFavoritesGrid];
   if (!_space) return;
-  [_outline expandItem:_space.pinned];
+  if (_space.pinnedCollapsed) [_outline collapseItem:_space.pinned];
+  else [_outline expandItem:_space.pinned];
   [_outline expandItem:_space.unpinned];
+  [self updateSpaceHeaderChevron];
 }
 
 - (void)spaceChanged:(id)sender {
@@ -9922,9 +10141,17 @@ static ArcItem* NewSection(NSString* title) {
   for (ArcSpace* sp in _spaces) {
     BOOL current = sp == _space;
     NSButton* b;
+    NSImage* sym = sp.iconSymbol.length ? [NSImage imageWithSystemSymbolName:sp.iconSymbol accessibilityDescription:sp.title] : nil;
     if (sp.iconEmoji.length) {
       b = [SpaceDotButton buttonWithTitle:sp.iconEmoji target:self action:@selector(spaceIconClicked:)];
       b.alphaValue = current ? 1 : 0.55;
+    } else if (sym) {  // Arc's Icon in the switcher, as dim or bright as a dot
+      b = [SpaceDotButton buttonWithImage:[sym imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:12
+                                                                                                       weight:NSFontWeightMedium]]
+                                   target:self action:@selector(spaceIconClicked:)];
+      b.contentTintColor = SpaceDotColor(current);
+      b.imagePosition = NSImageOnly;
+      b.cell.representedObject = sp.iconSymbol;  // SpaceDotsView sizes it as a symbol, not a dot
     } else {
       // Arc: filled 8 pt dots for every Space; the current one is brighter.
       b = [SpaceDotButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:sp.title]
@@ -10190,6 +10417,17 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 - (void)updateSpaceHeader {
   NSString* name = _space.title ?: @"Space";
   _spaceHeaderTitle.stringValue = _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, name] : name;
+  NSImage* sym = _space.iconSymbol.length ? [NSImage imageWithSystemSymbolName:_space.iconSymbol accessibilityDescription:nil] : nil;
+  if (sym) {  // Arc's Icon: the glyph in the title's colour, then the name
+    NSImageSymbolConfiguration* cfg = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightSemibold];
+    NSTextAttachment* att = [NSTextAttachment new];
+    att.image = [sym imageWithSymbolConfiguration:cfg];
+    NSMutableAttributedString* s = [[NSAttributedString attributedStringWithAttachment:att] mutableCopy];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:name]]];
+    [s addAttributes:@{NSFontAttributeName : _spaceHeaderTitle.font, NSForegroundColorAttributeName : _spaceHeaderTitle.textColor}
+               range:NSMakeRange(0, s.length)];
+    _spaceHeaderTitle.attributedStringValue = s;
+  }
 }
 - (NSString*)spaceHeaderText { return _spaceHeaderTitle.stringValue; }  // tests
 // Arc 1.177's Space menu, from the Space's title and from its icon in the switcher (shots/arc/16/ctx-space-title-*,
@@ -10430,10 +10668,11 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   if (name.length) [self renameProfile:dir to:name];
 }
 
-// Space menu > Profile: pick the Space's profile, or make / rename one (Arc: "Edit Space profile").
+// Space menu > Set Profile (Arc, shots/arc/4/set-profile-submenu-*): each profile, the Space's own ticked, a line, then
+// New Profile…. Profiles are renamed in Settings > Profiles, as in Arc.
 - (NSMenuItem*)profileMenuItem {
-  NSMenuItem* top = [[NSMenuItem alloc] initWithTitle:@"Profile" action:nil keyEquivalent:@""];
-  top.submenu = [[NSMenu alloc] initWithTitle:@"Profile"];
+  NSMenuItem* top = [[NSMenuItem alloc] initWithTitle:@"Set Profile" action:nil keyEquivalent:@""];
+  top.submenu = [[NSMenu alloc] initWithTitle:@"Set Profile"];
   for (NSString* dir in [self profileDirectories]) {
     NSMenuItem* i = [top.submenu addItemWithTitle:[self nameOfProfile:dir] action:@selector(assignProfileFromMenu:) keyEquivalent:@""];
     i.target = self;
@@ -10442,7 +10681,6 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   }
   [top.submenu addItem:NSMenuItem.separatorItem];
   [top.submenu addItemWithTitle:@"New Profile..." action:@selector(newProfileForSpace:) keyEquivalent:@""].target = self;
-  [top.submenu addItemWithTitle:@"Rename Profile..." action:@selector(renameCurrentProfile:) keyEquivalent:@""].target = self;
   return top;
 }
 
@@ -10563,6 +10801,7 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   NSString* e = [emoji stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (e.length) e = [e substringWithRange:[e rangeOfComposedCharacterSequenceAtIndex:0]];  // one emoji/character
   space.iconEmoji = e.length ? e : nil;
+  if (space.iconEmoji) space.iconSymbol = nil;  // one icon: an emoji or one of Arc's icons
   [self rebuildSpacePicker];
   [self scheduleSave];
 }
@@ -11124,17 +11363,37 @@ static NSArray<NSNumber*>* BoostZoomSteps() { return @[ @0.8, @0.9, @1.0, @1.1, 
 - (IBAction)changeSpaceIcon:(id)sender {
   ArcSpace* space = _space;
   if (!space) return;
-  ArcAlert* a = [ArcAlert new];
-  a.messageText = @"Change Space Icon";
-  a.informativeText = @"Type or paste an emoji (Ctrl+Cmd+Space opens the emoji picker). Leave empty for no icon.";
-  NSTextField* f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 28)];
-  f.font = [NSFont systemFontOfSize:18];
-  f.stringValue = space.iconEmoji ?: @"";
-  a.accessoryView = f;
-  a.window.initialFirstResponder = f;
-  [a addButtonWithTitle:@"Done"];
-  [a addButtonWithTitle:@"Cancel"];
-  if ([a runModal] == NSAlertFirstButtonReturn) [self setIcon:f.stringValue forSpace:space];
+  [_spaceIconPopover close];
+  SpaceIconPicker* picker = [SpaceIconPicker new];
+  picker.owner = self;
+  picker.space = space;
+  picker.emojiTab = space.iconEmoji.length > 0;  // Arc opens on the kind of icon the Space has
+  NSPopover* pop = [NSPopover new];
+  pop.behavior = NSPopoverBehaviorTransient;
+  pop.contentViewController = picker;
+  pop.contentSize = NSMakeSize(kIconPickerW, kIconPickerH);
+  _spaceIconPopover = pop;
+  // Under the Space's icon at the start of its title (Arc); the Space's own dot when the title is hidden.
+  NSView* anchor = _spaceHeader;
+  NSRect at = NSMakeRect(4, 0, 22, NSHeight(_spaceHeader.bounds));
+  if (_spaceHeader.hidden || !_spaceHeader.window) {
+    for (NSButton* d in _spaceIcons.subviews)
+      if (d.tag == (NSInteger)[_spaces indexOfObject:space]) {
+        anchor = d;
+        at = d.bounds;
+      }
+  }
+  if (anchor.window) [pop showRelativeToRect:at ofView:anchor preferredEdge:NSRectEdgeMinY];
+}
+- (NSPopover*)spaceIconPickerForTest { return _spaceIconPopover.shown ? _spaceIconPopover : nil; }
+- (NSView*)spaceHeaderViewForTest { return _spaceHeader; }
+- (NSTextField*)spaceHeaderTitleForTest { return _spaceHeaderTitle; }
+- (void)setIconSymbol:(NSString*)symbol forSpace:(ArcSpace*)space {
+  if (!space) return;
+  space.iconSymbol = symbol.length ? symbol : nil;
+  if (space.iconSymbol) space.iconEmoji = nil;
+  [self rebuildSpacePicker];
+  [self scheduleSave];
 }
 
 // Arc slides the sidebar sideways when switching Spaces (next Space comes in from the right), and the page card
@@ -12196,6 +12455,50 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self applySpaceHeader:show];
 }
 - (BOOL)spaceHeaderShown { return !_spaceHeader.hidden; }
+// arc-parity 4 test hooks: the Space header's look.
+- (NSDictionary*)spaceHeaderStateForTest {
+  NSView* chev = [_spaceHeader respondsToSelector:NSSelectorFromString(@"chevron")] ? [_spaceHeader valueForKey:@"chevron"] : nil;
+  NSView* more = ((SpaceHeaderView*)_spaceHeader).reveal;
+  CALayer* tint = [_spaceHeader respondsToSelector:NSSelectorFromString(@"tintLayer")] ? [_spaceHeader valueForKey:@"tintLayer"] : nil;
+  return @{
+    @"tint" : @(tint != nil && !tint.hidden && tint.opacity > 0.5),
+    @"tintRadius" : @(tint.cornerRadius),
+    @"chevronAlpha" : @(chev ? chev.alphaValue : 0),
+    @"chevronMidX" : @(chev ? NSMidX(chev.frame) : 0),
+    @"chevronDown" : @(!_space.pinnedCollapsed),
+    @"moreAlpha" : @(more.alphaValue),
+    @"nameX" : @(NSMinX(_spaceHeaderTitle.frame)),
+  };
+}
+- (void)setSpaceHeaderHoveredForTest:(BOOL)hovered {
+  if (hovered) [_spaceHeader mouseEntered:[NSEvent new]];
+  else [_spaceHeader mouseExited:[NSEvent new]];
+}
+- (void)clickSpaceHeaderChevronForTest {
+  NSButton* chev = [_spaceHeader respondsToSelector:NSSelectorFromString(@"chevron")] ? [_spaceHeader valueForKey:@"chevron"] : nil;
+  [chev performClick:nil];
+}
+// Arc's View > Collapse / Expand Pinned Section and the Space header's chevron: hide or show the Space's pinned tabs.
+// Each Space remembers it.
+- (void)setPinnedCollapsed:(BOOL)collapsed {
+  if (!_space || _space.pinnedCollapsed == collapsed) return;
+  _space.pinnedCollapsed = collapsed;
+  if (collapsed) [_outline collapseItem:_space.pinned];
+  else [_outline expandItem:_space.pinned];
+  [self updateSpaceHeaderChevron];
+  [self scheduleSave];
+}
+- (IBAction)collapsePinnedSection:(id)sender { [self setPinnedCollapsed:YES]; }
+- (IBAction)expandPinnedSection:(id)sender { [self setPinnedCollapsed:NO]; }
+- (IBAction)togglePinnedSection:(id)sender { [self setPinnedCollapsed:!_space.pinnedCollapsed]; }
+- (void)updateSpaceHeaderChevron {
+  NSButton* chev = ((SpaceHeaderView*)_spaceHeader).chevron;
+  chev.image = [[NSImage imageWithSystemSymbolName:_space.pinnedCollapsed ? @"chevron.right" : @"chevron.down"
+                            accessibilityDescription:_space.pinnedCollapsed ? @"Expand Pinned Section" : @"Collapse Pinned Section"]
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightBold]];
+  chev.toolTip = _space.pinnedCollapsed ? @"Expand Pinned Section" : @"Collapse Pinned Section";
+}
+
 - (void)applySpaceHeader:(BOOL)show {
   if (_spaceHeader.hidden == !show) return;
   _spaceHeader.hidden = !show;
@@ -15534,6 +15837,49 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (!mgr->SetCookie(url.UTF8String, c, new SetCB(mgr, cb)) && cb) cb(NO);
 }
 // Tests: every cookie (HttpOnly included) the current Space would send to `url`, with its fields.
+- (void)testSetCookie:(NSString*)name forURL:(NSString*)url inSpace:(ArcSpace*)space done:(void (^)(BOOL))done {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:space];
+  auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
+  if (!mgr) return done(NO);
+  CefCookie c;
+  CefString(&c.name) = name.UTF8String;
+  CefString(&c.value) = "1";
+  CefString(&c.domain) = [NSURL URLWithString:url].host.UTF8String;
+  CefString(&c.path) = "/";
+  class SetDone : public CefSetCookieCallback {
+   public:
+    explicit SetDone(void (^b)(BOOL)) : b_([b copy]) {}
+    void OnComplete(bool ok) override {
+      void (^b)(BOOL) = b_;
+      dispatch_async(dispatch_get_main_queue(), ^{ b(ok); });
+    }
+    void (^b_)(BOOL);
+    IMPLEMENT_REFCOUNTING(SetDone);
+  };
+  if (!mgr->SetCookie(url.UTF8String, c, new SetDone(done))) done(NO);
+}
+- (void)testCookieNamesForURL:(NSString*)url inSpace:(ArcSpace*)space done:(void (^)(NSArray<NSString*>*))done {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:space];
+  auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
+  if (!mgr) return done(@[]);
+  class NamesVisitor : public CefCookieVisitor {
+   public:
+    explicit NamesVisitor(void (^b)(NSArray*)) : b_([b copy]), out_([NSMutableArray array]) {}
+    ~NamesVisitor() override {
+      void (^b)(NSArray*) = b_;
+      NSArray* out = out_;
+      dispatch_async(dispatch_get_main_queue(), ^{ b(out); });
+    }
+    bool Visit(const CefCookie& c, int, int, bool&) override {
+      [out_ addObject:[NSString stringWithUTF8String:CefString(&c.name).ToString().c_str()]];
+      return true;
+    }
+    void (^b_)(NSArray*);
+    NSMutableArray* out_;
+    IMPLEMENT_REFCOUNTING(NamesVisitor);
+  };
+  if (!mgr->VisitUrlCookies(url.UTF8String, true, new NamesVisitor(done))) done(@[]);
+}
 - (void)testCookieDetailsForURL:(NSString*)url done:(void (^)(NSArray<NSDictionary*>*))done {
   CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
   auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
@@ -16634,7 +16980,9 @@ static BOOL LibraryIsMediaFile(NSString* path) {
   if ([sid isEqual:@"spaces"]) {
     for (ArcSpace* sp in _spaces) {
       NSImage* icon = sp.iconEmoji.length ? EmojiImage(sp.iconEmoji, 16)
-                                          : [NSImage imageWithSystemSymbolName:sp == _space ? @"circle.fill" : @"circle"
+                                          : [NSImage imageWithSystemSymbolName:sp.iconSymbol.length ? sp.iconSymbol
+                                                                              : sp == _space        ? @"circle.fill"
+                                                                                                    : @"circle"
                                                       accessibilityDescription:nil];
       LibraryEntry* e = [LibraryEntry entry:sp.title ?: @"Space" detail:sp == _space ? @"Current" : @"" icon:icon open:^{
         MainWindowController* s = weakSelf;

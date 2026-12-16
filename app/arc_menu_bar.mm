@@ -163,6 +163,8 @@ Dark | setWebAppearance:#2
 ---
 Show/Hide Sidebar | toggleSidebar: | ⌘S
 ~Show/Hide Toolbar | toggleToolbar: | ⇧⌘D
+~Expand Pinned Section | expandPinnedSection:
+~Collapse Pinned Section | collapsePinnedSection:
 +toggleSpaceHeader:
 ---
 Stop Loading | stopLoadingPage: | ⌘.

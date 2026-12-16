@@ -6,9 +6,13 @@
 #import "app/arc_alert.h"
 #import "app/arc_import.h"
 #import "app/arc_max.h"
+#import "app/archive_store.h"
 #import "app/browser_client.h"
+#import "app/link_routing.h"
 #import "app/main_window.h"
 #import "app/settings.h"
+#import "app/sidebar_store.h"
+#import "app/theme_picker.h"
 
 static void TabsWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
   if (cond() || tries <= 0)
@@ -22,6 +26,15 @@ static void After(double secs, void (^then)(void)) {
   dispatch_after(
       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)),
       dispatch_get_main_queue(), then);
+}
+// Runs then as soon as ready() holds, checking every 0.1 s, or after at most
+// secs.
+static void WhenReady(double secs, BOOL (^ready)(void), void (^then)(void)) {
+  if (ready() || secs <= 0)
+    return then();
+  After(0.1, ^{
+    WhenReady(secs - 0.1, ready, then);
+  });
 }
 static NSPoint Mid(NSRect r) { return NSMakePoint(NSMidX(r), NSMidY(r)); }
 
@@ -1921,6 +1934,654 @@ static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACESLIDE (arc-parity 4, "Space switch slide animation (keyboard,
+// click, two-finger swipe)"). Arc (shots/arc/4/space-slide-ctrl{1,2}-*, frames
+// at 0.1 s): the Space title and its tab list slide sideways together, an
+// earlier Space comes in from the left and a later one from the right; the
+// Favorites, the address pill and the Space icons at the bottom stay put. The
+// same slide runs for Ctrl+number (the menu's key), a click on a Space icon and
+// a two-finger swipe across the sidebar.
+static void RunSpaceSlideCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *made = nil;
+  if (w.spaces.count < 2)
+    made = [w createSpaceNamed:@"Slide"];
+  [w selectSpaceAtIndex:0];
+  After(0.6, ^{
+    BOOL reduce =
+        NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    NSString *want1 = reduce ? @"none" : @"right",
+             *want0 = reduce ? @"none" : @"left";
+    // Keyboard: Ctrl+2 then Ctrl+1, through the menu items that own the keys.
+    NSMenuItem *k2 = TabsMenuItemForKey(NSApp.mainMenu, @"2",
+                                        NSEventModifierFlagControl),
+               *k1 = TabsMenuItemForKey(NSApp.mainMenu, @"1",
+                                        NSEventModifierFlagControl);
+    BOOL keys = NO;
+    if (k2 && k1) {
+      [NSApp sendAction:k2.action to:w from:k2];
+      BOOL fwd =
+          w.currentSpace == w.spaces[1] && [w.lastSpaceSlide isEqual:want1];
+      // Mid-slide, the header and the list carry the slide; Favorites and the
+      // Space icons don't.
+      NSView *fav = [w favoritesGridView], *icons = [w spaceIconsViewForTest];
+      BOOL listMoves = reduce || [w.spaceSwitchMotion hasPrefix:@"push=1"];
+      BOOL staysPut =
+          (!fav.layer || ![fav.layer animationForKey:@"spaceSlide"]) &&
+          (!icons.layer || ![icons.layer animationForKey:@"spaceSlide"]);
+      [NSApp sendAction:k1.action to:w from:k1];
+      BOOL back =
+          w.currentSpace == w.spaces[0] && [w.lastSpaceSlide isEqual:want0];
+      keys = fwd && back && listMoves && staysPut;
+      if (!keys)
+        std::printf("SELFTEST-SPACESLIDE-DEBUG fwd=%d back=%d list=%d put=%d\n",
+                    fwd, back, listMoves, staysPut);
+    }
+    // Click: a Space icon.
+    NSView *bar = [w spaceIconsViewForTest];
+    NSButton *icon1 = nil, *icon0 = nil;
+    for (NSButton *b in bar.subviews) {
+      if (b.tag == 1)
+        icon1 = b;
+      if (b.tag == 0)
+        icon0 = b;
+    }
+    [icon1 sendAction:icon1.action to:icon1.target];
+    BOOL clickFwd =
+        w.currentSpace == w.spaces[1] && [w.lastSpaceSlide isEqual:want1];
+    [icon0 sendAction:icon0.action to:icon0.target];
+    BOOL click = clickFwd && w.currentSpace == w.spaces[0] &&
+                 [w.lastSpaceSlide isEqual:want0];
+    // Two-finger swipe: fingers left go to the next Space, right to the
+    // previous; no wraparound.
+    BOOL swipeFwd = [w swipeSpacesBy:1] && [w.lastSpaceSlide isEqual:want1];
+    BOOL swipeBack = [w swipeSpacesBy:-1] && [w.lastSpaceSlide isEqual:want0];
+    BOOL endStop = ![w swipeSpacesBy:-1];
+    BOOL swipe = swipeFwd && swipeBack && endStop;
+    std::printf("SELFTEST-SPACESLIDE keys=%d click=%d swipe=%d\n", keys, click,
+                swipe);
+    std::fflush(stdout);
+    if (made)
+      [w deleteSpace:made];
+    if ([w.spaces containsObject:start])
+      [w switchToSpace:start];
+    done();
+  });
+}
+
+// SELFTEST-SPACEICON (arc-parity 4, "Space icon picker (emoji and icons)"). Arc
+// (shots/arc/4/icon-picker-*): Change Space Icon opens a popover under the
+// Space's icon with "Emoji" and "Icon" (the chosen one a blue capsule) and a
+// trash button, over a 6-column grid of 31 pt cells; picking sets the Space's
+// icon at once (title and switcher), the trash removes it, and it's saved.
+static void RunSpaceIconCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  NSMutableString *phase = [NSMutableString string];
+  CFAbsoluteTime began = CFAbsoluteTimeGetCurrent();
+  __block CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+  void (^mark)(NSString *) = ^(NSString *n) {
+    CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
+    [phase appendFormat:@" %@=%.2f", n, t - t0];
+    t0 = t;
+  };
+  ArcSpace *sp = [w createSpaceNamed:@"Icon Space"];
+  [w switchToSpace:sp];
+  mark(@"create");
+  After(0.1, ^{
+    mark(@"wait1");
+    [w changeSpaceIcon:nil];
+    mark(@"open");
+    WhenReady(
+        0.4,
+        ^BOOL {
+          return [w spaceIconPickerForTest]
+              .contentViewController.view.window.isVisible;
+        },
+        ^{
+          mark(@"wait2");
+          NSPopover *pop = [w spaceIconPickerForTest];
+          id picker = pop.contentViewController;
+          BOOL shown =
+              pop != nil &&
+              [picker isKindOfClass:NSClassFromString(@"SpaceIconPicker")];
+          NSButton *emojiB = shown ? [picker valueForKey:@"emojiButton"] : nil;
+          NSButton *iconB = shown ? [picker valueForKey:@"iconButton"] : nil;
+          NSButton *trash = shown ? [picker valueForKey:@"trashButton"] : nil;
+          BOOL tabs = [emojiB.title isEqual:@"Emoji"] &&
+                      [iconB.title isEqual:@"Icon"] && trash != nil &&
+                      ![[picker valueForKey:@"emojiTab"]
+                          boolValue]; // no icon yet: Arc opens on Icon
+          NSArray<NSButton *> *cells =
+              shown ? [picker valueForKey:@"cells"] : @[];
+          NSMutableSet *xs = [NSMutableSet set];
+          BOOL sized = cells.count >= 42;
+          for (NSButton *c in cells) {
+            [xs addObject:@(NSMinX(c.frame))];
+            sized = sized && NSWidth(c.frame) == 31 && NSHeight(c.frame) == 31;
+          }
+          BOOL grid = xs.count == 6 && sized;
+          // Under the Space's title, at its start.
+          NSRect hdr = [w.window
+              convertRectToScreen:[[w spaceHeaderViewForTest]
+                                      convertRect:[w spaceHeaderViewForTest]
+                                                      .bounds
+                                           toView:nil]];
+          NSRect pw = pop.contentViewController.view.window.frame;
+          BOOL anchored = shown && NSMaxY(pw) <= NSMinY(hdr) + 2 &&
+                          NSMinX(pw) < NSMinX(hdr) + 40;
+          if (!anchored)
+            std::printf("SELFTEST-SPACEICON-DEBUG header=%s popover=%s\n",
+                        NSStringFromRect(hdr).UTF8String,
+                        NSStringFromRect(pw).UTF8String);
+          NSButton *heart = nil;
+          for (NSButton *c in cells)
+            if ([c.identifier isEqual:@"heart.fill"])
+              heart = c;
+          mark(@"look");
+          [NSApp sendAction:heart.action to:heart.target from:heart];
+          mark(@"pickSymbol");
+          BOOL inTitle = NO;
+          NSAttributedString *t =
+              [w spaceHeaderTitleForTest].attributedStringValue;
+          if (t.length)
+            inTitle = [t attribute:NSAttachmentAttributeName
+                                 atIndex:0
+                          effectiveRange:nil] != nil;
+          NSButton *dot = nil;
+          for (NSButton *d in [w spaceIconsViewForTest].subviews)
+            if (d.tag == (NSInteger)[w.spaces indexOfObject:sp])
+              dot = d;
+          BOOL symbol = [sp.iconSymbol isEqual:@"heart.fill"] &&
+                        !sp.iconEmoji && inTitle &&
+                        [dot.cell.representedObject isEqual:@"heart.fill"] &&
+                        dot.image != nil;
+          mark(@"symbolCheck");
+          [NSApp sendAction:emojiB.action to:emojiB.target from:emojiB];
+          mark(@"emojiTab");
+          NSArray<NSButton *> *ecells = [picker valueForKey:@"cells"];
+          NSButton *rocket = nil;
+          for (NSButton *c in ecells)
+            if ([c.identifier isEqual:@"🚀"])
+              rocket = c;
+          [NSApp sendAction:rocket.action to:rocket.target from:rocket];
+          mark(@"pickEmoji");
+          BOOL emoji = [[picker valueForKey:@"emojiTab"] boolValue] &&
+                       [sp.iconEmoji isEqual:@"🚀"] && !sp.iconSymbol &&
+                       [[w spaceHeaderText] hasPrefix:@"🚀"];
+          [NSApp sendAction:iconB.action to:iconB.target from:iconB];
+          mark(@"iconTab");
+          for (NSButton *c in [[picker valueForKey:@"cells"] copy])
+            if ([c.identifier isEqual:@"star.fill"])
+              [NSApp sendAction:c.action to:c.target from:c];
+          NSString *tmp = [NSTemporaryDirectory()
+              stringByAppendingPathComponent:@"notarc-spaceicon-test.json"];
+          SidebarStoreSave(@[ sp ], sp.spaceID, tmp, nil);
+          ArcSpace *back = SidebarStoreLoad(tmp, nil, nil).firstObject;
+          [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+          mark(@"save");
+          BOOL saved =
+              [back.iconSymbol isEqual:@"star.fill"] && !back.iconEmoji;
+          [NSApp sendAction:trash.action to:trash.target from:trash];
+          BOOL removed = !sp.iconSymbol && !sp.iconEmoji &&
+                         [[w spaceHeaderText] isEqual:@"Icon Space"];
+          mark(@"trash");
+          [pop close];
+          mark(@"close");
+          std::printf("SELFTEST-SPACEICON shown=%d tabs=%d grid=%d anchored=%d "
+                      "symbol=%d emoji=%d saved=%d removed=%d\n",
+                      shown, tabs, grid, anchored, symbol, emoji, saved,
+                      removed);
+          std::fflush(stdout);
+          [w deleteSpace:sp];
+          mark(@"delete");
+          if ([w.spaces containsObject:start])
+            [w switchToSpace:start];
+          mark(@"back");
+          if (CFAbsoluteTimeGetCurrent() - began >
+              2) // slow (CI took 14.9 s once): where it went
+            std::printf("SELFTEST-SPACEICON-DEBUG secs%s\n", phase.UTF8String);
+          done();
+        });
+  });
+}
+
+// SELFTEST-THEMEEDITOR (arc-parity 4, "Theme editor (colors, gradient,
+// intensity, light/dark)"). Arc's layout (shots/arc/4/theme-editor-*): a 356 x
+// 506 popover; the dotted pad fills its top 8 pt in, with automatic / light /
+// dark centred at the pad's top (the chosen one outlined), "Tap to pick a color
+// for this space" while there's no colour, - and + centred at the pad's bottom;
+// nine 24 pt swatches in a row under it between < and >; the intensity wave
+// bottom-left and the grain dial bottom-right. What the controls do is
+// SELFTEST-THEMEPICKER's.
+static void RunThemeEditorCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *sp = w.currentSpace;
+  NSArray *ownColors = sp.themeColors;
+  double ownIntensity = sp.themeIntensity;
+  [w setTheme:nil intensity:0.5 forSpace:sp];
+  [w editThemeColor:nil];
+  WhenReady(
+      0.4,
+      ^BOOL {
+        return w.themePickerForTest.view.window.isVisible;
+      },
+      ^{
+        ThemePickerController *tp = w.themePickerForTest;
+        NSDictionary *L = [tp respondsToSelector:@selector(layoutForTest)]
+                              ? [tp layoutForTest]
+                              : nil;
+        NSSize sz = [L[@"size"] sizeValue];
+        NSRect pad = [L[@"pad"] rectValue];
+        NSArray<NSValue *> *modes = L[@"modes"];
+        BOOL size = sz.width == 356 && sz.height == 506;
+        BOOL padOK = NSMinX(pad) == 8 && NSMaxY(pad) == sz.height - 8 &&
+                     NSWidth(pad) == 340 && NSHeight(pad) >= 330;
+        BOOL modesOK = modes.count == 3 &&
+                       fabs(NSMidX(modes[1].rectValue) - sz.width / 2) <= 1 &&
+                       NSMinY(modes[0].rectValue) > NSMaxY(pad) - 70 &&
+                       NSMaxY(modes[0].rectValue) < NSMaxY(pad) &&
+                       [L[@"selectedMode"] integerValue] == 0 &&
+                       [L[@"modeOutline"] doubleValue] > 0;
+        BOOL hint = [L[@"hint"] boolValue];
+        NSRect plus = [L[@"plus"] rectValue], minus = [L[@"minus"] rectValue];
+        BOOL plusMinus =
+            NSMidX(minus) < sz.width / 2 && NSMidX(plus) > sz.width / 2 &&
+            fabs((NSMidX(minus) + NSMidX(plus)) / 2 - sz.width / 2) <= 1 &&
+            NSMinY(plus) > NSMinY(pad) && NSMinY(plus) < NSMinY(pad) + 40;
+        NSRect s0 = [L[@"swatch"] rectValue], s8 = [L[@"swatchLast"] rectValue];
+        BOOL swatches = NSWidth(s0) == 24 && NSMaxY(s0) < NSMinY(pad) &&
+                        NSMidX(s0) < 70 && NSMidX(s8) > 286 &&
+                        fabs(NSMidY(s0) - NSMidY(s8)) < 1;
+        NSRect wave = [L[@"wave"] rectValue], dial = [L[@"dial"] rectValue];
+        BOOL bottom =
+            NSMaxY(wave) < NSMinY(s0) && NSMaxY(dial) < NSMinY(s0) + 12 &&
+            NSMaxX(wave) < NSMinX(dial) && NSMidX(dial) > sz.width * 0.75;
+        // Arc opens on its single colours with < dimmed (first page) and the
+        // wave greyed, no knob, until a colour is picked.
+        BOOL firstPage = [L[@"page"] integerValue] == 0 &&
+                         [L[@"firstSwatchColors"] integerValue] == 1 &&
+                         ![L[@"prevEnabled"] boolValue] &&
+                         [L[@"nextEnabled"] boolValue];
+        BOOL waveIdle =
+            ![L[@"waveKnob"] boolValue] && [L[@"minusVisible"] boolValue];
+        [tp addDot];
+        BOOL waveKnob = [[tp layoutForTest][@"waveKnob"] boolValue];
+        BOOL hintGoes = ![[tp layoutForTest][@"hint"] boolValue];
+        [tp chooseScheme:@"dark"];
+        BOOL darkOutlined =
+            [[tp layoutForTest][@"selectedMode"] integerValue] == 2;
+        [tp chooseScheme:@"auto"];
+        while (tp.colors.count)
+          [tp removeDot];
+        [w closeThemePicker];
+        [w setTheme:ownColors intensity:ownIntensity forSpace:sp];
+        std::printf("SELFTEST-THEMEEDITOR size=%d pad=%d modes=%d hint=%d "
+                    "plusMinus=%d swatches=%d bottom=%d hintGoes=%d "
+                    "darkOutlined=%d firstPage=%d waveIdle=%d waveKnob=%d\n",
+                    size, padOK, modesOK, hint, plusMinus, swatches, bottom,
+                    hintGoes, darkOutlined, firstPage, waveIdle, waveKnob);
+        if (!(size && padOK && modesOK && plusMinus && swatches && bottom))
+          std::printf("SELFTEST-THEMEEDITOR-DEBUG %s\n",
+                      L.description.UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+}
+
+// SELFTEST-PROFILESETS (arc-parity 4, "Profiles: create, rename, assign Space;
+// per-profile sign-ins"). Arc (shots/arc/4/set-profile-submenu-*): the Space
+// menu's "Set Profile ▸" lists each profile with the Space's own ticked, a
+// line, then New Profile…; picking a profile moves the Space onto it, and each
+// profile keeps its own sign-ins (a cookie set in one isn't seen in another).
+// Making and renaming profiles is SELFTEST-PROFILES.
+static void RunProfileSetsCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  NSString *home = start.profileDirectory;
+  ArcSpace *sp = [w createSpaceNamed:@"Profile Space"];
+  NSString *prof = [w createProfileNamed:@"Second Profile"];
+  NSMenuItem *set = [w profileMenuItem];
+  NSArray<NSMenuItem *> *items = set.submenu.itemArray;
+  BOOL title = [set.title isEqual:@"Set Profile"] &&
+               [w.spaceMenuTitles containsObject:@"Set Profile"];
+  NSUInteger nprof = w.profileDirectories.count;
+  BOOL rows = items.count == nprof + 2 && items[nprof].isSeparatorItem &&
+              [items.lastObject.title isEqual:@"New Profile..."] &&
+              items.lastObject.action == @selector(newProfileForSpace:);
+  NSInteger ticked = 0;
+  for (NSMenuItem *i in items)
+    ticked += i.state == NSControlStateValueOn;
+  BOOL tick = ticked == 1 &&
+              [[items[[w.profileDirectories indexOfObject:home]]
+                  valueForKey:@"state"] integerValue] == NSControlStateValueOn;
+  NSMenuItem *pick = nil;
+  for (NSMenuItem *i in items)
+    if ([i.representedObject isEqual:prof])
+      pick = i;
+  [NSApp sendAction:pick.action to:pick.target from:pick];
+  BOOL assigned = [sp.profileDirectory isEqual:prof];
+  NSString *url = @"https://example.com/";
+  NSString *name =
+      [NSString stringWithFormat:@"notarc_profile_%u", arc4random()];
+  // The new profile's cookie store starts with its first page; give it a
+  // moment, then sign in on one.
+  After(0.6, ^{
+    [w testSetCookie:name
+              forURL:url
+             inSpace:sp
+                done:^(BOOL ok) {
+                  [w testCookieNamesForURL:url
+                                   inSpace:sp
+                                      done:^(NSArray<NSString *> *mine) {
+                                        [w testCookieNamesForURL:url
+                                                         inSpace:start
+                                                            done:^(NSArray<
+                                                                   NSString *>
+                                                                       *other) {
+                                                              BOOL own =
+                                                                  ok &&
+                                                                  [mine
+                                                                      containsObject:
+                                                                          name];
+                                                              BOOL separate =
+                                                                  own &&
+                                                                  ![other
+                                                                      containsObject:
+                                                                          name];
+                                                              std::printf(
+                                                                  "SELFTEST-"
+                                                                  "PROFILESETS "
+                                                                  "title=%d "
+                                                                  "rows=%d "
+                                                                  "tick=%d "
+                                                                  "assigned=%d "
+                                                                  "own=%d "
+                                                                  "separate=%"
+                                                                  "d\n",
+                                                                  title, rows,
+                                                                  tick,
+                                                                  assigned, own,
+                                                                  separate);
+                                                              std::fflush(
+                                                                  stdout);
+                                                              [w assignSpace:sp
+                                                                   toProfile:
+                                                                       home];
+                                                              [w deleteSpace:
+                                                                      sp];
+                                                              if ([w.spaces
+                                                                      containsObject:
+                                                                          start])
+                                                                [w switchToSpace:
+                                                                        start];
+                                                              done();
+                                                            }];
+                                      }];
+                }];
+  });
+}
+
+// SELFTEST-SPACEHEADER (arc-parity 4, "Space header show/hide"). Arc
+// (shots/arc/4/space-header-hover-*, new-space-created-*): at rest the Space's
+// name sits alone at the row's start; on hover the row tints (rounded), a
+// chevron fades in at its start, the name moves right past it and "…" shows at
+// the end. The chevron (and View > Collapse / Expand Pinned Section) hides and
+// shows the Space's pinned tabs; each Space remembers it. View > Hide Space
+// Header hides the row.
+static NSMenuItem *SpaceHeaderMenuItem(NSMenu *menu, SEL action) {
+  for (NSMenuItem *it in menu.itemArray) {
+    if (it.action == action)
+      return it;
+    NSMenuItem *got =
+        it.submenu ? SpaceHeaderMenuItem(it.submenu, action) : nil;
+    if (got)
+      return got;
+  }
+  return nil;
+}
+static void RunSpaceHeaderCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *sp = [w createSpaceNamed:@"Header Space"];
+  [w switchToSpace:sp];
+  [w openInNewTab:@"https://example.com/pinned-header"];
+  ArcItem *pin = [w shownItem];
+  [w togglePin:nil];
+  After(0.5, ^{
+    NSDictionary *rest = [w spaceHeaderStateForTest];
+    [w setSpaceHeaderHoveredForTest:YES];
+    After(0.4, ^{
+      NSDictionary *hov = [w spaceHeaderStateForTest];
+      BOOL restLook = ![rest[@"tint"] boolValue] &&
+                      [rest[@"chevronAlpha"] doubleValue] < 0.05 &&
+                      [rest[@"moreAlpha"] doubleValue] < 0.05 &&
+                      [rest[@"nameX"] doubleValue] <= 10;
+      BOOL hoverLook =
+          [hov[@"tint"] boolValue] && [hov[@"tintRadius"] doubleValue] == 8 &&
+          [hov[@"chevronAlpha"] doubleValue] > 0.95 &&
+          [hov[@"moreAlpha"] doubleValue] > 0.95 &&
+          [hov[@"nameX"] doubleValue] >= [rest[@"nameX"] doubleValue] + 24 &&
+          [hov[@"chevronMidX"] doubleValue] < [hov[@"nameX"] doubleValue] &&
+          [hov[@"chevronMidX"] doubleValue] > 10;
+      NSOutlineView *ov = [w valueForKey:@"outline"];
+      BOOL shownBefore = [ov rowForItem:pin] >= 0;
+      [w clickSpaceHeaderChevronForTest];
+      BOOL collapsed =
+          sp.pinnedCollapsed && [ov rowForItem:pin] < 0 &&
+          [[w spaceHeaderStateForTest][@"chevronDown"] boolValue] == NO;
+      // Another Space keeps its own; coming back keeps this one collapsed.
+      [w switchToSpace:start];
+      BOOL otherOpen = !start.pinnedCollapsed;
+      [w switchToSpace:sp];
+      BOOL remembered = [ov rowForItem:pin] < 0;
+      NSMenuItem *expand =
+          SpaceHeaderMenuItem(NSApp.mainMenu, @selector(expandPinnedSection:));
+      [NSApp sendAction:@selector(expandPinnedSection:) to:w from:nil];
+      BOOL expanded = !sp.pinnedCollapsed && [ov rowForItem:pin] >= 0 &&
+                      [[w spaceHeaderStateForTest][@"chevronDown"] boolValue];
+      [NSApp sendAction:@selector(collapsePinnedSection:) to:w from:nil];
+      BOOL menuCollapse = sp.pinnedCollapsed && [ov rowForItem:pin] < 0;
+      [NSApp sendAction:@selector(expandPinnedSection:) to:w from:nil];
+      BOOL menu = expand != nil &&
+                  SpaceHeaderMenuItem(NSApp.mainMenu,
+                                      @selector(collapsePinnedSection:)) != nil;
+      [w setSpaceHeaderHoveredForTest:NO];
+      BOOL wasShown = [w spaceHeaderShown];
+      [NSApp sendAction:@selector(toggleSpaceHeader:) to:w from:nil];
+      BOOL hides = wasShown && ![w spaceHeaderShown];
+      [NSApp sendAction:@selector(toggleSpaceHeader:) to:w from:nil];
+      BOOL shows = [w spaceHeaderShown];
+      std::printf("SELFTEST-SPACEHEADER rest=%d hover=%d shown=%d collapsed=%d "
+                  "otherOpen=%d remembered=%d expanded=%d "
+                  "menuCollapse=%d menu=%d hides=%d shows=%d\n",
+                  restLook, hoverLook, shownBefore, collapsed, otherOpen,
+                  remembered, expanded, menuCollapse, menu, hides, shows);
+      if (!(restLook && hoverLook))
+        std::printf("SELFTEST-SPACEHEADER-DEBUG rest=%s hover=%s\n",
+                    rest.description.UTF8String, hov.description.UTF8String);
+      std::fflush(stdout);
+      [w showItem:pin];
+      [w togglePin:nil];
+      [w deleteSpace:sp];
+      if ([w.spaces containsObject:start])
+        [w switchToSpace:start];
+      done();
+    });
+  });
+}
+
+// SELFTEST-LITTLEDOCK (arc-parity 11, "Close/archive behaviour, Show / Close
+// Little Windows"). Arc's Dock menu (its app delegate's strings): New Window,
+// New Incognito Window, then, while Little Arc windows are open, Show Little
+// Arc Windows ("Makes all Little Arc windows visible") and Close Little Arc
+// Windows ("Closes all open Little Arc windows"). NotArc names them Little
+// Windows, as its menu bar does. Closing a Little window archives its page
+// (reason littleWindow); "Archive Little Arcs after" closes idle ones the same
+// way (SELFTEST-SETTINGS).
+static void RunLittleDockCheck(MainWindowController *w, void (^done)(void)) {
+  [w closeAllLittleWindows:nil];
+  id<NSApplicationDelegate> app = NSApp.delegate;
+  NSArray * (^titles)(void) = ^NSArray * {
+    NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
+                    ? [app applicationDockMenu:NSApp]
+                    : nil;
+    NSMutableArray *t = [NSMutableArray array];
+    for (NSMenuItem *i in m.itemArray)
+      [t addObject:i.isSeparatorItem ? @"---" : i.title];
+    return t;
+  };
+  NSArray *none = titles();
+  BOOL plain = [none isEqual:@[ @"New Window", @"New Incognito Window" ]];
+  NSUInteger archivedBefore = [w archivedTabs].count;
+  [w openLittleWindow:@"https://example.com/little-dock-one"];
+  [w openLittleWindow:@"https://example.org/little-dock-two"];
+  WhenReady(
+      1.5,
+      ^BOOL {
+        return w.littleWindowCount == 2;
+      },
+      ^{
+        NSArray *two = titles();
+        BOOL withLittle = [two isEqual:@[
+          @"New Window", @"New Incognito Window", @"---",
+          @"Show Little Windows", @"Close Little Windows"
+        ]];
+        NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
+                        ? [app applicationDockMenu:NSApp]
+                        : nil;
+        NSMenuItem *show = [m itemWithTitle:@"Show Little Windows"],
+                   *close = [m itemWithTitle:@"Close Little Windows"];
+        BOOL actions =
+            show.action == @selector(showAllLittleWindows:) &&
+            close.action == @selector(closeAllLittleWindows:) &&
+            [m itemWithTitle:@"New Window"].action == @selector(newWindow:) &&
+            [m itemWithTitle:@"New Incognito Window"].action ==
+                @selector(newIncognitoWindow:);
+        [NSApp sendAction:close.action to:close.target from:close];
+        WhenReady(
+            0.8,
+            ^BOOL {
+              NSInteger n = 0;
+              for (ArchivedTab *t in [w archivedTabs])
+                n += [t.url containsString:@"little-dock-"];
+              return w.littleWindowCount == 0 && n == 2;
+            },
+            ^{
+              BOOL closed = w.littleWindowCount == 0;
+              NSInteger archived = 0;
+              for (ArchivedTab *t in [w archivedTabs])
+                if ([t.url containsString:@"little-dock-"] &&
+                    [t.reason isEqual:@"littleWindow"])
+                  ++archived;
+              BOOL archivedBoth =
+                  archived == 2 && [w archivedTabs].count >= archivedBefore + 2;
+              BOOL gone = [titles() isEqual:none];
+              std::printf(
+                  "SELFTEST-LITTLEDOCK plain=%d withLittle=%d actions=%d "
+                  "closed=%d archived=%d gone=%d\n",
+                  plain, withLittle, actions, closed, archivedBoth, gone);
+              if (!(plain && withLittle))
+                std::printf("SELFTEST-LITTLEDOCK-DEBUG none=%s two=%s\n",
+                            [none componentsJoinedByString:@"|"].UTF8String,
+                            [two componentsJoinedByString:@"|"].UTF8String);
+              std::fflush(stdout);
+              done();
+            });
+      });
+}
+
+// SELFTEST-LITTLEOPEN (arc-parity 11, "Opens for links from other apps,
+// Cmd+Opt+N, from the command bar"). Arc's own strings: File > New Little Arc
+// Window ⌥⌘N ("Open Little Arc window for quick searches."), Links settings
+// "Open Little Arc when I press ⌥⌘N", "Links from other apps open in Little
+// Arc" (Air Traffic Control's default), "Open Little Arc when clicking on links
+// with ⌥⌘ held"; the command bar's Shift+Return opens the choice in Little Arc.
+// ⌥⌘-click is SELFTEST-LITTLECLICK; the global key is never installed by a test
+// run.
+static NSMenuItem *LittleOpenMenuItem(NSMenu *menu, SEL action) {
+  for (NSMenuItem *it in menu.itemArray) {
+    if (it.action == action)
+      return it;
+    NSMenuItem *got = it.submenu ? LittleOpenMenuItem(it.submenu, action) : nil;
+    if (got)
+      return got;
+  }
+  return nil;
+}
+static void RunLittleOpenCheck(MainWindowController *w, void (^done)(void)) {
+  [w closeAllLittleWindows:nil];
+  NSMenuItem *mi =
+      LittleOpenMenuItem(NSApp.mainMenu, @selector(newLittleWindow:));
+  BOOL menu = mi && [mi.keyEquivalent isEqual:@"n"] &&
+              mi.keyEquivalentModifierMask ==
+                  (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
+              [mi.menu.title isEqual:@"File"];
+  // 1. ⌥⌘N: the command bar, for a Little window; a typed address opens there.
+  [NSApp sendAction:@selector(newLittleWindow:) to:w from:mi];
+  NSTextField *field = [w valueForKey:@"_commandField"];
+  BOOL bar = [w commandBarWindow].isVisible;
+  field.stringValue = @"https://example.com/little-open-key";
+  [w commandBarHandleSelectorForTest:@selector(insertNewline:)];
+  WhenReady(
+      1.5,
+      ^BOOL {
+        return w.littleWindowCount == 1;
+      },
+      ^{
+        BOOL fromKey =
+            w.littleWindowCount == 1 && ![w commandBarWindow].isVisible;
+        // 2. The command bar's empty list offers New Little Window.
+        NSArray<NSDictionary *> *empty =
+            [w performSelector:@selector(commandSuggestionsFor:)
+                    withObject:@""];
+        BOOL action = NO;
+        for (NSDictionary *s in empty)
+          action = action || ([s[@"kind"] isEqual:@"action"] &&
+                              [s[@"title"] isEqual:@"New Little Window"]);
+        {
+          // 3. A link from another app, with Air Traffic Control's default
+          // set to Little Arc.
+          NSString *path = w.linkRoutingPath;
+          NSData *saved = [NSData dataWithContentsOfFile:path];
+          LinkRouting *little = [LinkRouting new];
+          little.rules = @[];
+          little.defaultDestination = @"little";
+          [little saveTo:path];
+          id migrated = SettingObject(kSettingLinksAsTabsMigrated);
+          SettingSetObject(kSettingLinksAsTabsMigrated,
+                           @YES); // a choice made in NotArc, kept
+          NSUInteger before = w.littleWindowCount;
+          [NSApp.delegate
+              performSelector:@selector(openExternalURLs:source:)
+                   withObject:@[
+                     [NSURL
+                         URLWithString:@"https://example.org/little-open-app"]
+                   ]
+                   withObject:@"com.apple.mail"];
+          WhenReady(
+              1.5,
+              ^BOOL {
+                return w.littleWindowCount == before + 1;
+              },
+              ^{
+                BOOL fromApp = w.littleWindowCount == before + 1;
+                if (saved)
+                  [saved writeToFile:path atomically:YES];
+                else
+                  [[NSFileManager defaultManager] removeItemAtPath:path
+                                                             error:nil];
+                SettingSetObject(kSettingLinksAsTabsMigrated, migrated);
+                BOOL setting =
+                    SettingBool(kSettingLittleHotkey) &&
+                    SettingBool(kSettingLittleModifierClick); // Arc: both on
+                [w closeAllLittleWindows:nil];
+                std::printf("SELFTEST-LITTLEOPEN menu=%d bar=%d fromKey=%d "
+                            "action=%d fromApp=%d settings=%d\n",
+                            menu, bar, fromKey, action, fromApp, setting);
+                std::fflush(stdout);
+                done();
+              });
+        }
+      });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -1951,14 +2612,21 @@ static const struct {
     {"spaceedit", RunSpaceEditCheck},
     {"spacereorder", RunSpaceReorderCheck},
     {"peeklinks", RunPeekLinksCheck},
+    {"spaceslide", RunSpaceSlideCheck},
+    {"spaceicon", RunSpaceIconCheck},
+    {"themeeditor", RunThemeEditorCheck},
+    {"profilesets", RunProfileSetsCheck},
+    {"spaceheader", RunSpaceHeaderCheck},
+    {"littledock", RunLittleDockCheck},
+    {"littleopen", RunLittleOpenCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
 // (SELFTEST-TABSPARITY-DEBUG), so the suite's time budget stays visible as
 // checks are added.
-static void RunTabsChecksFrom(size_t i, MainWindowController *w,
+static void RunTabsChecksFrom(size_t i, size_t end, MainWindowController *w,
                               NSMutableString *times, void (^done)(void)) {
-  if (i == sizeof(kTabsChecks) / sizeof(kTabsChecks[0])) {
+  if (i == end) {
     std::printf("SELFTEST-TABSPARITY-DEBUG secs%s\n", times.UTF8String);
     std::fflush(stdout);
     return done();
@@ -1967,12 +2635,33 @@ static void RunTabsChecksFrom(size_t i, MainWindowController *w,
   kTabsChecks[i].run(w, ^{
     [times appendFormat:@" %s=%.1f", kTabsChecks[i].name,
                         CFAbsoluteTimeGetCurrent() - t0];
-    RunTabsChecksFrom(i + 1, w, times, done);
+    RunTabsChecksFrom(i + 1, end, w, times, done);
   });
 }
 
 void RunTabsParityChecks(MainWindowController *w, void (^done)(void)) {
-  RunTabsChecksFrom(0, w, [NSMutableString string], done);
+  RunTabsChecksFrom(0, sizeof(kTabsChecks) / sizeof(kTabsChecks[0]), w,
+                    [NSMutableString string], done);
+}
+// The parity part runs as two halves side by side (scripts/selftest.sh), each
+// stopped at 120 s on CI. With every tab check at the end of the first half it
+// took 118 s on CI and the second 103 s (Dec 16 2026), so the checks from
+// "spaceslide" on run at the end of the third part (parity3, menus and keys),
+// the lightest.
+static size_t TabsHalfway() {
+  size_t n = sizeof(kTabsChecks) / sizeof(kTabsChecks[0]);
+  for (size_t i = 0; i < n; ++i)
+    if (!strcmp(kTabsChecks[i].name, "spaceslide"))
+      return i;
+  return n;
+}
+void RunTabsParityChecksFirstHalf(MainWindowController *w, void (^done)(void)) {
+  RunTabsChecksFrom(0, TabsHalfway(), w, [NSMutableString string], done);
+}
+void RunTabsParityChecksSecondHalf(MainWindowController *w,
+                                   void (^done)(void)) {
+  RunTabsChecksFrom(TabsHalfway(), sizeof(kTabsChecks) / sizeof(kTabsChecks[0]),
+                    w, [NSMutableString string], done);
 }
 
 static void RunTabsListFrom(NSArray<NSValue *> *runs, NSUInteger i,
@@ -2017,6 +2706,13 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"spaceedit" : [NSValue valueWithPointer:(void *)RunSpaceEditCheck],
     @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
     @"peeklinks" : [NSValue valueWithPointer:(void *)RunPeekLinksCheck],
+    @"spaceslide" : [NSValue valueWithPointer:(void *)RunSpaceSlideCheck],
+    @"spaceicon" : [NSValue valueWithPointer:(void *)RunSpaceIconCheck],
+    @"themeeditor" : [NSValue valueWithPointer:(void *)RunThemeEditorCheck],
+    @"profilesets" : [NSValue valueWithPointer:(void *)RunProfileSetsCheck],
+    @"spaceheader" : [NSValue valueWithPointer:(void *)RunSpaceHeaderCheck],
+    @"littledock" : [NSValue valueWithPointer:(void *)RunLittleDockCheck],
+    @"littleopen" : [NSValue valueWithPointer:(void *)RunLittleOpenCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.

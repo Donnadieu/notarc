@@ -205,6 +205,26 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"newspace"]) {
       ArcSpace* s = [c createSpaceNamed:arg.length ? arg : @"Empty"];
       if (s) [c switchToSpace:s];
+    } else if ([cmd isEqual:@"space-slide-freeze"] && args.count >= 2) {  // <space> <secs>: the slide held mid-way
+      NSUInteger i = (NSUInteger)args[0].integerValue;
+      if (i < c.spaces.count) [c switchToSpace:c.spaces[i]];
+      NSMutableArray<NSView*>* stack = [NSMutableArray arrayWithObject:c.window.contentView];
+      int held = 0;
+      while (stack.count) {
+        NSView* v = stack.lastObject;
+        [stack removeLastObject];
+        [stack addObjectsFromArray:v.subviews];
+        CALayer* l = v.layer;
+        if (![l animationForKey:@"spaceSlide"] && ![l animationForKey:@"transition"]) continue;
+        l.speed = 0;
+        l.timeOffset = args[1].doubleValue;
+        ++held;
+      }
+      std::printf("VISUAL space-slide-freeze held=%d\n", held);
+    } else if ([cmd isEqual:@"theme-picker"]) {  // Arc's theme editor popover (arc-parity 4)
+      [c editThemeColor:nil];
+    } else if ([cmd isEqual:@"space-icon-picker"]) {  // Arc's Emoji / Icon popover (arc-parity 4)
+      [c changeSpaceIcon:nil];
     } else if ([cmd isEqual:@"space-rename"]) {  // the Space title as a field, name selected (arc-parity 4)
       [c renameCurrentSpace:nil];
     } else if ([cmd isEqual:@"space-reorder-hold"] && args.count >= 2) {  // <from> <slot>: an icon held mid-drag
@@ -455,7 +475,7 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"shot-popover"]) {  // shot-popover <name>: the site control center's content on its own
       // An offscreen window's popover gets placed on a real screen (where it's kept invisible), so draw its content
       // view instead, over the popover's own dark or light material colour.
-      NSPopover* p = [c valueForKey:@"_sitePopover"];
+      NSPopover* p = [c valueForKey:args.count >= 2 ? args[1] : @"_sitePopover"];  // shot-popover <name> [ivar]
       NSView* v = p.contentViewController.view;
       if (v) {
         // Popover text is drawn vibrant, which a plain cache of the popover doesn't keep: move the content into a
@@ -474,18 +494,51 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
         NSView* frameView = tmp.contentView.superview ?: v;
         NSBitmapImageRep* rep = [frameView bitmapImageRepForCachingDisplayInRect:frameView.bounds];
         [frameView cacheDisplayInRect:frameView.bounds toBitmapImageRep:rep];
-        NSString* path = [self.outDir stringByAppendingPathComponent:[arg stringByAppendingString:@".png"]];
+        NSString* name = args.count >= 2 ? args[0] : arg;
+        NSString* path = [self.outDir stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
         BOOL ok = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
         std::printf("VISUAL shot-popover %s %s %.0fx%.0f\n", arg.UTF8String, ok ? "ok" : "failed", b.size.width, b.size.height);
       } else {
         std::printf("VISUAL shot-popover none\n");
       }
+    } else if ([cmd isEqual:@"shot-menu"]) {  // shot-menu <name>: the Space menu and its Set Profile submenu (arc-parity 4)
+      NSMenu* menu = [c performSelector:@selector(spaceMenu)];
+      NSMenu* sub = [c profileMenuItem].submenu;
+      NSString* outDir = self.outDir;
+      void (^capture)(NSMenu*, NSString*) = ^(NSMenu* m, NSString* file) {
+        NSTimer* t = [NSTimer timerWithTimeInterval:0.6 repeats:NO block:^(NSTimer*) {
+          NSWindow* best = nil;
+          for (NSWindow* win in NSApp.windows)
+            if (win.visible && [NSStringFromClass(win.class) containsString:@"Menu"] &&
+                NSWidth(win.frame) * NSHeight(win.frame) > NSWidth(best.frame) * NSHeight(best.frame))
+              best = win;
+          NSView* v = best.contentView.superview ?: best.contentView;
+          BOOL ok = NO;
+          if (v) {
+            NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+            [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+            ok = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                writeToFile:[outDir stringByAppendingPathComponent:[file stringByAppendingString:@".png"]]
+                 atomically:YES];
+          }
+          std::printf("VISUAL shot-menu %s %s %s\n", file.UTF8String, ok ? "ok" : "failed",
+                      best ? NSStringFromClass(best.class).UTF8String : "none");
+          [m cancelTrackingWithoutAnimation];
+        }];
+        [NSRunLoop.currentRunLoop addTimer:t forMode:NSRunLoopCommonModes];
+        NSView* host = c.window.contentView;
+        [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(40, NSMaxY(host.bounds) - 160) inView:host];
+      };
+      capture(menu, arg);
+      capture(sub, [arg stringByAppendingString:@"-submenu"]);
     } else if ([cmd isEqual:@"js"]) {  // run a script in the shown tab
       if (c.shownItem) [c runJS:arg inItem:c.shownItem];
     } else if ([cmd isEqual:@"poll-media"]) {
       [c pollMediaNow];
     } else if ([cmd isEqual:@"load"]) {
       [c openTabsForSelfTest:(NSUInteger)arg.integerValue];
+    } else if ([cmd isEqual:@"space-header-hover"]) {  // space-header-hover 1|0: Arc's hover look on the Space title
+      [c setSpaceHeaderHoveredForTest:arg.boolValue];
     } else if ([cmd isEqual:@"do"]) {
       SEL s = NSSelectorFromString(arg);
       if ([c respondsToSelector:s]) [NSApp sendAction:s to:c from:nil];
