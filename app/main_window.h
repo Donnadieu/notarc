@@ -546,6 +546,10 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: the sidebar's top-row buttons that show, left to right, as "name@minX-maxX" (toggle, back, forward, reload,
 // more), in sidebar coordinates.
 - (NSString*)navButtonsLayoutForTest;
+// Tests: one top-row button ("toggle", "back", "forward", "reload") as Arc is measured: its frame from the sidebar's
+// top-left ("x,y,w,h"), whether it's enabled, its tooltip, and the hover square shown while hovered (set on / off
+// first): "square=<0|1> radius=<r> alpha=<a>".
+- (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered;
 - (NSString*)reloadButtonStateForTest;
 - (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)

@@ -162,6 +162,9 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Sidebar widths as in Arc 1.177: new windows open at 228 pt, the edge drags between 164 and 500 pt, dragging well
   past the minimum collapses the sidebar, and a narrow sidebar puts the toggle and reload in a "..." button.
   New check: SIDEBARWIDTH.
+- The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
+  their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
+- Tests: the window and sidebar checks run as their own part, beside the parity part, so it stays inside its time.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

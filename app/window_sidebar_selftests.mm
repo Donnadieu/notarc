@@ -469,8 +469,55 @@ static void RunSidebarWidthCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-NAVBUTTONS: the sidebar's top row as Arc 1.177 draws it at its 228 pt default (shots/arc/3/top-*-hover-*):
+// 32 x 32 buttons 7 pt from the top, the toggle at x 77 and back / forward / reload at 122 / 156 / 190. Hovering an
+// enabled one shows a rounded square (radius ~6) of black ~7% (light) / white ~8% (dark); a disabled one shows none.
+// Each has Arc's tooltip ("Hide sidebar", "Go back", "Go forward", "Reload this page").
+// Fields: frames, hoverSquare (toggle and reload, light and dark), noSquareDisabled (back with no history), squareGoes
+// (gone when the pointer leaves), tips.
+static void RunNavButtonsCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  NSDictionary* want = @{ @"toggle" : @"77,7,32,32", @"back" : @"122,7,32,32", @"forward" : @"156,7,32,32", @"reload" : @"190,7,32,32" };
+  NSMutableString* dbg = [NSMutableString string];
+  BOOL frames = YES, tips = YES;
+  NSDictionary* wantTip = @{ @"toggle" : @"Hide sidebar", @"back" : @"Go back", @"forward" : @"Go forward", @"reload" : @"Reload this page" };
+  for (NSString* k in @[ @"toggle", @"back", @"forward", @"reload" ]) {
+    NSDictionary* st = [w navButtonStateForTest:k hovered:NO];
+    if (![st[@"frame"] isEqual:want[k]]) frames = NO;
+    if (![st[@"tip"] hasPrefix:wantTip[k]]) tips = NO;
+    [dbg appendFormat:@" %@=[%@ en=%@ tip=%@]", k, st[@"frame"], st[@"enabled"], st[@"tip"]];
+  }
+  BOOL hoverSquare = YES;
+  for (NSString* mode in @[ @"light", @"dark" ]) {
+    [w setColorScheme:mode forSpace:sp];
+    for (NSString* k in @[ @"toggle", @"reload" ]) {
+      NSDictionary* st = [w navButtonStateForTest:k hovered:YES];
+      double a = [st[@"alpha"] doubleValue], r = [st[@"radius"] doubleValue];
+      if (![st[@"square"] boolValue] || a < 0.05 || a > 0.10 || r < 5 || r > 7) hoverSquare = NO;
+      [dbg appendFormat:@" %@-%@:sq=%@ a=%.3f r=%.1f", mode, k, st[@"square"], a, r];
+      [w navButtonStateForTest:k hovered:NO];
+    }
+  }
+  [w setColorScheme:scheme forSpace:sp];
+  NSString* off = ![[w navButtonStateForTest:@"forward" hovered:NO][@"enabled"] boolValue] ? @"forward" : @"back";
+  NSDictionary* dis = [w navButtonStateForTest:off hovered:YES];
+  BOOL noSquareDisabled = ![dis[@"enabled"] boolValue] && ![dis[@"square"] boolValue];
+  [w navButtonStateForTest:off hovered:NO];
+  [w navButtonStateForTest:@"toggle" hovered:YES];
+  BOOL squareGoes = ![[w navButtonStateForTest:@"toggle" hovered:NO][@"square"] boolValue];
+  std::printf("SELFTEST-NAVBUTTONS frames=%d hoverSquare=%d noSquareDisabled=%d squareGoes=%d tips=%d\n", frames, hoverSquare,
+              noSquareDisabled, squareGoes, tips);
+  if (!(frames && hoverSquare && noSquareDisabled && tips)) std::printf("SELFTEST-NAVBUTTONS-DEBUG%s\n", dbg.UTF8String);
+  std::fflush(stdout);
+  [w setSidebarWidth:start];
+  After(0.3, done);
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, then); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, then); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -480,6 +527,12 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"navbuttons"]) {
+    BrowserClient::SetTestResponse("https://nav.example/", "<html><title>Nav</title><body>n</body></html>");
+    [window openInNewTab:@"https://nav.example/"];
+    After(4, ^{ RunNavButtonsCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"sidebarwidth"]) {

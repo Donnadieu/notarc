@@ -445,6 +445,8 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"rename"]) {  // rename <tab>: its name edited in place, as after a double-click on it
       ArcItem* t = FindTab(c.currentSpace, arg);
       if (t) [c clickSidebarItemForTest:t atCellPoint:NSMakePoint(80, 20) clicks:2];
+    } else if ([cmd isEqual:@"nav-hover"]) {  // nav-hover <toggle|back|forward|reload>: its hover square
+      for (NSString* k in @[ @"toggle", @"back", @"forward", @"reload" ]) [c navButtonStateForTest:k hovered:[k isEqual:arg]];
     } else if ([cmd isEqual:@"pill-hover"]) {  // show the address pill's hover row (V69)
       [c setPillHoveredForTest:arg.length == 0 || arg.boolValue];
     } else if ([cmd isEqual:@"fake-extension"] && args.count >= 2) {  // fake-extension <name> <#hex>: a lettered icon

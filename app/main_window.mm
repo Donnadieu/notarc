@@ -70,7 +70,7 @@
 
 // Arc 1.177: a new window's sidebar is 228 pt; its edge drags between 164 and 500 pt (arcvm/sec3.json).
 const CGFloat kSidebarDefaultWidth = 228, kSidebarMinWidth = 164, kSidebarMaxWidth = 500;
-static const CGFloat kNavCompactBelow = 214;  // the toggle (81-107) and back (W - 103) would come within 4 pt
+static const CGFloat kNavCompactBelow = 220;  // the toggle (77-109) and back (W - 106) would come within 4 pt
 
 // The width the sidebar opens at: the main window's last one (kept in the settings), else Arc's default.
 static CGFloat SavedSidebarWidth() {
@@ -1033,6 +1033,62 @@ static BOOL IsDark(NSView* v) {
   [CATransaction commit];
 }
 - (BOOL)fadesForTest { return self.layer.mask != nil; }
+@end
+
+// Arc's sidebar top-row button: hovering an enabled one shows a rounded square behind its icon (black ~7% in light,
+// white ~8% in dark, radius 6; shots/arc/3/top-*-hover-*). A disabled one shows none.
+@interface NavHoverButton : NSButton
+@property(nonatomic) BOOL hovered;
+- (void)setHoveredForTest:(BOOL)on;
+@end
+@implementation NavHoverButton {
+  CALayer* _square;
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent*)e { self.hovered = YES; }
+- (void)mouseExited:(NSEvent*)e { self.hovered = NO; }
+- (void)setHoveredForTest:(BOOL)on { self.hovered = on; }
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  [self updateSquare];
+}
+- (void)setHovered:(BOOL)hovered {
+  _hovered = hovered;
+  [self updateSquare];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateSquare];
+}
+- (void)updateSquare {
+  self.wantsLayer = YES;
+  if (!_square) {
+    _square = [CALayer layer];
+    _square.name = @"hoverSquare";
+    _square.cornerRadius = 6;
+    [self.layer insertSublayer:_square atIndex:0];
+  }
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _square.frame = self.layer.bounds;
+  _square.backgroundColor = (dark ? [NSColor colorWithWhite:1 alpha:0.08] : [NSColor colorWithWhite:0 alpha:0.07]).CGColor;
+  _square.hidden = !(_hovered && self.enabled);
+  [CATransaction commit];
+}
+- (void)layout {
+  [super layout];
+  [self updateSquare];
+}
 @end
 
 // The close button Arc shows at the right of a tab row while it's hovered.
@@ -3175,7 +3231,7 @@ static char kSpaceIconFillerKey;
   strip.target = self;
   strip.doubleClickAction = @selector(performTitleBarDoubleClick);
   [sidebar addSubview:strip positioned:NSWindowBelow relativeTo:nil];  // only where nothing else is
-  SidebarTopStripView* navRow = [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 37, _sidebarWidth, 28)];
+  SidebarTopStripView* navRow = [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 39, _sidebarWidth, 32)];  // Arc: buttons 7-39 pt from the top
   navRow.target = self;
   navRow.doubleClickAction = @selector(performTitleBarDoubleClick);
   _sidebarNav = navRow;
@@ -3183,12 +3239,15 @@ static char kSpaceIconFillerKey;
   NSArray* nav = @[ @[ @"sidebar.left", @"toggleSidebar:", @81 ], @[ @"arrow.left", @"goBack:", @170 ],
                     @[ @"arrow.right", @"goForward:", @204 ], @[ @"arrow.clockwise", @"reloadPage:", @238 ] ];
   for (NSArray* n in nav) {
-    NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:n[0] accessibilityDescription:nil]
-                                     target:self action:NSSelectorFromString(n[1])];
+    NSButton* b = [NavHoverButton buttonWithImage:[NSImage imageWithSystemSymbolName:n[0] accessibilityDescription:nil]
+                                           target:self action:NSSelectorFromString(n[1])];
     b.bordered = NO;
     b.contentTintColor = SidebarIconColor();
     b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
-    b.frame = NSMakeRect([n[2] doubleValue], 1, 26, 26);  // placed by layoutNavButtons
+    b.frame = NSMakeRect([n[2] doubleValue], 0, 32, 32);  // placed by layoutNavButtons
+    // Arc's tooltips name the action and its shortcut.
+    b.toolTip = [n[1] isEqual:@"toggleSidebar:"] ? @"Hide sidebar  \u2318S" : [n[1] isEqual:@"goBack:"] ? @"Go back  \u2318["
+              : [n[1] isEqual:@"goForward:"] ? @"Go forward  \u2318]" : @"Reload this page  \u2318R";
     if ([n[1] isEqual:@"goBack:"]) _navBack = b;
     if ([n[1] isEqual:@"goForward:"]) _navForward = b;
     if ([n[1] isEqual:@"reloadPage:"]) {
@@ -3199,8 +3258,8 @@ static char kSpaceIconFillerKey;
     [_sidebarNav addSubview:b];
   }
   // Arc: in a narrow sidebar the toggle and reload go into a "..." button after forward.
-  _navMore = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
-                                target:self action:@selector(showNavOverflowMenu:)];
+  _navMore = [NavHoverButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                                      target:self action:@selector(showNavOverflowMenu:)];
   _navMore.bordered = NO;
   _navMore.contentTintColor = SidebarIconColor();
   _navMore.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
@@ -5954,16 +6013,17 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   _navToggle.hidden = compact;
   _navReload.hidden = compact;
   _navMore.hidden = !compact;
-  _navToggle.frame = NSMakeRect(81, 1, 26, 26);
+  // Arc: 32 x 32 buttons 7 pt from the window's top; the toggle at 77, back / forward / reload at W - 106 / 72 / 38.
+  _navToggle.frame = NSMakeRect(77, 0, 32, 32);
   if (compact) {
-    _navBack.frame = NSMakeRect(W - 87, 2, 24, 24);  // Arc's centres: W - 75, W - 50, W - 18
-    _navForward.frame = NSMakeRect(W - 62, 2, 24, 24);
-    _navMore.frame = NSMakeRect(W - 30, 2, 24, 24);
-    _navReload.frame = NSMakeRect(W - 35, 1, 26, 26);  // hidden, but kept inside the sidebar
+    _navBack.frame = NSMakeRect(W - 87, 4, 24, 24);  // Arc's centres: W - 75, W - 50, W - 18
+    _navForward.frame = NSMakeRect(W - 62, 4, 24, 24);
+    _navMore.frame = NSMakeRect(W - 30, 4, 24, 24);
+    _navReload.frame = NSMakeRect(W - 38, 0, 32, 32);  // hidden, but kept inside the sidebar
   } else {
-    _navBack.frame = NSMakeRect(W - 103, 1, 26, 26);
-    _navForward.frame = NSMakeRect(W - 69, 1, 26, 26);
-    _navReload.frame = NSMakeRect(W - 35, 1, 26, 26);
+    _navBack.frame = NSMakeRect(W - 106, 0, 32, 32);
+    _navForward.frame = NSMakeRect(W - 72, 0, 32, 32);
+    _navReload.frame = NSMakeRect(W - 38, 0, 32, 32);
   }
 }
 - (IBAction)showNavOverflowMenu:(id)sender {
@@ -6023,7 +6083,7 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
     if (NSMaxX(f) > listRight + 1) { [bad addObject:[NSString stringWithFormat:@"row%ld(%.0f>%.0f)", (long)r, NSMaxX(f), listRight]]; break; }
   }
   NSView* back = _navBack;  // Arc keeps back / forward / reload at the right end
-  CGFloat backRight = _navMore.hidden ? W - 77 : W - 63;  // Arc's narrow row: back, forward, "..." (layoutNavButtons)
+  CGFloat backRight = _navMore.hidden ? W - 74 : W - 63;  // Arc's narrow row: back, forward, "..." (layoutNavButtons)
   if (back && fabs(NSMaxX([back convertRect:back.bounds toView:_sidebar]) - backRight) > 1.5) [bad addObject:@"navRight"];
   if (!_sidebar.hidden && NSMinX(_content.frame) < W - 0.5) [bad addObject:@"card"];
   return [NSString stringWithFormat:@"fits=%d width=%.0f bad=%@", bad.count == 0, W, [bad componentsJoinedByString:@","]];
@@ -12583,7 +12643,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     _navReload.image = [NSImage imageWithSystemSymbolName:stop ? @"xmark" : @"arrow.clockwise"
                                  accessibilityDescription:stop ? @"Stop" : @"Reload"];
     _navReload.action = stop ? @selector(stopLoadingPage:) : @selector(reloadPage:);
-    _navReload.toolTip = stop ? @"Stop loading this page" : @"Reload this page";
+    _navReload.toolTip = stop ? @"Stop loading this page  \u2318." : @"Reload this page  \u2318R";
   }
 }
 - (BOOL)spaceDotsAreArcStyle {  // tests: every dot filled, the current one brighter
@@ -12715,7 +12775,7 @@ static NSUInteger gTitleBarDoubleClicks;
 }
 - (NSPoint)emptySidebarTopPointForTest {
   NSRect nav = [_sidebarNav convertRect:_sidebarNav.bounds toView:nil];
-  return NSMakePoint(NSMinX(nav) + 125, NSMidY(nav));
+  return NSMakePoint(NSMinX(nav) + 115, NSMidY(nav));  // between the toggle (77-109) and back (122-154)
 }
 - (NSPoint)emptySidebarSpacePointForTest {
   NSInteger n = _outline.numberOfRows;
@@ -12725,6 +12785,30 @@ static NSUInteger gTitleBarDoubleClicks;
   CGFloat y = NSMaxY(last) + 40;  // the outline is flipped
   if (y > NSMaxY(visible) - 4) return NSZeroPoint;
   return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
+}
+- (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered {
+  NSButton* b = [name isEqual:@"toggle"] ? _navToggle : [name isEqual:@"back"] ? _navBack
+              : [name isEqual:@"forward"] ? _navForward : [name isEqual:@"reload"] ? _navReload : nil;
+  if (!b) return @{};
+  SEL setHover = NSSelectorFromString(@"setHoveredForTest:");
+  if ([b respondsToSelector:setHover]) ((void (*)(id, SEL, BOOL))[b methodForSelector:setHover])(b, setHover, hovered);
+  NSRect f = [b convertRect:b.bounds toView:_sidebar];
+  CGFloat top = NSHeight(_sidebar.bounds) - NSMaxY(f);
+  CALayer* sq = nil;
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) sq = l;
+  __block CGFloat alpha = 0;
+  [self.window.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    if (sq && !sq.hidden && sq.backgroundColor) alpha = CGColorGetAlpha(sq.backgroundColor) * sq.opacity;
+  }];
+  return @{
+    @"frame" : [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f", NSMinX(f), top, NSWidth(f), NSHeight(f)],
+    @"enabled" : @(b.enabled),
+    @"tip" : b.toolTip ?: @"",
+    @"square" : @(alpha > 0.01),
+    @"radius" : @(sq.cornerRadius),
+    @"alpha" : @(alpha),
+  };
 }
 - (NSString*)navButtonsLayoutForTest {
   NSMutableArray* parts = [NSMutableArray array];
