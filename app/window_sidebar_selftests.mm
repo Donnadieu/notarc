@@ -694,7 +694,8 @@ static void RunLibraryRailCheck(MainWindowController* w, void (^done)(void)) {
 // 11 pt semibold text with no icon, its right end at 210, grey (50%), darker (85% light / 80% dark) under the pointer;
 // "+" centred at x 25, "New Tab" text from x 45, both 50%.
 // Over the line (above the row) Clear shows but the New Tab pill stays plain, as in Arc.
-// Fields: height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab, hoverArea.
+// A click on the row opens the command bar for a new tab; on the line, nothing.
+// Fields: height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab, hoverArea, click.
 static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
   CGFloat start = w.sidebarWidth;
   [w setSidebarWidth:228];
@@ -709,6 +710,21 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
     added = YES;
   }
   After(0.4, ^{
+    // Arc: a click on "+ New Tab" opens the command bar for a new tab; a click on the line above it does nothing.
+    NSTableCellView* hc = nil;
+    {
+      NSOutlineView* ov = [w valueForKey:@"_outline"];
+      NSInteger hr = [ov rowForItem:sp.unpinned];
+      hc = hr >= 0 ? [ov viewAtColumn:0 row:hr makeIfNecessary:YES] : nil;
+    }
+    CGFloat hh = NSHeight(hc.bounds);
+    NSPoint onRow = NSMakePoint(60, hc.flipped ? hh - 20 : 20), onLine = NSMakePoint(60, hc.flipped ? 6 : hh - 6);
+    [w clickSidebarItemForTest:sp.unpinned atCellPoint:onLine clicks:1];
+    BOOL lineClick = ![w commandBarOpenForNewTabForTest];
+    [w hideCommandBar];
+    [w clickSidebarItemForTest:sp.unpinned atCellPoint:onRow clicks:1];
+    BOOL rowClick = [w commandBarOpenForNewTabForTest];
+    [w hideCommandBar];
     NSDictionary* lineHover = [w todayHoverAtLine:YES];
     NSDictionary* rowHover = [w todayHoverAtLine:NO];
     NSDictionary* A = [w todayHeaderStateForTest:NO clearHovered:NO];
@@ -733,14 +749,16 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
       // Over the line: Clear shows and the New Tab pill stays plain; over the row: both.
       BOOL hoverArea = [lineHover[@"clear"] boolValue] && ![lineHover[@"pill"] boolValue] && [rowHover[@"clear"] boolValue] &&
                        [rowHover[@"pill"] boolValue];
+      BOOL click = rowClick && lineClick;
       std::printf("SELFTEST-TODAYHEADER height=%d line=%d lineShort=%d clearPlace=%d clearLook=%d clearInk=%d clearHover=%d "
-                  "newTab=%d hoverArea=%d\n", height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab,
-                  hoverArea);
+                  "newTab=%d hoverArea=%d click=%d\n", height, line, lineShort, clearPlace, clearLook, clearInk, clearHover,
+                  newTab, hoverArea, click);
       if (!hoverArea)
         std::printf("SELFTEST-TODAYHEADER-DEBUG line=%s row=%s\n",
                     [[lineHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
                     [[rowHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
-      if (!(height && line && lineShort && clearPlace && clearLook && clearInk && clearHover && newTab && hoverArea))
+      if (!click) std::printf("SELFTEST-TODAYHEADER-DEBUG rowClick=%d lineClick=%d\n", rowClick, lineClick);
+      if (!(height && line && lineShort && clearPlace && clearLook && clearInk && clearHover && newTab && hoverArea && click))
         std::printf("SELFTEST-TODAYHEADER-DEBUG A=%s B=%s C=%s D=%s\n",
                     [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
                     [[B description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
