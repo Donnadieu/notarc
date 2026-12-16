@@ -3,6 +3,11 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
+  history"), and Arc's own addresses work: arc://history (and any arc:// page) opens Chromium's page underneath.
+  New check: HISTORYARC (search, Cmd-click and middle-click to a new tab, click, Remove from history).
+
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
   of the page again. With Chrome-style pages, the next tab's page covered its right side. New check: FLOATABOVE.

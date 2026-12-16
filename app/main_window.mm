@@ -137,6 +137,8 @@ cef_cookie_same_site_t SameSiteFromChromiumDB(int v) {
 NSString* ResolveCommandBarInput(NSString* input) {
   NSString* text = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (!text.length) return nil;
+  // Arc's own pages are arc://<page> (arc://history, arc://extensions...): Chromium's chrome://<page> underneath.
+  if ([text.lowercaseString hasPrefix:@"arc://"]) return [@"chrome://" stringByAppendingString:[text substringFromIndex:6]];
   BOOL hasScheme = [text rangeOfString:@"://"].location != NSNotFound || [text hasPrefix:@"about:"];
   BOOL looksLikeHost = [text rangeOfString:@" "].location == NSNotFound &&
                        ([text containsString:@"."] || [text hasPrefix:@"localhost"]);
@@ -6042,14 +6044,20 @@ static NSString* AdBlockSiteKey(NSString* host) {
 }
 
 - (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y {
+  [self clickPageForTest:item x:x y:y middle:NO command:NO];
+}
+
+- (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y middle:(BOOL)middle command:(BOOL)command {
   auto it = _browsers.find(item.browserId);
   if (it == _browsers.end()) return;
   CefMouseEvent m;
   m.x = x;
   m.y = y;
+  m.modifiers = (command ? EVENTFLAG_COMMAND_DOWN : 0) | (middle ? EVENTFLAG_MIDDLE_MOUSE_BUTTON : 0);
+  cef_mouse_button_type_t b = middle ? MBT_MIDDLE : MBT_LEFT;
   it->second->GetHost()->SendMouseMoveEvent(m, false);
-  it->second->GetHost()->SendMouseClickEvent(m, MBT_LEFT, false, 1);
-  it->second->GetHost()->SendMouseClickEvent(m, MBT_LEFT, true, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, b, false, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, b, true, 1);
 }
 
 - (ArcItem*)hungItem { return _hungItem; }
