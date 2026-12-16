@@ -1,6 +1,7 @@
 #import "app/split_parity_selftests.h"
 
 #include <cstdio>
+#include <objc/message.h>
 
 #import "app/browser_client.h"
 #import "app/main_window.h"
@@ -82,10 +83,106 @@ static void RunSplitFocusCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
-void RunSplitParityChecks(MainWindowController* w, void (^done)(void)) { RunSplitFocusCheck(w, done); }
+
+// Adds a pane to the shown tab through the command bar, as a person does: the menu command opens the bar, the address
+// is typed and Return pressed. Then `then` with the panes, left to right / top to bottom as the model has them.
+static void AddPane(MainWindowController* w, SEL action, NSString* url, void (^then)(BOOL barOpened)) {
+  NSWindow* bar = [w commandBarWindow];
+  BOOL wasOpen = bar.isVisible;
+  ((void (*)(id, SEL, id))objc_msgSend)(w, action, nil);
+  BOOL opened = !wasOpen && [w commandBarWindow].isVisible;
+  if (opened) {  // typed only into an open bar (with four panes it doesn't open)
+    NSTextField* field = [w valueForKey:@"_commandField"];
+    field.stringValue = url;
+    [(id<NSTextFieldDelegate>)w controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                                                    object:field]];  // as typing does
+    [w commandBarHandleSelectorForTest:@selector(insertNewline:)];
+  }
+  After(1.2, ^{ then(opened); });
+}
+
+static NSRect FrameOf(MainWindowController* w, ArcItem* item) {
+  NSArray<ArcItem*>* panes = [w visiblePanesForTest];
+  NSArray<NSValue*>* frames = [w paneFrames];
+  NSUInteger i = [panes indexOfObject:item];
+  return i != NSNotFound && i < frames.count ? frames[i].rectValue : NSZeroRect;
+}
+
+// SELFTEST-SPLITADD: Arc's Add Split View (^Shift=, "new right split view") and its bottom twin ("new bottom split
+// view"). keys: the menu's Add Split View is ^Shift=. bar: each opens the command bar for the new pane's page.
+// right: the page typed there opens as a pane to the right of the tab, and is the one shown. bottom: the horizontal
+// command puts it below. four: a split holds at most four panes, like Arc; a
+// fifth Add Split View changes nothing.
+static void RunSplitAddCheck(MainWindowController* w, void (^done)(void)) {
+  for (NSString* n in @[ @"a1", @"a2", @"b1", @"b2", @"c3", @"c4", @"c5" ]) {
+    NSString* page = [NSString stringWithFormat:@"<html><head><title>Add %@</title></head><body>%@</body></html>", n, n];
+    BrowserClient::SetTestResponse([NSString stringWithFormat:@"https://add-%@.example/", n].UTF8String, page.UTF8String);
+  }
+  NSMutableArray<NSMenuItem*>* addItems = [NSMutableArray array];
+  FindItems(NSApp.mainMenu, @selector(addVerticalSplit:), addItems);
+  NSMenuItem* add = addItems.firstObject;
+  BOOL keys = add && [add.keyEquivalent isEqualToString:@"="] &&
+              (add.keyEquivalentModifierMask & (NSEventModifierFlagControl | NSEventModifierFlagShift | NSEventModifierFlagCommand |
+                                                NSEventModifierFlagOption)) ==
+                  (NSEventModifierFlagControl | NSEventModifierFlagShift);
+  [w openInNewTab:@"https://add-a1.example/p"];
+  After(1, ^{
+    ArcItem* a1 = w.shownItem;
+    AddPane(w, @selector(addVerticalSplit:), @"https://add-a2.example/p", ^(BOOL bar1) {
+      ArcItem* a2 = w.shownItem;
+      NSRect f1 = FrameOf(w, a1), f2 = FrameOf(w, a2);
+      NSString* dbgA = [NSString stringWithFormat:@"shown=%@ same=%d panes=%lu", a2.url, a2 == a1,
+                                                  (unsigned long)[w visiblePanesForTest].count];
+      BOOL right = a2 != a1 && [a2.url hasPrefix:@"https://add-a2.example/"] && [w visiblePanesForTest].count == 2 &&
+                   NSMinX(f2) >= NSMaxX(f1) - 2 && fabs(NSMinY(f1) - NSMinY(f2)) < 2;
+      [w openInNewTab:@"https://add-b1.example/p"];
+      After(1, ^{
+        ArcItem* b1 = w.shownItem;
+        AddPane(w, @selector(addHorizontalSplit:), @"https://add-b2.example/p", ^(BOOL bar2) {
+          ArcItem* b2 = w.shownItem;
+          NSRect g1 = FrameOf(w, b1), g2 = FrameOf(w, b2);
+          // Pane frames are bottom-up (SPLIT2's topStacked reads them the same way): below = its top under pane 1's bottom.
+          NSString* dbgB = [NSString stringWithFormat:@"shown=%@ same=%d", b2.url, b2 == b1];
+          BOOL below = b2 != b1 && [b2.url hasPrefix:@"https://add-b2.example/"] && fabs(NSMinX(g1) - NSMinX(g2)) < 2 &&
+                       NSWidth(g2) > 0 && NSMaxY(g2) <= NSMinY(g1) + 2;
+          // Four panes, then a fifth Add Split View does nothing.
+          AddPane(w, @selector(addVerticalSplit:), @"https://add-c3.example/p", ^(BOOL) {
+            AddPane(w, @selector(addVerticalSplit:), @"https://add-c4.example/p", ^(BOOL) {
+              NSUInteger count4 = [w visiblePanesForTest].count;
+              ArcItem* shown4 = w.shownItem;
+              AddPane(w, @selector(addVerticalSplit:), @"https://add-c5.example/p", ^(BOOL bar5) {
+                BOOL four = count4 == 4 && [w visiblePanesForTest].count == 4 && w.shownItem == shown4 && !bar5 &&
+                            ![w tabWithURLPrefix:@"https://add-c5.example/"];
+                BOOL bar = bar1 && bar2;
+                std::printf("SELFTEST-SPLITADD keys=%d bar=%d right=%d below=%d four=%d\n", keys, bar, right, below, four);
+                if (!keys || !bar || !right || !below || !four)
+                  std::printf("SELFTEST-SPLITADD-DEBUG key=%s mods=%lu bar=%d,%d f1=%s f2=%s g1=%s g2=%s count4=%lu now=%lu a=%s b=%s\n",
+                              add.keyEquivalent.UTF8String ?: "-", (unsigned long)add.keyEquivalentModifierMask, bar1, bar2,
+                              NSStringFromRect(f1).UTF8String, NSStringFromRect(f2).UTF8String,
+                              NSStringFromRect(g1).UTF8String, NSStringFromRect(g2).UTF8String, (unsigned long)count4,
+                              (unsigned long)[w visiblePanesForTest].count, dbgA.UTF8String, dbgB.UTF8String);
+                std::fflush(stdout);
+                if ([w commandBarWindow].isVisible) [w commandBarHandleSelectorForTest:@selector(cancelOperation:)];
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+}
+
+void RunSplitParityChecks(MainWindowController* w, void (^done)(void)) {
+  RunSplitFocusCheck(w, ^{ RunSplitAddCheck(w, done); });
+}
 
 BOOL RunSplitParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqualToString:@"splitadd"]) {
+    After(3, ^{ RunSplitAddCheck(window, done); });
+    return YES;
+  }
   if (![@[ @"split10", @"splitfocus" ] containsObject:only ?: @""]) return NO;
-  After(3, ^{ RunSplitFocusCheck(window, done); });
+  After(3, ^{ RunSplitParityChecks(window, done); });
   return YES;
 }
