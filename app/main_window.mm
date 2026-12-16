@@ -11614,12 +11614,15 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
   NSView* frame = self.window.contentView.superview;
   NSView* hit = [frame hitTest:p];
   if (!hit) return NO;
-  // The window's own backdrop and the bare parts of the sidebar: the sidebar top, the empty list below the last tab,
-  // and the margin round the page card (Arc moves the window from all of these).
-  if (hit == frame || hit == self.window.contentView || hit == _themeView || hit == _sidebar || hit == _sidebarNav ||
-      hit == _edgeStrip || hit == _sidebarScroll || hit == _sidebarScroll.contentView ||
-      ([hit isKindOfClass:NSVisualEffectView.class] && hit.superview == self.window.contentView))
-    return YES;
+  // As in Arc 1.177 (recorded Dec 15 2026): the bare parts of the sidebar (its top, the empty list below the last tab)
+  // and the strip above the page card move the window. The margin beside and below the card doesn't, nor does the
+  // left-edge peek strip when the sidebar is hidden.
+  if (hit == _sidebar || hit == _sidebarNav || hit == _sidebarScroll || hit == _sidebarScroll.contentView) return YES;
+  if (hit == frame || hit == self.window.contentView || hit == _themeView ||
+      ([hit isKindOfClass:NSVisualEffectView.class] && hit.superview == self.window.contentView)) {
+    NSRect card = [_content convertRect:_content.bounds toView:nil];
+    return p.y >= NSMaxY(card);
+  }
   if (hit == _outline) return [_outline rowAtPoint:[_outline convertPoint:p fromView:nil]] < 0;
   return NO;
 }

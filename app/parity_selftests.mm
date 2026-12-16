@@ -408,9 +408,8 @@ static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSStr
 // wall time: on CI, just after start (tabs restoring), a page can draw no frame for that long (once in 60 runs: anim=0,
 // everything else 1), and its clock and animations stand still until it draws again; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
 // loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
-// normal Chrome one; brand: the page's client hints name Google Chrome (navigator.userAgentData.brands and the
-// hints: Sec-CH-UA header on the page's request), as Arc's do (Arc sends Chrome's brand list; plain CEF says only "Chromium", and Google's own
-// sites serve a Chromium-only browser a reduced app). webp and lottie need the network.
+// normal Chrome one; brand: the page's client hints list Chromium's own brands, with no "Google Chrome", as Arc's do
+// (recorded in Arc 1.177: Sec-CH-UA "Chromium";v="159", "Not/A)Brand";v="8"). webp and lottie need the network.
 static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://meet.google.com/", "<html><head><title>emoji</title><style>body{font:64px -apple-system;margin:0}\n"
 "@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-200px)}}\n"
@@ -450,18 +449,16 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
 @" let ren = '-'; if (g) { const x = g.getExtension('WEBGL_debug_renderer_info'); ren = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }\n"
 @" r.ua = /Chrome\\/\\d+/.test(navigator.userAgent) && !/HeadlessChrome/.test(navigator.userAgent) ? 1 : 0;\n"
 @" const br = navigator.userAgentData ? navigator.userAgentData.brands.map(b => b.brand + ' ' + b.version).join(', ') : '-';\n"
-@" r.brand = navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Google Chrome') ? 1 : 0;\n"
+@" r.brand = navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium') && !navigator.userAgentData.brands.some(b => b.brand === 'Google Chrome') ? 1 : 0;\n"
 @" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto, r.brand].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-') + '|' + br.replace(/\\|/g, '/');\n"
 @"})()\n" inItem:t];
     PollTitle(t, @"em|", 20, ^(NSString* title) {
       NSArray* f = [title componentsSeparatedByString:@"|"];
-      std::string hints = BrowserClient::LastTestClientHints();
       int v[11] = {0};
       for (int i = 0; i < 11 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
       std::printf("SELFTEST-EMOJI chromePages=%d glyph=%d color=%d anim=%d webp=%d lottie=%d webgl=%d ua=%d decoder=%d "
-                  "offscreen=%d noto=%d brand=%d hints=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6],
-                  v[7], v[8], v[9], v[10], hints.find("\"Google Chrome\"") != std::string::npos);
-      std::printf("SELFTEST-EMOJI-DEBUG hints=%s\n", hints.c_str());
+                  "offscreen=%d noto=%d brand=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
+                  v[9], v[10]);
       std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s brands=%s\n", f.count > 12 ? [f[12] UTF8String] : "-",
                   f.count > 13 ? [f[13] UTF8String] : "-", f.count > 14 ? [f[14] UTF8String] : "-",
                   f.count > 15 ? [f[15] UTF8String] : "-");
@@ -544,10 +541,11 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
 
 // SELFTEST-WINDOWDRAG: which presses move the window, as in Arc (Omar, Dec 15: "In Arc, if I click either on the web
 // view or the browser window, everything moves together"). A press is sent to the window like a real one (a mouse
-// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). Moves the window:
-// sidebarTop, sidebarEmpty (below the last tab), cardTop/cardRight/cardBottom (the margin round the page card), and
-// with the sidebar hidden hiddenTop/hiddenLeft/hiddenRight/hiddenBottom. Doesn't: cardLeft (the sidebar's right edge
-// resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card: the page's own).
+// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). As recorded in Arc
+// 1.177 (notarc-parity/arcvm/sec2drag.json, Dec 15 2026), moves the window: sidebarTop, sidebarEmpty (below the last
+// tab), cardTop (the strip above the page card) and, with the sidebar hidden, hiddenTop. Doesn't: cardRight and
+// cardBottom (the margin beside and below the card), hiddenLeft/hiddenRight/hiddenBottom, cardLeft (the sidebar's right
+// edge resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card).
 // stayed: the page is still on the card afterwards (PR #242), window: the window didn't really move.
 static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   NSWindow* win = w.window;
@@ -606,9 +604,9 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
         std::printf("SELFTEST-WINDOWDRAG sidebarTop=%d sidebarEmpty=%d cardTop=%d cardRight=%d cardBottom=%d cardLeft=%d "
                     "button=%d pill=%d page=%d pageTop=%d hiddenTop=%d hiddenLeft=%d hiddenRight=%d hiddenBottom=%d "
                     "hiddenPage=%d stayed=%d window=%d\n",
-                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), yes(@"cardRight"), yes(@"cardBottom"),
+                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), no(@"cardRight"), no(@"cardBottom"),
                     no(@"cardLeft"), no(@"button"), no(@"pill"), no(@"page"), no(@"pageTop"), yes(@"hiddenTop"),
-                    yes(@"hiddenLeft"), yes(@"hiddenRight"), yes(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
+                    no(@"hiddenLeft"), no(@"hiddenRight"), no(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
         std::printf("SELFTEST-WINDOWDRAG-DEBUG %s\n", [debug componentsJoinedByString:@" "].UTF8String);
         std::fflush(stdout);
         if (t && w.shownItem == t) [w closeCurrentTab];
