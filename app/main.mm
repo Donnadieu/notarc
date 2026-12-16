@@ -140,14 +140,18 @@ static int SelfTestShards() {
 }
 static BOOL SelfTestLateChecksHere() { return SelfTestShard() == 0 || SelfTestShard() == 2; }
 // The first half's timed checks each start at their own second. With four parts (NOTARC_SELFTEST_SHARDS=4, CI) the
-// first part runs those before 75 s and the fourth those from 75 s, 50 s earlier: a CI Mac has 3 slower cores, and all
-// of them at once in one process ran out of time (up to 249 s) and made timed checks fail.
+// first part runs those before 75 s and the fourth those from 75 s, kPartFourEarlier s earlier: a CI Mac has 3 slower
+// cores, and all of them at once in one process ran out of time (up to 249 s) and made timed checks fail.
+// 65 s earlier, not 50 (Dec 16): with 50 the fourth part sat idle from its launch checks (about 12 s) to its first slot
+// (25 s), then ended last of all four parts (113 to 119 s on CI, the third 93 to 106 s), and the 'parts 3 and 4' job
+// went past its 3 minutes whenever a merge changed a header most of app/ includes (a 50 to 60 s build).
+static const int kPartFourEarlier = 65;
 static void SelfTestSlot(double secs, dispatch_queue_t queue, dispatch_block_t block) {
   int shard = SelfTestShard();
   if (SelfTestShards() == 4 && (shard == 1 || shard == 4)) {
     BOOL late = secs >= 75;
     if ((shard == 4) != late) return;
-    if (late) secs -= 50;
+    if (late) secs -= kPartFourEarlier;
   }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), queue, block);
 }
@@ -988,7 +992,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     // With four parts the first ends after its last timed checks (before 75 s) and the fourth waits for the hang check
     // and Live Folders, as the first does otherwise.
     BOOL four = SelfTestShards() == 4;
-    int endAt = shard == 1 ? (four ? 95 : 150) : shard == 4 ? 100 : shard == 2 ? 5 : shard == 3 ? 3 : 170;
+    int endAt = shard == 1 ? (four ? 95 : 150) : shard == 4 ? 150 - kPartFourEarlier : shard == 2 ? 5 : shard == 3 ? 3 : 170;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, endAt * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
      WaitUntil(^{ return (BOOL)((shard == 1 && !four) || shard == 4 ? gCrashTestDone && gLiveFoldersDone
                                 : shard == 1 || shard == 3 ? YES
