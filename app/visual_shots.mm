@@ -205,6 +205,22 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"newspace"]) {
       ArcSpace* s = [c createSpaceNamed:arg.length ? arg : @"Empty"];
       if (s) [c switchToSpace:s];
+    } else if ([cmd isEqual:@"space-slide-freeze"] && args.count >= 2) {  // <space> <secs>: the slide held mid-way
+      NSUInteger i = (NSUInteger)args[0].integerValue;
+      if (i < c.spaces.count) [c switchToSpace:c.spaces[i]];
+      NSMutableArray<NSView*>* stack = [NSMutableArray arrayWithObject:c.window.contentView];
+      int held = 0;
+      while (stack.count) {
+        NSView* v = stack.lastObject;
+        [stack removeLastObject];
+        [stack addObjectsFromArray:v.subviews];
+        CALayer* l = v.layer;
+        if (![l animationForKey:@"spaceSlide"] && ![l animationForKey:@"transition"]) continue;
+        l.speed = 0;
+        l.timeOffset = args[1].doubleValue;
+        ++held;
+      }
+      std::printf("VISUAL space-slide-freeze held=%d\n", held);
     } else if ([cmd isEqual:@"space-rename"]) {  // the Space title as a field, name selected (arc-parity 4)
       [c renameCurrentSpace:nil];
     } else if ([cmd isEqual:@"space-reorder-hold"] && args.count >= 2) {  // <from> <slot>: an icon held mid-drag

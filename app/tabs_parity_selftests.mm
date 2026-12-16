@@ -1921,6 +1921,81 @@ static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACESLIDE (arc-parity 4, "Space switch slide animation (keyboard,
+// click, two-finger swipe)"). Arc (shots/arc/4/space-slide-ctrl{1,2}-*, frames
+// at 0.1 s): the Space title and its tab list slide sideways together, an
+// earlier Space comes in from the left and a later one from the right; the
+// Favorites, the address pill and the Space icons at the bottom stay put. The
+// same slide runs for Ctrl+number (the menu's key), a click on a Space icon and
+// a two-finger swipe across the sidebar.
+static void RunSpaceSlideCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *made = nil;
+  if (w.spaces.count < 2)
+    made = [w createSpaceNamed:@"Slide"];
+  [w selectSpaceAtIndex:0];
+  After(0.6, ^{
+    BOOL reduce =
+        NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    NSString *want1 = reduce ? @"none" : @"right",
+             *want0 = reduce ? @"none" : @"left";
+    // Keyboard: Ctrl+2 then Ctrl+1, through the menu items that own the keys.
+    NSMenuItem *k2 = TabsMenuItemForKey(NSApp.mainMenu, @"2",
+                                        NSEventModifierFlagControl),
+               *k1 = TabsMenuItemForKey(NSApp.mainMenu, @"1",
+                                        NSEventModifierFlagControl);
+    BOOL keys = NO;
+    if (k2 && k1) {
+      [NSApp sendAction:k2.action to:w from:k2];
+      BOOL fwd =
+          w.currentSpace == w.spaces[1] && [w.lastSpaceSlide isEqual:want1];
+      // Mid-slide, the header and the list carry the slide; Favorites and the
+      // Space icons don't.
+      NSView *fav = [w favoritesGridView], *icons = [w spaceIconsViewForTest];
+      BOOL listMoves = reduce || [w.spaceSwitchMotion hasPrefix:@"push=1"];
+      BOOL staysPut =
+          (!fav.layer || ![fav.layer animationForKey:@"spaceSlide"]) &&
+          (!icons.layer || ![icons.layer animationForKey:@"spaceSlide"]);
+      [NSApp sendAction:k1.action to:w from:k1];
+      BOOL back =
+          w.currentSpace == w.spaces[0] && [w.lastSpaceSlide isEqual:want0];
+      keys = fwd && back && listMoves && staysPut;
+      if (!keys)
+        std::printf("SELFTEST-SPACESLIDE-DEBUG fwd=%d back=%d list=%d put=%d\n",
+                    fwd, back, listMoves, staysPut);
+    }
+    // Click: a Space icon.
+    NSView *bar = [w spaceIconsViewForTest];
+    NSButton *icon1 = nil, *icon0 = nil;
+    for (NSButton *b in bar.subviews) {
+      if (b.tag == 1)
+        icon1 = b;
+      if (b.tag == 0)
+        icon0 = b;
+    }
+    [icon1 sendAction:icon1.action to:icon1.target];
+    BOOL clickFwd =
+        w.currentSpace == w.spaces[1] && [w.lastSpaceSlide isEqual:want1];
+    [icon0 sendAction:icon0.action to:icon0.target];
+    BOOL click = clickFwd && w.currentSpace == w.spaces[0] &&
+                 [w.lastSpaceSlide isEqual:want0];
+    // Two-finger swipe: fingers left go to the next Space, right to the
+    // previous; no wraparound.
+    BOOL swipeFwd = [w swipeSpacesBy:1] && [w.lastSpaceSlide isEqual:want1];
+    BOOL swipeBack = [w swipeSpacesBy:-1] && [w.lastSpaceSlide isEqual:want0];
+    BOOL endStop = ![w swipeSpacesBy:-1];
+    BOOL swipe = swipeFwd && swipeBack && endStop;
+    std::printf("SELFTEST-SPACESLIDE keys=%d click=%d swipe=%d\n", keys, click,
+                swipe);
+    std::fflush(stdout);
+    if (made)
+      [w deleteSpace:made];
+    if ([w.spaces containsObject:start])
+      [w switchToSpace:start];
+    done();
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -1951,6 +2026,7 @@ static const struct {
     {"spaceedit", RunSpaceEditCheck},
     {"spacereorder", RunSpaceReorderCheck},
     {"peeklinks", RunPeekLinksCheck},
+    {"spaceslide", RunSpaceSlideCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -2017,6 +2093,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"spaceedit" : [NSValue valueWithPointer:(void *)RunSpaceEditCheck],
     @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
     @"peeklinks" : [NSValue valueWithPointer:(void *)RunPeekLinksCheck],
+    @"spaceslide" : [NSValue valueWithPointer:(void *)RunSpaceSlideCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.
