@@ -2605,6 +2605,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSMutableDictionary<NSString*, NSString*>* _profileNames;  // profile folder -> name
   NSTextField* _spaceHeaderTitle;
   SpaceTitleEditor* _spaceTitleEditor;  // while the Space is renamed in place
+  NSButton* _spaceTitleDone;            // Arc's "Done" at the right of the title row while renaming
   NSString* _lastSpaceSlide;   // tests: "left" / "right" / "none"
   NSString* _lastSidebarMotion;  // tests (V66)
   NSUInteger _liftedDrags;
@@ -11476,6 +11477,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     f.editable = f.selectable = NO;
     f.delegate = nil;
     me->_spaceTitleEditor = nil;
+    [me showSpaceTitleEditing:NO];
     if (wasHidden) [me applySpaceHeader:SettingBool(kSettingShowSpaceHeader)];
     NSString* trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (trimmed.length && ![trimmed isEqualToString:space.title])
@@ -11488,15 +11490,53 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   f.editable = f.selectable = YES;
   f.focusRingType = NSFocusRingTypeNone;
   [self.window makeFirstResponder:f];
-  [f.currentEditor selectAll:nil];
+  // Arc (shots/arc/4/rename-space-*): the caret at the start of the name, the row filled (black 5% / white 10%,
+  // rounded 8), and "Done" (11 pt semibold, grey) at its right end in place of the "..." button.
+  f.currentEditor.selectedRange = NSMakeRange(0, 0);
+  [self showSpaceTitleEditing:YES];
+}
+- (void)showSpaceTitleEditing:(BOOL)on {
+  _spaceHeader.wantsLayer = YES;
+  if (!_spaceTitleDone) {
+    NSButton* d = [NSButton buttonWithTitle:@"Done" target:self action:@selector(finishSpaceTitleEditing:)];
+    d.bordered = NO;
+    NSColor* grey = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
+      BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+                  NSAppearanceNameDarkAqua;
+      return [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.62 : 0.55];
+    }];
+    d.attributedTitle = [[NSAttributedString alloc]
+        initWithString:@"Done"
+            attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
+                         NSForegroundColorAttributeName : grey}];
+    [d sizeToFit];
+    d.autoresizingMask = NSViewMinXMargin;
+    _spaceTitleDone = d;
+    [_spaceHeader addSubview:d];
+  }
+  NSRect hb = _spaceHeader.bounds;
+  _spaceTitleDone.frame = NSMakeRect(NSMaxX(hb) - 6 - NSWidth(_spaceTitleDone.frame),
+                                     round(NSMidY(hb) - NSHeight(_spaceTitleDone.frame) / 2),
+                                     NSWidth(_spaceTitleDone.frame), NSHeight(_spaceTitleDone.frame));
+  _spaceTitleDone.hidden = !on;
+  ((SpaceHeaderView*)_spaceHeader).reveal.hidden = on;
+  BOOL dark = IsDark(_spaceHeader);
+  _spaceHeader.layer.cornerRadius = 8;
+  _spaceHeader.layer.backgroundColor =
+      on ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.10 : 0.05].CGColor : NSColor.clearColor.CGColor;
+}
+- (IBAction)finishSpaceTitleEditing:(id)sender { [self.window makeFirstResponder:nil]; }
+- (NSButton*)spaceTitleDoneForTest { return _spaceTitleDone.hidden ? nil : _spaceTitleDone; }
+- (CGFloat)spaceTitleFillAlphaForTest {
+  return _spaceHeader.layer.backgroundColor ? CGColorGetAlpha(_spaceHeader.layer.backgroundColor) : 0;
 }
 - (BOOL)spaceTitleEditingForTest { return _spaceTitleEditor != nil && _spaceHeaderTitle.currentEditor != nil; }
 - (NSTextView*)spaceTitleEditorForTest { return (NSTextView*)_spaceHeaderTitle.currentEditor; }
 
-// Arc's words (Arc 1.x strings): "Delete your <name> Space?" / "This will archive all the tabs and folders inside it."
+// Arc's words (Arc 1.x strings, shots/arc/4/delete-space-confirm-*): "Delete your “<name>” Space?" / "This will archive all the tabs and folders inside it."
 - (ArcAlert*)deleteSpaceAlert:(ArcSpace*)space {
   ArcAlert* alert = [ArcAlert new];
-  alert.messageText = [NSString stringWithFormat:@"Delete your %@ Space?", space.title.length ? space.title : @"Space"];
+  alert.messageText = [NSString stringWithFormat:@"Delete your \u201c%@\u201d Space?", space.title.length ? space.title : @"Space"];
   alert.informativeText = @"This will archive all the tabs and folders inside it.";
   [alert addButtonWithTitle:@"Delete"];
   [alert addButtonWithTitle:@"Cancel"];

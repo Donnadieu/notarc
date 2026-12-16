@@ -1669,24 +1669,34 @@ static void RunSpaceEditCheck(MainWindowController *w, void (^done)(void)) {
     [w renameCurrentSpace:nil];
     NSTextView *ed = [w spaceTitleEditorForTest];
     BOOL inPlace = [w spaceTitleEditingForTest];
-    BOOL selected = ed && ed.selectedRange.location == 0 &&
-                    ed.selectedRange.length == ed.string.length &&
-                    [ed.string isEqual:@"Edit Me"];
+    BOOL caretAtStart = ed && ed.selectedRange.location == 0 &&
+                        ed.selectedRange.length == 0 &&
+                        [ed.string isEqual:@"Edit Me"];
+    BOOL doneShown = [w spaceTitleDoneForTest] != nil &&
+                     [[w spaceTitleDoneForTest].title isEqual:@"Done"];
+    BOOL filled = [w spaceTitleFillAlphaForTest] > 0.04;
     [ed setString:@"Renamed Here"];
-    [ed insertNewline:nil];
+    [[w spaceTitleDoneForTest]
+        performClick:nil]; // Arc's Done keeps it, as Return does
     BOOL kept = [sp.title isEqual:@"Renamed Here"] &&
                 ![w spaceTitleEditingForTest] &&
                 [[w spaceHeaderText] hasSuffix:@"Renamed Here"];
     [w renameCurrentSpace:nil];
     NSTextView *ed2 = [w spaceTitleEditorForTest];
-    [ed2 setString:@"Not This"];
+    [ed2 setString:@"Not This Either"];
     [ed2 doCommandBySelector:@selector(cancelOperation:)];
-    BOOL escaped = [sp.title isEqual:@"Renamed Here"] &&
+    BOOL escapedOnce = [sp.title isEqual:@"Renamed Here"];
+    [w renameCurrentSpace:nil];
+    NSTextView *ed3 = [w spaceTitleEditorForTest];
+    [ed3 setString:@"Renamed Here"];
+    [ed3 insertNewline:nil]; // Return keeps it
+    BOOL escaped = escapedOnce && [sp.title isEqual:@"Renamed Here"] &&
                    ![w spaceTitleEditingForTest] &&
                    [[w spaceHeaderText] hasSuffix:@"Renamed Here"];
     ArcAlert *alert = [w deleteSpaceAlert:sp];
     BOOL words =
-        [alert.messageText isEqual:@"Delete your Renamed Here Space?"] &&
+        [alert.messageText
+            isEqual:@"Delete your \u201cRenamed Here\u201d Space?"] &&
         [alert.informativeText
             isEqual:@"This will archive all the tabs and folders inside it."];
     BOOL buttons = alert.buttons.count == 2 &&
@@ -1703,11 +1713,12 @@ static void RunSpaceEditCheck(MainWindowController *w, void (^done)(void)) {
         if ([a.url hasPrefix:@"https://example.com/space-edit-archived"] &&
             [a.reason isEqual:@"spaceDeleted"])
           archived = YES;
-      std::printf("SELFTEST-SPACEEDIT inPlace=%d selected=%d kept=%d "
+      std::printf("SELFTEST-SPACEEDIT inPlace=%d caretAtStart=%d done=%d "
+                  "filled=%d kept=%d "
                   "escaped=%d words=%d buttons=%d deleted=%d "
                   "archived=%d\n",
-                  inPlace, selected, kept, escaped, words, buttons, deleted,
-                  archived);
+                  inPlace, caretAtStart, doneShown, filled, kept, escaped,
+                  words, buttons, deleted, archived);
       std::fflush(stdout);
       if ([w.spaces containsObject:start])
         [w switchToSpace:start];

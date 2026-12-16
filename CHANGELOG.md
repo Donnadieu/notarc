@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Renaming a Space looks as in Arc: the title row fills with a rounded tint, the caret sits at the start of the name,
+  and "Done" sits at the right; the delete confirmation quotes the name ("Delete your “Work” Space?").
 - The sidebar's + menu is Arc's: New Space, New Folder | New Easel, New Note | New Split, New Tab, with Arc's keys, in
   Arc's panel with a tail at the + (which turns into an x), New Tab selected as it opens, arrows and Return to choose.
   Option still turns New Folder into New Live Folder. New Boost, New Profile and Split View Below stay in the menu bar.
