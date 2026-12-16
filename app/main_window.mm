@@ -2286,6 +2286,7 @@ NSInteger PageDropSide(NSPoint p, NSSize s) { return [PageDropView sideForPoint:
 @end
 
 static BOOL RemoveItem(ArcItem* parent, ArcItem* target);
+static NSImage* EmojiImage(NSString* emoji, CGFloat size);
 
 // Capture Area overlay: dims the page, the dragged rectangle shows clear with a size label.
 @interface CaptureAreaView : NSView
@@ -4321,6 +4322,7 @@ static NSString* OriginKey(NSString* origin);
     @"clearTip" : clear.toolTip ?: @"", @"title" : cell.textField.stringValue ?: @"",
     @"titleX" : @(cell.textField.frame.origin.x), @"titleRect" : [NSValue valueWithRect:cell.textField.frame],
     @"iconRect" : [NSValue valueWithRect:cell.imageView.frame],
+    @"emoji" : [cell.imageView.identifier hasPrefix:@"emoji:"] ? [cell.imageView.identifier substringFromIndex:6] : @"",
     @"iconRectInOutline" : [NSValue valueWithRect:cell ? [cell convertRect:cell.imageView.frame toView:_outline] : NSZeroRect],
     @"rowRect" : [NSValue valueWithRect:row >= 0 ? [_outline rectOfRow:row] : NSZeroRect],
     @"rowShown" : @(row >= 0 && !cell.hidden && cell.alphaValue > 0.9 && NSHeight([_outline rectOfRow:row]) >= kRowHeight),
@@ -4750,7 +4752,9 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
       }
     }
   }
+  if (a.iconEmoji.length && !a.isSection && !newTab) image = EmojiImage(a.iconEmoji, 16);  // Change Icon…
   cell.imageView.image = image;
+  cell.imageView.identifier = a.iconEmoji.length && !a.isSection && !newTab ? [@"emoji:" stringByAppendingString:a.iconEmoji] : nil;
   NSProgressIndicator* spin = nil;
   for (NSView* v in cell.subviews)
     if ([v.identifier isEqual:@"spinner"]) spin = (NSProgressIndicator*)v;
@@ -12982,9 +12986,10 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 }
 
 static void ApplyArcMenuIcons(NSMenu* menu);
+// Arc's menu for several selected rows (shots/arc/16/ctx-multi-select-*).
 - (NSMenu*)sidebarMenuForItems:(NSArray<ArcItem*>*)items {
   NSMenu* m = [[NSMenu alloc] initWithTitle:@"Sidebar"];
-  NSUInteger n = [self tabsIn:items].count;
+  m.autoenablesItems = NO;
   NSMenuItem* (^add)(NSString*, SEL) = ^NSMenuItem*(NSString* title, SEL action) {
     NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
     mi.target = self;
@@ -12992,39 +12997,55 @@ static void ApplyArcMenuIcons(NSMenu* menu);
     [m addItem:mi];
     return mi;
   };
-  NSString* tabs = n == 1 ? @"1 Tab" : [NSString stringWithFormat:@"%lu Tabs", (unsigned long)n];
-  add([@"Copy Links to " stringByAppendingString:tabs], @selector(bulkCopyLinks:));
-  add(@"Copy Links as Markdown", @selector(bulkCopyMarkdown:));
-  [m addItem:[NSMenuItem separatorItem]];
+  NSArray<ArcItem*>* tabs = [self tabsIn:items];
+  NSMenuItem* copy = add(@"Copy Links", @selector(bulkCopyLinks:));
+  NSMenuItem* md = add(@"Copy Links as Markdown", @selector(bulkCopyMarkdown:));
+  md.keyEquivalentModifierMask = copy.keyEquivalentModifierMask | NSEventModifierFlagOption;
+  md.alternate = YES;
+  add([NSString stringWithFormat:@"Share %lu Items…", (unsigned long)items.count], @selector(menuShareItems:));
+  [m addItem:NSMenuItem.separatorItem];
+  add(@"Change Icon…", nil).enabled = NO;
+  BOOL anyPlaying = NO;
+  for (ArcItem* t in tabs) anyPlaying = anyPlaying || t.mediaPlaying || t.audioMuted;
+  add(@"Mute", @selector(bulkMute:)).enabled = anyPlaying;
+  [m addItem:NSMenuItem.separatorItem];
+  add(@"Open in Split View", @selector(bulkSplit:)).enabled = tabs.count > 1;
+  add(@"Duplicate", @selector(bulkDuplicate:));
+  [m addItem:[self arcMoveToItemFor:items single:NO]];
   add([NSString stringWithFormat:@"New Folder with %lu Items", (unsigned long)items.count], @selector(bulkNewFolder:));
-  BOOL anyToday = NO, anyPinned = NO;
+  [m addItem:NSMenuItem.separatorItem];
+  add(@"Archive Tabs", @selector(bulkArchive:));
+  NSUInteger lowest = 0;
+  BOOL anyToday = NO;
   for (ArcItem* it in items) {
-    if ([self sectionContaining:it] == _space.unpinned) anyToday = YES;
-    else anyPinned = YES;
+    NSUInteger at = [_space.unpinned.children indexOfObject:it];
+    if (at == NSNotFound) continue;
+    anyToday = YES;
+    lowest = MAX(lowest, at);
   }
-  if (anyToday) add(@"Pin Selected", @selector(bulkPin:));
-  if (anyPinned) add(@"Unpin Selected", @selector(bulkUnpin:));
-  if (_spaces.count > 1) {
-    NSMenuItem* move = [[NSMenuItem alloc] initWithTitle:@"Move to" action:nil keyEquivalent:@""];
-    NSMenu* sub = [[NSMenu alloc] initWithTitle:@"Move to"];
-    for (ArcSpace* sp in _spaces) {
-      if (sp == _space) continue;
-      for (int pinned = 0; pinned < 2; ++pinned) {
-        NSMenuItem* mi = [[NSMenuItem alloc]
-            initWithTitle:[NSString stringWithFormat:@"%@ in %@", pinned ? @"Pinned" : @"Today", sp.title]
-                   action:@selector(bulkMoveToSpace:)
-            keyEquivalent:@""];
-        mi.target = self;
-        mi.representedObject = @[ items, sp, @(pinned) ];
-        [sub addItem:mi];
-      }
-    }
-    move.submenu = sub;
-    [m addItem:move];
-  }
-  [m addItem:[NSMenuItem separatorItem]];
-  add([(anyPinned && !anyToday ? @"Close " : @"Archive ") stringByAppendingString:tabs], @selector(bulkArchive:));
+  add(@"Archive Tabs Below", @selector(bulkArchiveBelow:)).enabled = anyToday && lowest + 1 < _space.unpinned.children.count;
   return m;
+}
+- (void)bulkMute:(NSMenuItem*)sender {
+  for (ArcItem* t in [self tabsIn:sender.representedObject])
+    if (t.mediaPlaying || t.audioMuted) [self toggleMuteItem:t];
+}
+- (void)bulkSplit:(NSMenuItem*)sender {
+  NSArray<ArcItem*>* tabs = [self tabsIn:sender.representedObject];
+  if (tabs.count < 2) return;
+  [self showItem:tabs.firstObject];
+  for (NSUInteger i = 1; i < MIN(tabs.count, (NSUInteger)4); ++i) [self placeInSplit:tabs[i] horizontal:NO before:NO];
+}
+- (void)bulkDuplicate:(NSMenuItem*)sender {
+  for (ArcItem* it in sender.representedObject) [self duplicateItem:it];
+}
+- (void)bulkArchiveBelow:(NSMenuItem*)sender {
+  ArcItem* lowest = nil;
+  for (ArcItem* it in sender.representedObject)
+    if ([_space.unpinned.children containsObject:it] &&
+        (!lowest || [_space.unpinned.children indexOfObject:it] > [_space.unpinned.children indexOfObject:lowest]))
+      lowest = it;
+  if (lowest) [self archiveTodayTabsRelativeTo:lowest mode:2];
 }
 
 - (void)bulkCopyLinks:(NSMenuItem*)sender {
@@ -13075,9 +13096,183 @@ static void ApplyArcMenuIcons(NSMenu* menu);
   [self scheduleSave];
 }
 
+// Arc 1.177's sidebar menus, row for row (shots/arc/16/ctx-tab-today-*, ctx-tab-pinned-*, ctx-folder-*,
+// ctx-multi-select-*): its groups and words, no icons. NotArc's extras that had no other home stay as Option alternates
+// (they show while Option is held): Copy Link as Markdown, Use Page Title / Tidy Title, Pause Media, Open in Little
+// Window, Move to New Window, Archive Other Tabs, Archive Tabs Above, Copy Links as Markdown. Favorites, splits and Live
+// Folders keep NotArc's own menus until Arc's are recorded.
+static NSMenuItem* ArcAlternate(NSMenuItem* alt, NSMenuItem* of) {
+  alt.keyEquivalent = of.keyEquivalent;
+  alt.keyEquivalentModifierMask = of.keyEquivalentModifierMask | NSEventModifierFlagOption;
+  alt.alternate = YES;
+  return alt;
+}
+static BOOL ArcShareable(NSString* url) {
+  NSString* scheme = [NSURL URLWithString:url ?: @""].scheme.lowercaseString;
+  return [scheme isEqual:@"http"] || [scheme isEqual:@"https"];
+}
+- (NSMenuItem*)arcShareItemForURLs:(NSArray<NSString*>*)urls {
+  NSMutableArray* items = [NSMutableArray array];
+  for (NSString* u in urls)
+    if (ArcShareable(u)) [items addObject:[NSURL URLWithString:u]];
+  NSMenuItem* share = [[NSMenuItem alloc] initWithTitle:@"Share" action:nil keyEquivalent:@""];
+  share.submenu = [[NSMenu alloc] initWithTitle:@"Share"];
+  share.submenu.autoenablesItems = NO;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  for (NSSharingService* svc in items.count ? [NSSharingService sharingServicesForItems:items] : @[]) {
+#pragma clang diagnostic pop
+    NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:svc.menuItemTitle action:@selector(menuShareVia:) keyEquivalent:@""];
+    mi.image = svc.image;
+    mi.target = self;
+    mi.representedObject = @[ svc, items ];
+    [share.submenu addItem:mi];
+  }
+  share.enabled = items.count > 0;  // grey on a data: or file page, as in Arc
+  return share;
+}
+- (void)menuShareVia:(NSMenuItem*)sender {
+  NSArray* a = sender.representedObject;
+  [(NSSharingService*)a[0] performWithItems:a[1]];
+}
+// Share Folder… / Share 2 Items…: the system share sheet for their links, from the sidebar.
+- (void)menuShareItems:(NSMenuItem*)sender {
+  NSMutableArray* urls = [NSMutableArray array];
+  for (ArcItem* t in [self tabsIn:sender.representedObject])
+    if (ArcShareable(t.url)) [urls addObject:[NSURL URLWithString:t.url]];
+  if (!urls.count) return;
+  NSSharingServicePicker* picker = [[NSSharingServicePicker alloc] initWithItems:urls];
+  NSPoint at = [_outline convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+  [picker showRelativeToRect:NSMakeRect(at.x, at.y, 1, 1) ofView:_outline preferredEdge:NSRectEdgeMaxX];
+}
+- (NSMenuItem*)arcMoveToItemFor:(NSArray<ArcItem*>*)items single:(BOOL)single {
+  NSMenuItem* move = [[NSMenuItem alloc] initWithTitle:@"Move to" action:nil keyEquivalent:@""];
+  move.submenu = [[NSMenu alloc] initWithTitle:@"Move to"];
+  ArcItem* item = items.firstObject;
+  ArcItem* section = [self sectionContaining:item];
+  BOOL canFavorite = single && item.url.length && !item.isSplit && _space.favorites && ![self parentOfItem:item].isSplit &&
+                     (section == _space.unpinned || section == _space.pinned);
+  if (canFavorite) [move.submenu addItem:[self menuItem:@"Favorites" action:@selector(menuMoveToFavorites:) item:item]];
+  for (ArcSpace* sp in _spaces) {
+    if (sp == _space) continue;
+    if (canFavorite && move.submenu.numberOfItems == 1) [move.submenu addItem:NSMenuItem.separatorItem];
+    for (int pinned = 0; pinned < 2; ++pinned) {
+      NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@ in %@", pinned ? @"Pinned" : @"Today", sp.title]
+                                                  action:single ? @selector(menuMoveToSpace:) : @selector(bulkMoveToSpace:)
+                                           keyEquivalent:@""];
+      mi.target = self;
+      mi.representedObject = @[ single ? item : items, sp, @(pinned) ];
+      [move.submenu addItem:mi];
+    }
+  }
+  move.enabled = move.submenu.numberOfItems > 0;
+  return move;
+}
+- (NSMenu*)arcSidebarMenuForItem:(ArcItem*)item {
+  ArcItem* section = [self sectionContaining:item];
+  BOOL isToday = section == _space.unpinned, isPinned = section == _space.pinned;
+  ArcItem* parent = [self parentOfItem:item];
+  if (!(isToday || isPinned) || item.isSplit || parent.isSplit || parent.liveKind || item.liveKind) return nil;
+  BOOL isTab = item.url.length > 0, isFolder = item.isFolder;
+  if (!isTab && !isFolder) return nil;
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@"Sidebar"];
+  m.autoenablesItems = NO;
+  NSMenuItem* (^add)(NSString*, SEL) = ^NSMenuItem*(NSString* title, SEL action) {
+    NSMenuItem* mi = [self menuItem:title action:action item:item];
+    [m addItem:mi];
+    return mi;
+  };
+  void (^line)(void) = ^{ [m addItem:NSMenuItem.separatorItem]; };
+  if (isFolder) {
+    add(@"Share Folder…", @selector(menuShareItems:)).representedObject = @[ item ];
+    m.itemArray.lastObject.enabled = [self tabsIn:@[ item ]].count > 0;
+    line();
+    add(@"New Nested Folder…", @selector(menuNewNestedFolder:));
+    add([NSString stringWithFormat:@"Turn “%@” into Space", item.displayTitle ?: item.title ?: @"Folder"],
+        @selector(menuFolderToSpace:));
+    line();
+    add(@"Change Icon…", @selector(menuChangeIcon:));
+    add(@"Rename…", @selector(menuRename:));
+    line();
+    add(@"Duplicate", @selector(menuDuplicate:));
+    [m addItem:[self arcMoveToItemFor:@[ item ] single:YES]];
+    line();
+    add(@"Delete", @selector(menuDeleteItem:));
+    return m;
+  }
+  BOOL current = item == _shown;
+  NSMenuItem* copy = add(@"Copy Link", @selector(menuCopyURL:));
+  if (current) {
+    copy.keyEquivalent = @"c";
+    copy.keyEquivalentModifierMask = NSEventModifierFlagShift | NSEventModifierFlagCommand;
+  }
+  [m addItem:ArcAlternate([self menuItem:@"Copy Link as Markdown" action:@selector(menuCopyMarkdown:) item:item], copy)];
+  [m addItem:[self arcShareItemForURLs:@[ item.url ]]];
+  line();
+  add(@"Change Icon…", @selector(menuChangeIcon:));
+  NSMenuItem* rename = add(@"Rename…", @selector(menuRename:));
+  if (item.renamed && item.liveTitle.length)
+    [m addItem:ArcAlternate([self menuItem:@"Use Page Title" action:@selector(menuUsePageTitle:) item:item], rename)];
+  else if (MaxTidyTitlesUseModel() || ![[self ruleTidyTitleOfItem:item] isEqualToString:item.displayTitle])
+    [m addItem:ArcAlternate([self menuItem:@"Tidy Title" action:@selector(menuTidyTitle:) item:item], rename)];
+  NSMenuItem* mute = add(item.audioMuted ? @"Unmute" : @"Mute", @selector(menuToggleMute:));
+  mute.enabled = item.browserId && (item.mediaPlaying || item.audioMuted);  // grey when the tab is silent
+  if (item.browserId && (item.mediaPlaying || item.mediaPaused))
+    [m addItem:ArcAlternate([self menuItem:item.mediaPlaying ? @"Pause Media" : @"Play Media" action:@selector(menuTogglePlay:)
+                                      item:item], mute)];
+  if (isPinned) {
+    NSMenuItem* edit = [[NSMenuItem alloc] initWithTitle:@"Edit Pinned Page" action:nil keyEquivalent:@""];
+    edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit Pinned Page"];
+    edit.submenu.autoenablesItems = NO;
+    [edit.submenu addItem:[self menuItem:@"Reset to Pinned URL" action:@selector(menuResetPinned:) item:item]];
+    [edit.submenu addItem:[self menuItem:@"Replace Pinned URL with Current" action:@selector(menuReplacePinned:) item:item]];
+    for (NSMenuItem* mi in edit.submenu.itemArray) mi.enabled = item.pinnedURL.length > 0;
+    [m addItem:edit];
+  }
+  line();
+  NSMenuItem* split = current ? add(@"Add Split View", @selector(addVerticalSplit:)) : add(@"Open in Split View", @selector(menuOpenInSplit:));
+  [m addItem:ArcAlternate([self menuItem:@"Open in Little Window" action:@selector(menuOpenLittle:) item:item], split)];
+  NSMenuItem* dup = add(@"Duplicate", @selector(menuDuplicate:));
+  [m addItem:ArcAlternate([self menuItem:@"Move to New Window" action:@selector(menuMoveToNewWindow:) item:item], dup)];
+  [m addItem:[self arcMoveToItemFor:@[ item ] single:YES]];
+  line();
+  if (isPinned) {
+    add(@"Remove Pin", @selector(menuTogglePin:));
+    return m;
+  }
+  NSMenuItem* archive = add(@"Archive Tab", @selector(menuClose:));
+  [m addItem:ArcAlternate([self menuItem:@"Archive Other Tabs" action:@selector(menuArchiveOthers:) item:item], archive)];
+  NSUInteger at = [_space.unpinned.children indexOfObject:item];
+  NSMenuItem* below = add(@"Archive Tabs Below", @selector(menuArchiveBelow:));
+  below.enabled = at != NSNotFound && at + 1 < _space.unpinned.children.count;
+  [m addItem:ArcAlternate([self menuItem:@"Archive Tabs Above" action:@selector(menuArchiveAbove:) item:item], below)];
+  return m;
+}
+- (void)menuDeleteItem:(NSMenuItem*)sender { [self deleteSidebarItem:sender.representedObject]; }
+- (void)menuFolderToSpace:(NSMenuItem*)sender { [self turnFolderIntoSpace:sender.representedObject]; }
+// Arc's Turn "<folder>" into Space: a new Space named for the folder, its tabs pinned there, the folder gone.
+- (ArcSpace*)turnFolderIntoSpace:(ArcItem*)folder {
+  if (!folder.isFolder) return nil;
+  ArcSpace* from = _space;
+  NSArray<ArcItem*>* kids = [folder.children copy];
+  NSString* name = folder.displayTitle.length ? folder.displayTitle : folder.title;
+  ArcSpace* made = [self createSpaceNamed:name];
+  if (folder.iconEmoji.length) made.iconEmoji = folder.iconEmoji;
+  NSInteger i = 0;
+  for (ArcItem* k in kids) [self moveItem:k fromSpace:from toSpace:made pinned:YES index:i++];
+  for (ArcItem* section in [self sectionsOfSpace:from])
+    if (RemoveItem(section, folder)) break;
+  [_outline reloadData];
+  for (ArcItem* section in [self sectionsOfSpace:_space]) [_outline expandItem:section];
+  [self rebuildSpacePicker];
+  [self scheduleSave];
+  return made;
+}
+
 - (NSMenu*)sidebarMenuForItem:(ArcItem*)item {
   NSMenu* m = [[NSMenu alloc] initWithTitle:@"Sidebar"];
   if (!item || item.isSection) return m;
+  if (NSMenu* arcMenu = [self arcSidebarMenuForItem:item]) return arcMenu;
   ArcItem* section = [self sectionContaining:item];
   BOOL isToday = section == _space.unpinned, isPinned = section == _space.pinned;
   BOOL isTab = item.url.length > 0;
@@ -13272,6 +13467,28 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   [self closeCurrentTab];
 }
 
+// Arc's Change Icon…: an emoji drawn in the row instead of the tab's favicon or the folder.
+- (void)setIcon:(NSString*)emoji forItem:(ArcItem*)item {
+  if (!item || item.isSection) return;
+  NSString* e = [emoji stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  item.iconEmoji = e.length ? e : nil;
+  if ([_outline rowForItem:item] >= 0) [_outline reloadItem:item];
+  [self scheduleSave];
+}
+- (void)menuChangeIcon:(NSMenuItem*)sender {
+  ArcItem* item = sender.representedObject;
+  ArcAlert* a = [ArcAlert new];
+  a.messageText = @"Change Icon";
+  a.informativeText = @"Type or paste an emoji (Ctrl+Cmd+Space opens the emoji picker). Leave empty for the page's own icon.";
+  NSTextField* f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 28)];
+  f.font = [NSFont systemFontOfSize:18];
+  f.stringValue = item.iconEmoji ?: @"";
+  a.accessoryView = f;
+  a.window.initialFirstResponder = f;
+  [a addButtonWithTitle:@"Done"];
+  [a addButtonWithTitle:@"Cancel"];
+  if ([a runModal] == NSAlertFirstButtonReturn) [self setIcon:f.stringValue forItem:item];
+}
 // A user rename overrides the page title in the sidebar (Arc: "Rename Current Tab").
 - (void)renameItem:(ArcItem*)item to:(NSString*)title {
   if (!item || !title.length) return;

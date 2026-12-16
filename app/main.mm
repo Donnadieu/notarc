@@ -7731,16 +7731,15 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       ArcItem* b = today[1];
       NSMutableArray* titles = [NSMutableArray array];
       for (NSMenuItem* mi in [w sidebarMenuForItem:b].itemArray) if (mi.title.length) [titles addObject:mi.title];
-      BOOL menuOK = [titles containsObject:@"Rename..."] && [titles containsObject:@"Archive Tabs Below"] &&
-                    [titles containsObject:@"Move to"] && [titles containsObject:@"Pin"];
-      {  // Visual parity V47: an icon on every row, submenus too
+      BOOL menuOK = [titles containsObject:@"Rename…"] && [titles containsObject:@"Archive Tabs Below"] &&
+                    [titles containsObject:@"Move to"] && [titles containsObject:@"Archive Tab"];  // Arc 1.177's rows
+      {  // Visual parity V47, corrected by Arc 1.177's own shots (shots/arc/16/ctx-tab-*): no icon on any row
         __block NSMutableArray* bare = [NSMutableArray array];
         __block void (^scan)(NSMenu*);
         void (^s)(NSMenu*) = ^(NSMenu* mm) {
           for (NSMenuItem* mi in mm.itemArray) {
             if (mi.isSeparatorItem) continue;
-            if (!mi.image) [bare addObject:mi.title];
-            if (mi.submenu) scan(mi.submenu);
+            if (mi.image && !mi.isAlternate) [bare addObject:mi.title];  // here: rows that carry an icon
           }
         };
         scan = s;

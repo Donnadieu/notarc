@@ -803,8 +803,155 @@ static void RunPlusMenuCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// One menu as a list: "-" per line, else the title, " key" when it shows a key, " >" with a submenu, " (grey)" when off.
+// Option alternates are left out (they only show while Option is held), and so is anything hidden.
+static NSArray<NSString*>* MenusDescribe(NSMenu* m) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSMenuItem* it in m.itemArray) {
+    if (it.isAlternate || it.isHidden) continue;
+    if (it.isSeparatorItem) {
+      [out addObject:@"-"];
+      continue;
+    }
+    NSMutableString* s = [it.title mutableCopy];
+    if (it.keyEquivalent.length) {
+      NSEventModifierFlags f = it.keyEquivalentModifierMask;
+      [s appendFormat:@" %@%@%@%@%@", f & NSEventModifierFlagControl ? @"⌃" : @"", f & NSEventModifierFlagOption ? @"⌥" : @"",
+                      f & NSEventModifierFlagShift ? @"⇧" : @"", f & NSEventModifierFlagCommand ? @"⌘" : @"",
+                      it.keyEquivalent.uppercaseString];
+    }
+    if (it.submenu) [s appendString:@" >"];
+    if (!it.isEnabled) [s appendString:@" (grey)"];
+    [out addObject:s];
+  }
+  return out;
+}
+static NSMenuItem* MenusFind(NSMenu* m, NSString* title) {
+  for (NSMenuItem* it in m.itemArray)
+    if (!it.isAlternate && [it.title isEqualToString:title]) return it;
+  return nil;
+}
+static void MenusRun(NSMenuItem* it) {
+  if (it.action) [NSApp sendAction:it.action to:it.target from:it];
+}
+
+// SELFTEST-CTXSIDEBAR: the sidebar's right-click menus, as Arc 1.177 has them (shots/arc/16/ctx-tab-today-*,
+// ctx-tab-pinned-*, ctx-folder-*, ctx-multi-select-*): their rows, groups, words and keys, and no icons.
+//   today: the open Today tab; pinned: a pinned tab that isn't open; folder: a folder; multi: two Today tabs selected,
+//   with a tab below them, and multiBottom: the last two (nothing below, so Archive Tabs Below is grey);
+//   noIcons: no row carries an icon; option: NotArc's extras (Copy Link as Markdown...) show only with Option;
+//   icon: Change Icon gives the tab an emoji that is drawn in its row and kept on save; removePin: Remove Pin moves the
+//   tab to Today; toSpace: Turn "<folder>" into Space makes a Space of that name holding the folder's tabs, pinned;
+//   split: Open in Split View on two tabs puts them in one split; archive: Archive Tabs archives both; delete: Delete
+//   removes a folder and its tabs.
+static void RunSidebarMenusCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://ctx.example/", "<html><head><title>Ctx</title></head><body>ctx</body></html>");
+  ArcSpace* sp = w.currentSpace;
+  for (NSString* p in @[ @"d", @"c", @"b", @"a" ]) [w openInNewTab:[@"https://ctx.example/" stringByAppendingString:p]];
+  NSArray<ArcItem*>* today = [sp.unpinned.children copy];
+  ArcItem* a = today[0], *b = today[1], *c = today[2], *d = today[3];
+  [w showItem:a];
+  NSArray* todayRows = MenusDescribe([w sidebarMenuForItem:a]);
+  BOOL todayOK = [todayRows isEqual:@[
+    @"Copy Link ⇧⌘C", @"Share >", @"-", @"Change Icon…", @"Rename…", @"Mute (grey)", @"-", @"Add Split View",
+    @"Duplicate", @"Move to >", @"-", @"Archive Tab", @"Archive Tabs Below"
+  ]];
+  // A pinned tab that isn't the open one.
+  [w moveItem:d toParent:sp.pinned index:0];
+  d.pinnedURL = d.url;
+  NSArray* pinnedRows = MenusDescribe([w sidebarMenuForItem:d]);
+  BOOL pinnedOK = [pinnedRows isEqual:@[
+    @"Copy Link", @"Share >", @"-", @"Change Icon…", @"Rename…", @"Mute (grey)", @"Edit Pinned Page >", @"-",
+    @"Open in Split View", @"Duplicate", @"Move to >", @"-", @"Remove Pin"
+  ]];
+  // A folder.
+  ArcItem* folder = [w newFolderWithItems:@[ c ]];
+  [w renameItem:folder to:@"Test folder"];
+  NSArray* folderRows = MenusDescribe([w sidebarMenuForItem:folder]);
+  BOOL folderOK = [folderRows isEqual:@[
+    @"Share Folder…", @"-", @"New Nested Folder…", @"Turn “Test folder” into Space", @"-", @"Change Icon…", @"Rename…",
+    @"-", @"Duplicate", @"Move to >", @"-", @"Delete"
+  ]];
+  // Two Today tabs selected: a and b, with the folder below them; then b and the folder's... the last two Today rows.
+  NSArray* multiRows = MenusDescribe([w sidebarMenuForItems:@[ a, b ]]);
+  NSArray* multiWant = @[
+    @"Copy Links", @"Share 2 Items…", @"-", @"Change Icon… (grey)", @"Mute (grey)", @"-", @"Open in Split View",
+    @"Duplicate", @"Move to >", @"New Folder with 2 Items", @"-", @"Archive Tabs", @"Archive Tabs Below"
+  ];
+  BOOL multiOK = [multiRows isEqual:multiWant];
+  NSArray* lastTwo = [sp.unpinned.children subarrayWithRange:NSMakeRange(sp.unpinned.children.count - 2, 2)];
+  NSMutableArray* bottomWant = [multiWant mutableCopy];
+  bottomWant[bottomWant.count - 1] = @"Archive Tabs Below (grey)";
+  NSArray* bottomRows = MenusDescribe([w sidebarMenuForItems:lastTwo]);
+  BOOL bottomOK = [bottomRows isEqual:bottomWant];
+  __block BOOL noIcons = YES;
+  for (NSMenu* m in @[ [w sidebarMenuForItem:a], [w sidebarMenuForItem:d], [w sidebarMenuForItem:folder],
+                       [w sidebarMenuForItems:@[ a, b ]] ])
+    for (NSMenuItem* it in m.itemArray)
+      if (it.image && !it.isAlternate) noIcons = NO;
+  NSMenu* am = [w sidebarMenuForItem:a];
+  NSInteger copyAt = [am indexOfItem:MenusFind(am, @"Copy Link")];
+  NSMenuItem* alt = copyAt >= 0 && copyAt + 1 < am.numberOfItems ? [am itemAtIndex:copyAt + 1] : nil;
+  BOOL option = alt.isAlternate && [alt.title isEqualToString:@"Copy Link as Markdown"] &&
+                (alt.keyEquivalentModifierMask & NSEventModifierFlagOption);
+  // Change Icon: an emoji on the tab, drawn in its row and kept on save.
+  [w setIcon:@"🚀" forItem:b];
+  NSString* store = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ctx-sidebar.json"];
+  SidebarStoreSave(@[ sp ], sp.spaceID, store, nil);
+  __block BOOL kept = NO;
+  void (^find)(ArcItem*) = nil;
+  __block __weak void (^weakFind)(ArcItem*) = nil;
+  find = ^(ArcItem* it) {
+    if ([it.itemID isEqual:b.itemID] && [it.iconEmoji isEqual:@"🚀"]) kept = YES;
+    for (ArcItem* ch in it.children) weakFind(ch);
+  };
+  weakFind = find;
+  ArcSpace* back = SidebarStoreLoad(store, nil, nil).firstObject;
+  find(back.unpinned);
+  BOOL drawn = [[w sidebarRowFactsForItem:b][@"emoji"] isEqual:@"🚀"];
+  BOOL icon = [b.iconEmoji isEqual:@"🚀"] && kept && drawn;
+  // Remove Pin.
+  MenusRun(MenusFind([w sidebarMenuForItem:d], @"Remove Pin"));
+  BOOL removePin = [sp.unpinned.children containsObject:d] && ![sp.pinned.children containsObject:d];
+  // Open in Split View on two tabs.
+  MenusRun(MenusFind([w sidebarMenuForItems:@[ a, b ]], @"Open in Split View"));
+  ArcItem* group = [w parentOfItemForTest:a];
+  BOOL split = group.isSplit && [group.children containsObject:a] && [group.children containsObject:b];
+  // Turn the folder into a Space.
+  NSUInteger spacesBefore = w.spaces.count;
+  MenusRun(MenusFind([w sidebarMenuForItem:folder], @"Turn “Test folder” into Space"));
+  ArcSpace* made = nil;
+  for (ArcSpace* s in w.spaces)
+    if ([s.title isEqual:@"Test folder"]) made = s;
+  BOOL toSpace = w.spaces.count == spacesBefore + 1 && [made.pinned.children containsObject:c] &&
+                 ![sp.unpinned.children containsObject:folder] && ![sp.pinned.children containsObject:folder];
+  [w switchToSpace:sp];
+  // Archive Tabs on d and the split's... d alone has a partner: open e, archive both.
+  [w openInNewTab:@"https://ctx.example/e"];
+  ArcItem* e = sp.unpinned.children.firstObject;
+  MenusRun(MenusFind([w sidebarMenuForItems:@[ e, d ]], @"Archive Tabs"));
+  BOOL archive = ![sp.unpinned.children containsObject:e] && ![sp.unpinned.children containsObject:d];
+  // Delete a folder.
+  [w openInNewTab:@"https://ctx.example/f"];
+  ArcItem* f = sp.unpinned.children.firstObject;
+  ArcItem* doomed = [w newFolderWithItems:@[ f ]];
+  MenusRun(MenusFind([w sidebarMenuForItem:doomed], @"Delete"));
+  BOOL del = ![sp.unpinned.children containsObject:doomed] && ![sp.pinned.children containsObject:doomed];
+  std::printf("SELFTEST-CTXSIDEBAR today=%d pinned=%d folder=%d multi=%d multiBottom=%d noIcons=%d option=%d icon=%d "
+              "removePin=%d split=%d toSpace=%d archive=%d delete=%d\n", todayOK, pinnedOK, folderOK, multiOK, bottomOK,
+              noIcons, option, icon, removePin, split, toSpace, archive, del);
+  if (!todayOK || !pinnedOK || !folderOK || !multiOK || !bottomOK || !icon)
+    std::printf("SELFTEST-CTXSIDEBAR-DEBUG today=[%s] pinned=[%s] folder=[%s] multi=[%s] bottom=[%s] icon=%d/%d/%d\n",
+                [todayRows componentsJoinedByString:@","].UTF8String, [pinnedRows componentsJoinedByString:@","].UTF8String,
+                [folderRows componentsJoinedByString:@","].UTF8String, [multiRows componentsJoinedByString:@","].UTF8String,
+                [bottomRows componentsJoinedByString:@","].UTF8String, [b.iconEmoji isEqual:@"🚀"], kept, drawn);
+  std::fflush(stdout);
+  BrowserClient::SetTestResponse("https://ctx.example/", "");
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, done); }); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, done); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -818,6 +965,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"findkeys"]) run = RunFindKeysCheck;
   if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
   if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
+  if ([only isEqualToString:@"ctxsidebar"]) run = RunSidebarMenusCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
