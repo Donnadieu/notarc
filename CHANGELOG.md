@@ -11,6 +11,8 @@ or later. From 0.5.0 on, NotArc updates itself.
   HISTORYSELECT (select and delete rows, Delete browsing data), HISTORYLOGO.
 - Command bar parity checks: CMDBARURL (Cmd+L opens the bar on the pill with the tab's address, all selected, as
   in Arc) and CMDACTIONS (every menu bar command, 222 of them, comes up by name in the bar).
+- Split view parity check: SPLITFOCUS (Focus Split View Pane 1-4 count panes left to right on screen, pane 4 with
+  three panes does nothing, next and previous follow the same order).
 
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
