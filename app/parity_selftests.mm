@@ -24,30 +24,40 @@
 // Fields: chromePages (the run has Chrome-style pages on), tab (the shown tab is chrome://history), today (it's the
 // new first row of Today), noWindow (no separate History window), page (Chromium's history app loaded), noGroupTabs,
 // visit (a page visited just before is listed on it).
+static void ParityWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void));  // below
+
 static void RunHistoryPageCheck(MainWindowController* w, void (^done)(void)) {
   ArcSpace* space = [w currentSpace];
   BrowserClient::SetTestResponse("https://history-a.example/",
                                  "<html><head><title>History Parity A</title></head><body>A</body></html>");
   [w openInNewTab:@"https://history-a.example/visit"];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+  ArcItem* visited = [w shownItem];
+  // Waits for what it checks, not for fixed times: on a slow CI Mac (PR #264's run 49902089915) the History page hadn't
+  // finished loading after 4 + 1.5 s, and its own title ("History") replaced the check's answer (page=0 visit=0).
+  ParityWaitUntil(^{ return [visited.liveTitle isEqualToString:@"History Parity A"]; }, 20, ^{
     NSUInteger before = space.unpinned.children.count;
     [w showHistory:nil];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    ParityWaitUntil(^{ return [[w shownItem].url hasPrefix:@"chrome://history"]; }, 20, ^{
       ArcItem* t = [w shownItem];
       BOOL tab = [t.url hasPrefix:@"chrome://history"];
       BOOL today = space.unpinned.children.count == before + 1 && space.unpinned.children.firstObject == t;
       BOOL noWindow = YES;
       for (NSWindow* win in NSApp.windows)
         if (win.isVisible && [win.title hasPrefix:@"History"]) noWindow = NO;
-      if (tab)
-        [w runJS:@"(() => {"
-                 @" const all = (root, sel, out = []) => { root.querySelectorAll('*').forEach(e => {"
-                 @"   if (e.matches(sel)) out.push(e); if (e.shadowRoot) all(e.shadowRoot, sel, out); }); return out; };"
-                 @" const a = document.querySelector('history-app');"
-                 @" const rows = all(document, 'history-item').filter(i => (i.item && i.item.title) === 'History Parity A');"
-                 @" document.title = 'hp:' + (a ? 1 : 0) + ':' + (a && a.showTabs_ ? 1 : 0) + ':' + rows.length; })()"
-            inItem:t];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      NSString* ask = @"(() => {"
+                      @" const all = (root, sel, out = []) => { root.querySelectorAll('*').forEach(e => {"
+                      @"   if (e.matches(sel)) out.push(e); if (e.shadowRoot) all(e.shadowRoot, sel, out); }); return out; };"
+                      @" const a = document.querySelector('history-app');"
+                      @" const rows = all(document, 'history-item').filter(i => (i.item && i.item.title) === 'History Parity A');"
+                      @" document.title = 'hp:' + (a ? 1 : 0) + ':' + (a && a.showTabs_ ? 1 : 0) + ':' + rows.length; })()";
+      // Asks the page every half second (the page may still set its own title after an answer) until the history app
+      // is there and lists the visit, up to 15 s; then reads the last answer.
+      ParityWaitUntil(^{
+        NSArray* f = [t.liveTitle ?: @"" componentsSeparatedByString:@":"];
+        if (f.count == 4 && [f[0] isEqual:@"hp"] && [f[1] isEqual:@"1"] && [f[3] intValue] >= 1) return YES;
+        if (tab) [w runJS:ask inItem:t];
+        return NO;
+      }, 30, ^{
         NSString* title = t.liveTitle ?: @"-";
         NSArray* f = [title componentsSeparatedByString:@":"];
         BOOL page = f.count == 4 && [f[1] isEqual:@"1"];
