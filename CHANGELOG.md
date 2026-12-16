@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
+  of the page again. With Chrome-style pages, the next tab's page covered its right side. New check: FLOATABOVE.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.
