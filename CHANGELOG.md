@@ -172,7 +172,8 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Tab rows are Arc's: 14 pt regular titles (were medium), 212 pt pills that follow the sidebar's width (they kept the
   list's first width and ran under the sidebar's edge after it narrowed), and the cross Arc's 13 pt bold at 57%,
   18.5 pt from the pill's end, with a 22 pt hover square; light pills as Arc 1.177 draws them (selected white 75%,
-  hovered black 5%, were white 85% and 50%). New check: TABROW.
+  hovered black 5%, were white 85% and 50%); pinned rows drawn as Today's, the cross at the same spot on every row.
+  New check: TABROW.
 - The Library is Arc's: the sidebar widens to 416 pt with a rail of five tiles (Media, Downloads, Easels & Notes,
   Spaces, Archived Tabs) and the open one's list beside it, searchable ("Search Media..."); no address pill, top
   buttons or bottom row while it's open, and an Exit Library button at the bottom left. It opens on the last tile

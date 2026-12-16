@@ -1292,6 +1292,8 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   return t.length ? t : (pageTitle ?: @"");
 }
 
+// The Pinned/Today line: Arc 1.177 black / white 15% (shots/arc/3/today-divider-clear-*, measured on the background).
+static NSColor* SidebarDividerColor(BOOL dark) { return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.15]; }
 // A sidebar row's pill: selected (Arc's TabCellBackgroundSelected) or hovered, light or dark.
 static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   // Light: Arc 1.177 measured (shots/arc/3/tab-row-hover-light): selected white ~75%, hovered black ~5% (was white 85%
@@ -1330,6 +1332,11 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
     if (![b isKindOfClass:RowCloseButton.class]) continue;
     BOOL show = b.applies && self.hovered;  // Arc's own videos: the selected row shows no cross until hovered
     b.hidden = !show;
+    if (show) {  // Arc: centred 18.5 pt from the pill's end (set here: autoresizing left some rows half a point off)
+      NSRect bf = b.frame;
+      bf.origin.x = cell.bounds.size.width - 30.5;
+      if (bf.origin.x != b.frame.origin.x) b.frame = bf;
+    }
     if (!b.applies) continue;
     NSButton* speaker = [cell viewWithTag:84];  // the speaker sits left of the cross while it shows
     BOOL sound = speaker && !speaker.hidden;
@@ -1401,7 +1408,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
 }
 - (void)drawBackgroundInRect:(NSRect)r {
   if (self.separatorAbove) {  // Arc: SidebarSeparator, 15% white (dark) / black (light)
-    [(IsDark(self) ? [NSColor colorWithWhite:1 alpha:0.15] : [NSColor colorWithWhite:0 alpha:0.15]) setFill];
+    [SidebarDividerColor(IsDark(self)) setFill];
     CGFloat y = self.newTabRow ? 10 : 0;
     CGFloat end = self.newTabRow ? [self todayLineEnd] : self.bounds.size.width - 10;
     NSRectFillUsingOperation(NSMakeRect(10, self.flipped ? y : self.bounds.size.height - 1 - y, end - 10, 1),
@@ -13057,6 +13064,18 @@ static NSString* InkSizeOfButton(NSButton* b) {
   CGFloat lineY = rv.flipped ? 10.5 : NSHeight(rv.bounds) - 10.5;
   CGFloat textMid = [rv convertPoint:NSMakePoint(0, NSMidY(lf)) fromView:cell].y;
   d[@"dividerToNewTab"] = @(fabs(textMid - lineY));
+  d[@"lineInk"] = [NSString stringWithFormat:@"%.2f/%.2f", SidebarDividerColor(NO).alphaComponent, SidebarDividerColor(YES).alphaComponent];
+  // From the line's top to the first Today pill's top (Arc: 52.5).
+  if (_space.unpinned.children.count) {
+    NSInteger fr = [_outline rowForItem:_space.unpinned.children.firstObject];
+    SidebarRowView* frv = fr >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:fr makeIfNecessary:YES] : nil;
+    if ([frv isKindOfClass:SidebarRowView.class]) {
+      NSRect pr = [_outline convertRect:[frv pillRect] fromView:frv];
+      NSRect hrr = [_outline rectOfRow:hr];
+      CGFloat lineTop = _outline.flipped ? NSMinY(hrr) + 10 : NSMaxY(hrr) - 11;
+      d[@"lineToPill"] = @(_outline.flipped ? NSMinY(pr) - lineTop : lineTop - NSMaxY(pr));
+    }
+  }
   if ([clear isKindOfClass:TodayTextButton.class] && !clear.hidden)
     d[@"clear"] = [NSString stringWithFormat:@"%g,%g", sx(cell, NSMaxX(clear.frame) - [clear textWidth]), sx(cell, NSMaxX(clear.frame))];
   else

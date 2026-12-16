@@ -690,7 +690,8 @@ static void RunLibraryRailCheck(MainWindowController* w, void (^done)(void)) {
 
 // SELFTEST-TODAYHEADER: Arc 1.177's Pinned/Today divider, Clear and "+ New Tab" (shots/arc/3/today-divider-clear-*,
 // clear-hover-*, new-tab-row-hover-*, sidebar-whole-*), at a 228 pt sidebar: the header is 60 pt (the line 29.5 pt
-// above the New Tab text's middle); the line runs x 18-210, and while Clear shows it stops 11 pt before it; Clear is
+// above the New Tab text's middle); the line runs x 18-210, black / white 15%, 52.5 pt above the first Today pill's
+// top, and while Clear shows it stops 11 pt before it; Clear is
 // 10 pt bold text with no icon, its right end at 210, grey (50%), darker (85% light / 80% dark) under the pointer;
 // "+" centred at x 25, "New Tab" 14 pt regular from x 45, both 50%. (Fonts rendered and diffed against Arc's pixels.)
 // Over the line (above the row) Clear shows but the New Tab pill stays plain, as in Arc.
@@ -735,7 +736,8 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
       NSDictionary* D = [w todayHeaderStateForTest:YES clearHovered:YES];
       [w todayHeaderStateForTest:NO clearHovered:NO];
       BOOL height = [A[@"height"] doubleValue] == 60 && fabs([A[@"dividerToNewTab"] doubleValue] - 29.5) <= 0.5;
-      BOOL line = [A[@"divider"] isEqual:@"18,210"];
+      BOOL line = [A[@"divider"] isEqual:@"18,210"] && [A[@"lineInk"] isEqual:@"0.15/0.15"] &&
+                  fabs([A[@"lineToPill"] doubleValue] - 52.5) <= 0.5;
       NSArray* cl = [B[@"clear"] componentsSeparatedByString:@","];
       NSArray* dl = [B[@"divider"] componentsSeparatedByString:@","];
       BOOL clearPlace = cl.count == 2 && fabs([cl[1] doubleValue] - 210) <= 0.5;
@@ -778,7 +780,8 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
 // icons), centred on the pill; the title 14 pt regular from x 45 (rendered and diffed against Arc's pixels: 14 regular
 // differs by 1,081, 13 semibold by 74,570); under the pointer a cross (10 pt) whose 22 x 22 hover square is centred at
 // x 201.5 on the pill's middle.
-// Fields: pitch, pill, favicon, title, close, cross, fade (the long-title ending), fills.
+// Pinned rows are drawn as Today's.
+// Fields: pitch, pill, favicon, title, close, cross, fade (the long-title ending), fills, pinned.
 static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
   CGFloat start = w.sidebarWidth;
   [w setSidebarWidth:228];
@@ -806,7 +809,7 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
     BOOL favicon = fav.count == 4 && fabs([fav[0] doubleValue] - 18) <= 0.5 && fabs([fav[2] doubleValue] - 16) <= 0.5 &&
                    fabs([fav[3] doubleValue] - 16) <= 0.5 && fabs([fav[1] doubleValue] + 8 - pillMid) <= 0.5;
     BOOL title = fabs([A[@"titleX"] doubleValue] - 45) <= 0.5 && [A[@"titleFont"] isEqual:@"14 regular"];
-    BOOL close = cl.count == 4 && fabs([cl[0] doubleValue] + [cl[2] doubleValue] / 2 - 201.5) <= 0.5 && [cl[2] doubleValue] == 22 &&
+    BOOL close = cl.count == 4 && fabs([cl[0] doubleValue] + [cl[2] doubleValue] / 2 - 201.5) < 0.25 && [cl[2] doubleValue] == 22 &&
                  [cl[3] doubleValue] == 22 && fabs([cl[1] doubleValue] + 11 - pillMid) <= 0.5;
     BOOL cross = [A[@"cross"] isEqual:@"13 bold 0.57"];
     // A long title ends in "..." inside the pill (Arc 1.177's sidebar-whole-* "Keepi...", and Omar's Arc 1.169
@@ -820,22 +823,49 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
     NSArray* lc = [LH[@"close"] componentsSeparatedByString:@","];
     BOOL fade = ![L[@"fades"] boolValue] && [L[@"truncates"] boolValue] && [L[@"titleEnd"] doubleValue] <= 220 &&
                 lc.count == 4 && [LH[@"titleEnd"] doubleValue] <= [lc[0] doubleValue] + 0.5;
+    // Pinned rows are drawn as Today's (Arc: the same rows above the line).
+    // Measured once the row has moved (the pin animates it).
+    if (item) {
+      [w showItem:item];
+      [w togglePin:nil];
+    }
+    After(0.8, ^{
+    NSDictionary* P = @{};
+    if (item && [sp.pinned.children containsObject:item]) {
+      P = [w tabRowStateForTest:item hovered:YES closeHovered:YES];
+      [w tabRowStateForTest:item hovered:NO closeHovered:NO];
+      [w showItem:item];
+      [w togglePin:nil];
+    }
+    auto noY = ^NSString*(NSString* r) {
+      NSArray* c = [r componentsSeparatedByString:@","];
+      return c.count == 4 ? [NSString stringWithFormat:@"%@,%@,%@", c[0], c[2], c[3]] : @"";
+    };
+    BOOL pinned = P.count && [noY(P[@"pill"]) isEqual:noY(A[@"pill"])] && [noY(P[@"favicon"]) isEqual:noY(A[@"favicon"])] &&
+                  [noY(P[@"close"]) isEqual:noY(A[@"close"])] && [P[@"titleX"] isEqual:A[@"titleX"]] &&
+                  [P[@"titleFont"] isEqual:A[@"titleFont"]] && [P[@"cross"] isEqual:A[@"cross"]] &&
+                  [P[@"pitch"] doubleValue] == 41;
+    if (!pinned)
+      std::printf("SELFTEST-TABROW-DEBUG pinned=%s\n", [[P description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
     // Arc 1.177's pills (shots/arc/3/tab-row-hover-*): light selected white ~75%, hovered black ~5%; dark (Arc's colour
     // assets) 20% / 12% of Arc's near-white.
     BOOL fills = [A[@"fills"] isEqual:@"light sel=255,255,255,0.75 hov=0,0,0,0.05 dark sel=250,251,255,0.20 hov=250,251,255,0.12"];
-    std::printf("SELFTEST-TABROW pitch=%d pill=%d favicon=%d title=%d close=%d cross=%d fade=%d fills=%d\n", pitch, pillOK,
-                favicon, title, close, cross, fade, fills);
+    std::printf("SELFTEST-TABROW pitch=%d pill=%d favicon=%d title=%d close=%d cross=%d fade=%d fills=%d pinned=%d\n", pitch,
+                pillOK, favicon, title, close, cross, fade, fills, pinned);
     if (!fade || !fills)
       std::printf("SELFTEST-TABROW-DEBUG fills=%s long=%s/%s/%s hovered=%s/%s close=%s\n", [A[@"fills"] UTF8String],
                   [[L[@"fades"] description] UTF8String], [[L[@"truncates"] description] UTF8String],
                   [[L[@"titleEnd"] description] UTF8String], [[LH[@"fades"] description] UTF8String],
                   [[LH[@"titleEnd"] description] UTF8String], [LH[@"close"] description].UTF8String);
-    if (!(pitch && pillOK && favicon && title && close && cross && fade && fills))
+    if (!(pitch && pillOK && favicon && title && close && cross && fade && fills && pinned))
       std::printf("SELFTEST-TABROW-DEBUG %s\n", [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
     std::fflush(stdout);
-    while (sp.unpinned.children.count > before) [w closeSidebarTab:sp.unpinned.children.firstObject];
-    [w setSidebarWidth:start];
-    After(0.3, done);
+    After(0.5, ^{
+      while (sp.unpinned.children.count > before) [w closeSidebarTab:sp.unpinned.children.firstObject];
+      [w setSidebarWidth:start];
+      After(0.3, done);
+    });
+    });
   });
 }
 

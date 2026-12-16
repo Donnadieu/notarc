@@ -5124,7 +5124,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         ArcItem* sel = w.shownItem;
         [w setColorScheme:@"light" forSpace:sp];
         [w.window displayIfNeeded];
-        BOOL light = !w.sidebarIsDark && [[w sidebarRowStyleForItem:sel] containsString:@"alpha=0.85"];
+        BOOL light = !w.sidebarIsDark && [[w sidebarRowStyleForItem:sel] containsString:@"alpha=0.75"];  // Arc 1.177 measured (TABROW)
         // Arc's card edge (#122): hairline border in both modes, a soft shadow only in light mode.
         NSString* edgeLight = w.pageCardEdgeStyle;
         if (![edgeLight hasSuffix:@"0.10"]) std::printf("SELFTEST-FRAME-DEBUG %s\n", [w performSelector:@selector(pageCardEdgeDebug)] ? [(NSString*)[w performSelector:@selector(pageCardEdgeDebug)] UTF8String] : "");
