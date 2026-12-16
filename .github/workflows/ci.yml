@@ -35,7 +35,7 @@ env:
 jobs:
   half:
     name: selftest (${{ matrix.name }})
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 20
     strategy:
       fail-fast: false
