@@ -27,6 +27,8 @@ set(APP_SRCS
   app/parity_selftests.mm
   app/history_parity_selftests.h
   app/history_parity_selftests.mm
+  app/cmdbar_parity_selftests.h
+  app/cmdbar_parity_selftests.mm
   app/app_strings.h
   app/app_strings.mm
   app/library_panel.h

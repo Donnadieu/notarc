@@ -6,6 +6,7 @@
 #import "app/arc_menu_bar.h"
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
+#import "app/cmdbar_parity_selftests.h"
 #import "app/history_parity_selftests.h"
 #import "app/main_window.h"
 #import "app/settings.h"
@@ -822,9 +823,10 @@ static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
 
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   if (RunHistoryParitySelfTest(window, only, done)) return YES;  // History (section 8): app/history_parity_selftests.mm
-  if ([only isEqualToString:@"parity"]) {  // the History checks run after the rest of the parity part
+  if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
+  if ([only isEqualToString:@"parity"]) {  // the History and command bar checks run after the rest of the parity part
     void (^rest)(void) = done;
-    done = ^{ RunHistoryParityChecks(window, rest); };
+    done = ^{ RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, rest); }); };
   }
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {

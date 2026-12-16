@@ -20,8 +20,8 @@ static NSString* JSPrelude(NSString* prefix) {
       @" const rows = () => all(document, 'history-item').filter(i => i.item && !i.hidden)"
       @"  .map(i => String(i.item.title).replace(/\\|/g, '/'));"
       @" const row = n => all(document, 'history-item').find(i => i.item && !i.hidden && i.item.title === n);"
-      @" const until = (f, ms, k) => { const t0 = Date.now(); const tick = () => { const v = f();"
-      @"  if (v || Date.now() - t0 > ms) k(v); else setTimeout(tick, 100); }; tick(); };"
+      @" const until = (f, ms, k, every = 100) => { const t0 = Date.now(); const tick = () => { const v = f();"
+      @"  if (v || Date.now() - t0 > ms) k(v); else setTimeout(tick, every); }; tick(); };"
       @" const done = v => { document.title = '%@|' + v; };",
       prefix];
 }
@@ -156,8 +156,10 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
         LoadAndWait(w, h, @"chrome://history/", ^{
           RunPageJS(w, h, @"hr",
               [kRowLinkJS stringByAppendingString:
-                  @"until(() => row('Parity Hist Alpha') && row('Parity Hist Bravo'), 4000, () =>"
-                  @" done(at('Parity Hist Alpha') + '|' + at('Parity Hist Bravo')));"],
+                  // Both rows there and laid out: the same points twice, 200 ms apart (on CI the list still moved).
+                  @"let last = ''; until(() => { if (!row('Parity Hist Alpha') || !row('Parity Hist Bravo')) return false;"
+                  @" const v = at('Parity Hist Alpha') + '|' + at('Parity Hist Bravo'); const same = v === last; last = v;"
+                  @" return same && !v.includes('0|0'); }, 5000, () => done(last), 200);"],
               ^(NSString* t3) {
             NSArray* f3 = [t3 componentsSeparatedByString:@"|"];
             NSArray* old = [[w currentSpace].unpinned.children copy];
@@ -168,7 +170,8 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
               Poll(4, ^BOOL { return NewTabWithURLPrefix(w, @"https://hist-bravo.example/", old) != nil; }, ^(BOOL b) {
                 r[@"middle"] = @(b && Field(f3, 2) > 0 && [w shownItem] == h);
                 if (![r[@"cmdClick"] boolValue] || ![r[@"middle"] boolValue])
-                  debug([NSString stringWithFormat:@"clicks rects=%@ shown=%@", t3, [w currentURL]]);
+                  debug([NSString stringWithFormat:@"clicks rects=%@ shown=%@ tabs=%lu->%lu", t3, [w currentURL],
+                                                   (unsigned long)old.count, (unsigned long)[w currentSpace].unpinned.children.count]);
                 // 4. Select and delete Charlie; Remove from history on Delta.
                 RunPageJS(w, h, @"hx",
                     @"const c = row('Parity Hist Charlie'); if (!c) return done('none');"
