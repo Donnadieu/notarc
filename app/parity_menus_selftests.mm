@@ -612,8 +612,50 @@ static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-NEWTABKEYS: Arc's Cmd+T. bar: Cmd+T brings up the big command bar over the page that's showing (dimmed
+// behind); noBlank: no tab is made while it's up, and the page stays the shown one; escape: Esc closes it and leaves no
+// tab behind; opens: an address and Return make exactly one new tab, at the top of Today, showing that address.
+static void RunNewTabKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://newtab.example/",
+      "<html><head><title>newtab</title></head><body>new</body></html>");
+  [w openInNewTab:@"https://newtab.example/before"];
+  ArcItem* page = [w shownItem];
+  MenusPollTitle(page, @"newtab", 16, ^(NSString*) {
+    NSUInteger n0 = w.currentSpace.allTabs.count;
+    NSMenuItem* kt = Press(w, @"⌘T");
+    NSWindow* bar = w.commandBarWindow;
+    NSString* geo = w.commandBarGeometry;
+    BOOL barUp = kt && kt.action == @selector(newTab:) && bar.isVisible && [geo hasPrefix:@"compact=0 "] &&
+                 [geo containsString:@" scrim=1"];
+    BOOL noBlank = w.currentSpace.allTabs.count == n0 && [w shownItem] == page;
+    [w commandBarHandleSelectorForTest:@selector(cancelOperation:)];
+    BOOL escape = !bar.isVisible && w.currentSpace.allTabs.count == n0 && [w shownItem] == page;
+    Press(w, @"⌘T");
+    NSTextField* field = [w valueForKey:@"_commandField"];
+    field.stringValue = @"https://newtab.example/after";
+    [NSNotificationCenter.defaultCenter postNotificationName:NSControlTextDidChangeNotification object:field];
+    [w commandBarHandleSelectorForTest:@selector(insertNewline:)];
+    ArcItem* made = [w shownItem];
+    MenusPollTitle(made, @"newtab", 16, ^(NSString*) {
+      BOOL opens = made != page && w.currentSpace.allTabs.count == n0 + 1 &&
+                   [made.url isEqualToString:@"https://newtab.example/after"] &&
+                   w.currentSpace.unpinned.children.firstObject == made && !w.commandBarWindow.isVisible;
+      std::printf("SELFTEST-NEWTABKEYS bar=%d noBlank=%d escape=%d opens=%d\n", barUp, noBlank, escape, opens);
+      if (!barUp || !noBlank || !escape || !opens)
+        std::printf("SELFTEST-NEWTABKEYS-DEBUG geo=%s n0=%lu n=%lu made=%s\n", geo.UTF8String, (unsigned long)n0,
+                    (unsigned long)w.currentSpace.allTabs.count, made.url.UTF8String);
+      std::fflush(stdout);
+      BrowserClient::SetTestResponse("https://newtab.example/", "");
+      NSMutableArray* gone = [NSMutableArray arrayWithObject:page];
+      if (made != page) [gone addObject:made];
+      [w archiveItems:gone];
+      done();
+    });
+  });
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, done); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, done); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -625,6 +667,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"tabkeys"]) run = RunTabKeysCheck;
   if ([only isEqualToString:@"keyassign"]) run = RunKeyAssignCheck;
   if ([only isEqualToString:@"findkeys"]) run = RunFindKeysCheck;
+  if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

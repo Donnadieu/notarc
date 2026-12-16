@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is
+  chosen; Esc leaves none behind; Return makes one, at the top of Today).
 - New checks: FINDKEYS (find in page by Arc's keys: Cmd+F, the match count, Cmd+G and Shift+Cmd+G stepping and
   wrapping, No matches, Esc closes; Use Selection to Find has no key, as in Arc) and KEYASSIGN's saved step (a key
   given in Settings > Shortcuts comes back after a relaunch).
