@@ -111,8 +111,6 @@ class BrowserClient : public CefClient,
   // Self-tests only: pages whose URL starts with `url_prefix` get `html` instead of going to the network
   // (empty html removes the stub). Never set outside tests.
   static void SetTestResponse(const std::string& url_prefix, const std::string& html);
-  // Self-tests only: the Sec-CH-UA header of the last request a test response answered.
-  static std::string LastTestClientHints();
   CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                                    CefRefPtr<CefRequest> request) override;
   void OnProtocolExecution(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
