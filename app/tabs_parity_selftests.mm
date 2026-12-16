@@ -78,9 +78,16 @@ static void RunPinnedAwayCheck(MainWindowController *w, void (^done)(void)) {
                 [w clickSidebarItemForTest:t
                                atCellPoint:Mid([f1[@"iconRect"] rectValue])
                                     clicks:1];
+                // The click sets the tab's address at once, but the slash
+                // follows the page, which gets home only when the load
+                // commits: on main's run 49848569164 (Dec 16) 0.3 s after the
+                // address the page was still away (slashGone=0). So wait for
+                // the row to drop the slash too, up to the same 6 s.
                 TabsWaitUntil(
                     ^{
-                      return [t.url hasPrefix:@"https://pinaway.example/home"];
+                      return (BOOL)(
+                          [t.url hasPrefix:@"https://pinaway.example/home"] &&
+                          ![[w sidebarRowFactsForItem:t][@"slash"] boolValue]);
                     },
                     120,
                     ^{
