@@ -3,7 +3,13 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
-## Unreleased
+## 0.30.17
+- The window drags as Arc's does (recorded in Arc 1.177): from the sidebar's top, the empty sidebar below the last
+  tab and the strip above the page; never from inside the page, the margin beside or below it, or a button. New check:
+  WINDOWDRAG.
+- Tests: the checks that failed only on GitHub's small Macs are stable (UNDO, DOWNLOADS, DOWNLOADLOOK, PINNED,
+  PASSWORDS, AUTOFILL, MEDIAREPEAT, EXTPOPUP, OPEN, EMOJI): each was a race with other checks showing their own tabs
+  or sharing one undo group, not a NotArc bug.
 - Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), in
   its own CI job (Arc parity), so it stays under its 120 s stop and parts 1-4 keep their 3-core CI Macs to themselves; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
 - New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is
