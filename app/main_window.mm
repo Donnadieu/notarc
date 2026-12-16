@@ -1102,9 +1102,23 @@ static BOOL IsDark(NSView* v) {
 @end
 
 // The close button Arc shows at the right of a tab row while it's hovered.
+// Tests: "<points> <weight>" of a font, the weight by name ("14 regular", "10 bold").
+static NSString* FontLookForTest(NSFont* f) {
+  NSNumber* w = [[f.fontDescriptor objectForKey:NSFontTraitsAttribute] objectForKey:NSFontWeightTrait];
+  NSString* name = w.stringValue;
+  for (NSArray* k in @[ @[ @(NSFontWeightRegular), @"regular" ], @[ @(NSFontWeightMedium), @"medium" ],
+                         @[ @(NSFontWeightSemibold), @"semibold" ], @[ @(NSFontWeightBold), @"bold" ] ])
+    if (fabs(w.doubleValue - [k[0] doubleValue]) < 0.01) name = k[1];
+  return [NSString stringWithFormat:@"%g %@", f.pointSize, name];
+}
+// Arc 1.177: the row's cross is SF xmark 13 pt bold, black / white at 57% (rendered and diffed against tab-row-*).
+static const CGFloat kRowCrossPoints = 13;
+static const NSFontWeight kRowCrossWeight = NSFontWeightBold;
 @interface RowCloseButton : NSButton
 @property(nonatomic) BOOL applies;  // the row is a tab (folders, sections and "+ New Tab" have none)
 @property(nonatomic) BOOL mouseInside;
+- (NSRect)hoverSquareForTest;   // the rounded square drawn behind the cross under the pointer
+- (NSString*)crossLookForTest;  // "<pt> <weight> <ink alpha>"
 @end
 @implementation RowCloseButton
 - (void)updateTrackingAreas {
@@ -1118,12 +1132,18 @@ static BOOL IsDark(NSView* v) {
 }
 - (void)mouseEntered:(NSEvent*)e { self.mouseInside = YES; self.needsDisplay = YES; }
 - (void)mouseExited:(NSEvent*)e { self.mouseInside = NO; self.needsDisplay = YES; }
+- (NSRect)hoverSquareForTest { return NSInsetRect(self.bounds, 1, 1); }  // Arc: 22 x 22
+- (NSString*)crossLookForTest {
+  NSColor* c = [self.contentTintColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace];
+  return [NSString stringWithFormat:@"%@ %.2f", FontLookForTest([NSFont systemFontOfSize:kRowCrossPoints weight:kRowCrossWeight]),
+                                    c.alphaComponent];
+}
 - (void)drawRect:(NSRect)r {
   if (self.mouseInside) {  // Arc: SidebarItemHoveredBackground behind the cross
     BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
                 NSAppearanceNameDarkAqua;
     [(dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.15] : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.10]) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2) xRadius:5 yRadius:5] fill];
+    [[NSBezierPath bezierPathWithRoundedRect:[self hoverSquareForTest] xRadius:5 yRadius:5] fill];
   }
   [super drawRect:r];
 }
@@ -1138,7 +1158,7 @@ static BOOL IsDark(NSView* v) {
 - (CGFloat)inkAlpha;
 @end
 @implementation TodayTextButton
-+ (NSFont*)textFont { return [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold]; }
++ (NSFont*)textFont { return [NSFont systemFontOfSize:10 weight:NSFontWeightBold]; }  // diffed against Arc's pixels
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
   for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
@@ -1366,9 +1386,7 @@ NSString* MediaBarTitle(NSString* pageTitle) {
     CGFloat inset = (kRowPitch - kRowHeight) / 2;
     return NSMakeRect(0, self.flipped ? self.bounds.size.height - kRowPitch + inset : inset, self.bounds.size.width, kRowHeight);
   }
-  NSRect r = NSInsetRect(self.bounds, 0, (self.bounds.size.height - kRowHeight) / 2);
-  r.size.width -= 2;  // Arc: the row pill ends 2 pt short of the address pill (x 8-262 vs 8-264)
-  return r;
+  return NSInsetRect(self.bounds, 0, (self.bounds.size.height - kRowHeight) / 2);  // Arc 1.177: 212 pt, as the address pill
 }
 - (void)drawBackgroundInRect:(NSRect)r {
   if (self.separatorAbove) {  // Arc: SidebarSeparator, 15% white (dark) / black (light)
@@ -3519,6 +3537,15 @@ static char kSpaceIconFillerKey;
   _updateBanner.frame = uf;
   if (!_updateBanner.hidden) bottom += 40;
   _sidebarScroll.frame = NSMakeRect(8, bottom, w, MAX(0, H - top - bottom));
+  // The rows follow the sidebar's width (Arc: 212 pt pills at 228); the column otherwise keeps its first width.
+  if (fabs(NSWidth(_outline.frame) - w) > 0.5) [_outline setFrameSize:NSMakeSize(w, NSHeight(_outline.frame))];
+  // The column is capped at the list's width: the table's own autoresizing grew it back to the sidebar's full width.
+  NSTableColumn* listColumn = _outline.outlineTableColumn;
+  if (listColumn && (fabs(listColumn.width - w) > 0.5 || fabs(listColumn.maxWidth - w) > 0.5)) {
+    listColumn.maxWidth = w;
+    listColumn.width = w;
+    [_outline tile];
+  }
   // The Library takes the place of Favorites, the Space title and the tabs, between the address pill and the bars.
   // Arc 1.177: the Library takes the whole (wider) sidebar: its rail and list, no address pill, top buttons or bottom
   // row; only the window buttons and an Exit Library button at the bottom left.
@@ -5022,7 +5049,8 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   cell.textField.editable = a.isFolder;
   cell.textField.delegate = a.isFolder ? self : nil;
   // Arc: folder names are bold.
-  cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightMedium];
+  // Arc 1.177: tab titles and "New Tab" 14 pt regular (rendered and diffed against shots/arc/3/tab-row-*).
+  cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightRegular];
   cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5]  // Arc: ~50%
                                     : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
@@ -5056,8 +5084,8 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.tag = 81;
     close.bordered = NO;
     close.imagePosition = NSImageOnly;
-    close.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightSemibold];
-    close.frame = NSMakeRect(cell.bounds.size.width - 34, 8.5, 24, 24);
+    close.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:kRowCrossPoints weight:kRowCrossWeight];
+    close.frame = NSMakeRect(cell.bounds.size.width - 30.5, 8.5, 24, 24);  // Arc: centred 18.5 pt from the pill's end
     close.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     close.toolTip = @"Close Tab";
     [cell addSubview:close];
@@ -5068,7 +5096,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.toolTip = section == _space.unpinned ? @"Archive this tab"
                     : section == _space.pinned ? @"Close and Keep Pinned" : @"Close Tab";
   }
-  close.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
+  close.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.57];
   close.hidden = YES;
   // Arc keeps the site icon on a tab that plays sound and adds a speaker button at the row's right; a click mutes it.
   NSButton* speaker = [cell viewWithTag:84];
@@ -5119,7 +5147,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
       ic.alphaValue = alpha;
       [segs addSubview:ic];
       NSTextField* l = [NSTextField labelWithString:pane.displayTitle ?: @""];
-      l.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+      l.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];  // as a tab row's title
       l.textColor = text;
       l.lineBreakMode = NSLineBreakByTruncatingTail;
       l.frame = NSMakeRect(sx + 25, 7.5, MAX(10, segW - 27), 18);
@@ -12932,6 +12960,44 @@ static NSString* InkSizeOfButton(NSButton* b) {
   return [NSString stringWithFormat:@"%.0f,%.0f", (x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale];
 }
 - (NSColor*)libraryAccentColor { return [self commandSpaceColor] ?: LibraryDefaultAccent(); }
+- (NSDictionary*)tabRowStateForTest:(ArcItem*)item hovered:(BOOL)hovered closeHovered:(BOOL)closeHovered {
+  NSInteger row = [_outline rowForItem:item];
+  if (row < 0) return @{};
+  [self setSidebarHoverRow:hovered ? row : -1];
+  SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:YES];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:row makeIfNecessary:YES];
+  RowCloseButton* close = [cell viewWithTag:81];
+  close.mouseInside = closeHovered;
+  close.needsDisplay = YES;
+  [cell layoutSubtreeIfNeeded];
+  NSView* sb = _sidebar;
+  CGFloat SH = NSHeight(sb.bounds);
+  auto top = ^NSString*(NSView* v, NSRect r) {
+    NSRect q = [v convertRect:r toView:sb];
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(q), SH - NSMaxY(q), NSWidth(q), NSHeight(q)];
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"pill"] = top(rv, [rv pillRect]);
+  d[@"listWidth"] = [NSString stringWithFormat:@"%g/%g", NSWidth(_outline.frame), _outline.outlineTableColumn.width];
+  d[@"radius"] = @(kRowRadius);
+  // The icon's drawn box: the image scaled into its view, centred.
+  NSImageView* iv = cell.imageView;
+  NSSize is = iv.image.size;
+  NSRect ib = iv.bounds;
+  CGFloat k = is.width > 0 && is.height > 0 ? MIN(1.0, MIN(NSWidth(ib) / is.width, NSHeight(ib) / is.height)) : 0;
+  if (iv.imageScaling == NSImageScaleProportionallyUpOrDown && is.width > 0) k = MIN(NSWidth(ib) / is.width, NSHeight(ib) / is.height);
+  NSRect drawn = NSMakeRect(NSMidX(ib) - is.width * k / 2, NSMidY(ib) - is.height * k / 2, is.width * k, is.height * k);
+  d[@"favicon"] = top(iv, drawn);
+  NSTextField* l = cell.textField;
+  CGFloat inset = l.cell ? [l.cell titleRectForBounds:l.bounds].origin.x : 2;
+  d[@"titleX"] = @([l convertPoint:NSMakePoint(inset, 0) toView:sb].x);
+  d[@"titleFont"] = FontLookForTest(l.font);
+  d[@"close"] = close && !close.hidden ? top(close, [close hoverSquareForTest]) : @"hidden";
+  d[@"cross"] = close ? [close crossLookForTest] : @"";
+  if (row + 1 < _outline.numberOfRows) d[@"pitch"] = @(NSMinY([_outline rectOfRow:row + 1]) - NSMinY([_outline rectOfRow:row]));
+  if (!hovered) [self setSidebarHoverRow:-1];
+  return d;
+}
 - (NSDictionary*)todayHoverAtLine:(BOOL)atLine {
   NSInteger hr = [_outline rowForItem:_space.unpinned];
   SidebarRowView* rv = hr >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:hr makeIfNecessary:YES] : nil;
@@ -12972,11 +13038,7 @@ static NSString* InkSizeOfButton(NSButton* b) {
   else
     d[@"clear"] = clear.hidden ? @"hidden" : @"";
   if ([clear isKindOfClass:TodayTextButton.class]) {
-    NSFont* f = [TodayTextButton textFont];
-    NSNumber* w = [[f.fontDescriptor objectForKey:NSFontTraitsAttribute] objectForKey:NSFontWeightTrait];
-    d[@"clearLook"] = [NSString stringWithFormat:@"%g %@ image=%d", f.pointSize,
-                                                 fabs(w.doubleValue - NSFontWeightSemibold) < 0.01 ? @"semibold" : w.stringValue,
-                                                 clear.image != nil];
+    d[@"clearLook"] = [NSString stringWithFormat:@"%@ image=%d", FontLookForTest([TodayTextButton textFont]), clear.image != nil];
     d[@"clearInk"] = @([clear inkAlpha]);
   } else if (clear) {
     d[@"clearLook"] = [NSString stringWithFormat:@"%g ? image=%d", clear.font.pointSize, clear.image != nil];
@@ -12984,6 +13046,7 @@ static NSString* InkSizeOfButton(NSButton* b) {
   d[@"newTabTextX"] = @(sx(cell, NSMinX(lf) + 2));
   d[@"newTabIconMid"] = @(sx(cell, NSMidX(cell.imageView.frame)));
   d[@"newTabInk"] = @([cell.textField.textColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].alphaComponent);
+  d[@"newTabFont"] = FontLookForTest(cell.textField.font);
   if (!hovered) [self setSidebarHoverRow:-1];
   return d;
 }

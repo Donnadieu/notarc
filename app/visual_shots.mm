@@ -452,6 +452,9 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"hover"]) {
       ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
       [c hoverSidebarItem:t];
+    } else if ([cmd isEqual:@"close-hover"]) {  // close-hover <tab>: the row hovered with the pointer on its cross
+      ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
+      if (t) [c tabRowStateForTest:t hovered:YES closeHovered:YES];
     } else if ([cmd isEqual:@"rename"]) {  // rename <tab>: its name edited in place, as after a double-click on it
       ArcItem* t = FindTab(c.currentSpace, arg);
       if (t) [c clickSidebarItemForTest:t atCellPoint:NSMakePoint(80, 20) clicks:2];

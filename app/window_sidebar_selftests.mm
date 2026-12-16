@@ -691,8 +691,8 @@ static void RunLibraryRailCheck(MainWindowController* w, void (^done)(void)) {
 // SELFTEST-TODAYHEADER: Arc 1.177's Pinned/Today divider, Clear and "+ New Tab" (shots/arc/3/today-divider-clear-*,
 // clear-hover-*, new-tab-row-hover-*, sidebar-whole-*), at a 228 pt sidebar: the header is 60 pt (the line 29.5 pt
 // above the New Tab text's middle); the line runs x 18-210, and while Clear shows it stops 11 pt before it; Clear is
-// 11 pt semibold text with no icon, its right end at 210, grey (50%), darker (85% light / 80% dark) under the pointer;
-// "+" centred at x 25, "New Tab" text from x 45, both 50%.
+// 10 pt bold text with no icon, its right end at 210, grey (50%), darker (85% light / 80% dark) under the pointer;
+// "+" centred at x 25, "New Tab" 14 pt regular from x 45, both 50%. (Fonts rendered and diffed against Arc's pixels.)
 // Over the line (above the row) Clear shows but the New Tab pill stays plain, as in Arc.
 // A click on the row opens the command bar for a new tab; on the line, nothing.
 // Fields: height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab, hoverArea, click.
@@ -741,11 +741,11 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
       BOOL clearPlace = cl.count == 2 && fabs([cl[1] doubleValue] - 210) <= 0.5;
       BOOL lineShort = cl.count == 2 && dl.count == 2 && [dl[0] doubleValue] == 18 &&
                        fabs([dl[1] doubleValue] - ([cl[0] doubleValue] - 11)) <= 0.5;
-      BOOL clearLook = [B[@"clearLook"] isEqual:@"11 semibold image=0"];
+      BOOL clearLook = [B[@"clearLook"] isEqual:@"10 bold image=0"];
       BOOL clearInk = fabs([B[@"clearInk"] doubleValue] - 0.5) < 0.01;
       BOOL clearHover = fabs([C[@"clearInk"] doubleValue] - 0.85) < 0.01 && fabs([D[@"clearInk"] doubleValue] - 0.8) < 0.01;
       BOOL newTab = fabs([A[@"newTabTextX"] doubleValue] - 45) <= 0.5 && fabs([A[@"newTabIconMid"] doubleValue] - 25) <= 1 &&
-                    fabs([A[@"newTabInk"] doubleValue] - 0.5) < 0.01;
+                    fabs([A[@"newTabInk"] doubleValue] - 0.5) < 0.01 && [A[@"newTabFont"] isEqual:@"14 regular"];
       // Over the line: Clear shows and the New Tab pill stays plain; over the row: both.
       BOOL hoverArea = [lineHover[@"clear"] boolValue] && ![lineHover[@"pill"] boolValue] && [rowHover[@"clear"] boolValue] &&
                        [rowHover[@"pill"] boolValue];
@@ -773,8 +773,49 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-TABROW: Arc 1.177's tab rows (shots/arc/3/tab-row-hover-*, tab-row-close-hover-*) at a 228 pt sidebar:
+// rows 41 pt apart, the pill 212 x 36 at x 8 with radius 8; the favicon 16 x 16 at x 18 (sidebar-whole-*'s real
+// icons), centred on the pill; the title 14 pt regular from x 45 (rendered and diffed against Arc's pixels: 14 regular
+// differs by 1,081, 13 semibold by 74,570); under the pointer a cross (10 pt) whose 22 x 22 hover square is centred at
+// x 201.5 on the pill's middle.
+// Fields: pitch, pill, favicon, title, close, cross.
+static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  ArcSpace* sp = w.currentSpace;
+  NSUInteger before = sp.unpinned.children.count;
+  [w openInNewTab:@"about:blank" background:YES];
+  [w openInNewTab:@"about:blank" background:YES];
+  After(0.5, ^{
+    ArcItem* item = sp.unpinned.children.count > before ? sp.unpinned.children.firstObject : nil;
+    NSDictionary* A = item ? [w tabRowStateForTest:item hovered:YES closeHovered:YES] : @{};
+    [w tabRowStateForTest:item hovered:NO closeHovered:NO];
+    NSArray* pill = [A[@"pill"] componentsSeparatedByString:@","];
+    NSArray* fav = [A[@"favicon"] componentsSeparatedByString:@","];
+    NSArray* cl = [A[@"close"] componentsSeparatedByString:@","];
+    CGFloat pillMid = pill.count == 4 ? [pill[1] doubleValue] + [pill[3] doubleValue] / 2 : -1;
+    BOOL pitch = [A[@"pitch"] doubleValue] == 41;
+    BOOL pillOK = pill.count == 4 && [pill[0] doubleValue] == 8 && [pill[2] doubleValue] == 212 && [pill[3] doubleValue] == 36 &&
+                  [A[@"radius"] doubleValue] == 8;
+    BOOL favicon = fav.count == 4 && fabs([fav[0] doubleValue] - 18) <= 0.5 && fabs([fav[2] doubleValue] - 16) <= 0.5 &&
+                   fabs([fav[3] doubleValue] - 16) <= 0.5 && fabs([fav[1] doubleValue] + 8 - pillMid) <= 0.5;
+    BOOL title = fabs([A[@"titleX"] doubleValue] - 45) <= 0.5 && [A[@"titleFont"] isEqual:@"14 regular"];
+    BOOL close = cl.count == 4 && fabs([cl[0] doubleValue] + [cl[2] doubleValue] / 2 - 201.5) <= 0.5 && [cl[2] doubleValue] == 22 &&
+                 [cl[3] doubleValue] == 22 && fabs([cl[1] doubleValue] + 11 - pillMid) <= 0.5;
+    BOOL cross = [A[@"cross"] isEqual:@"13 bold 0.57"];
+    std::printf("SELFTEST-TABROW pitch=%d pill=%d favicon=%d title=%d close=%d cross=%d\n", pitch, pillOK, favicon, title, close,
+                cross);
+    if (!(pitch && pillOK && favicon && title && close && cross))
+      std::printf("SELFTEST-TABROW-DEBUG %s\n", [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+    std::fflush(stdout);
+    while (sp.unpinned.children.count > before) [w closeSidebarTab:sp.unpinned.children.firstObject];
+    [w setSidebarWidth:start];
+    After(0.3, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -784,6 +825,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"tabrow"]) {
+    After(3, ^{ RunTabRowCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"todayheader"]) {

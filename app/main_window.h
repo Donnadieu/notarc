@@ -567,6 +567,10 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: the pointer moved over the Today line (above "+ New Tab") or over the New Tab row itself: "clear" and
 // "pill" (shown / hovered).
 - (NSDictionary*)todayHoverAtLine:(BOOL)atLine;
+// Tests: a tab row as drawn, in the sidebar's top-left coordinates ("x,y,w,h"): "pill", "favicon" (the icon's drawn
+// box), "titleX" (where the title's text starts), "titleFont", "close" (the cross's hover square), "cross" (the glyph's
+// point size), "pitch" (to the next row), "radius". "hovered" shows the cross; "closeHovered" its square.
+- (NSDictionary*)tabRowStateForTest:(ArcItem*)item hovered:(BOOL)hovered closeHovered:(BOOL)closeHovered;
 - (void)libraryClickTileForTest:(NSString*)title;
 - (void)libraryExitForTest;
 - (void)resetLibraryTileForTest;  // the next Library opens on Media, as the first time
