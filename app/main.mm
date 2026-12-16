@@ -5587,7 +5587,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         NSString* loadOn = [w loadingIndicatorStateForItem:shownTab];
         [w setItem:shownTab loadingForTest:NO];
         NSString* loadOff = [w loadingIndicatorStateForItem:shownTab];
-        BOOL spinner = [loadOn isEqual:@"spinner=1 icon=0 glow=1"] && [loadOff isEqual:@"spinner=0 icon=1 glow=0"];
+        BOOL spinner = [loadOn isEqual:@"spinner=0 icon=1 glow=1"] && [loadOff isEqual:@"spinner=0 icon=1 glow=0"];
         NSString* clear = w.todayClearState;
         BOOL clearOK = w.currentSpace.unpinned.children.count == 0 || [clear isEqual:@"before=0 during=1 after=0"];
         BOOL wasHidden = w.sidebarHidden;

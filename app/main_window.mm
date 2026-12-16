@@ -2661,6 +2661,7 @@ static char kSpaceIconFillerKey;
   NSString* _commandTyped;        // what was typed, without the inline completion after it
   NSView* _commandScrim;
   NSButton* _navBack;
+  NSButton* _navReload;  // Arc: turns into Stop (an X) while the page loads
   NSView* _peekScrim;
   NSBox* _updateBanner;
   NSDictionary* _siteSearch;
@@ -2680,7 +2681,8 @@ static char kSpaceIconFillerKey;
   NSPanel* _peekPanel;       // Chrome-style pages: the floating sidebar's own window, above the page windows
   BOOL _peekLeavePending;
   BOOL _restoringWindowState;  // applying a saved state: not saved again
-  CALayer* _loadingGlow;     // Arc's glow along the page card's top edge while the shown page loads
+  CALayer* _loadingGlow;     // the loading bar's layer (Arc's capsule above the card while the shown page loads)
+  NSView* _loadingBarView;
   BOOL _pillButtonsForced;
   BOOL _testInactive;
   BOOL _todayHeaderHovered;
@@ -3186,6 +3188,10 @@ static char kSpaceIconFillerKey;
     if (right) b.autoresizingMask = NSViewMinXMargin;
     if ([n[1] isEqual:@"goBack:"]) _navBack = b;
     if ([n[1] isEqual:@"goForward:"]) _navForward = b;
+    if ([n[1] isEqual:@"reloadPage:"]) {
+      _navReload = b;
+      b.image.accessibilityDescription = @"Reload";
+    }
     [_sidebarNav addSubview:b];
   }
   [sidebar addSubview:_sidebarNav];
@@ -5039,9 +5045,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   NSProgressIndicator* spin = nil;
   for (NSView* v in cell.subviews)
     if ([v.identifier isEqual:@"spinner"]) spin = (NSProgressIndicator*)v;
-  BOOL loading = !a.isSection && !a.isFolder && (a.loading || (a.isSplit && [a.children indexesOfObjectsPassingTest:^BOOL(ArcItem* c, NSUInteger, BOOL*) {
-                                                                return c.loading;
-                                                              }].count));
+  BOOL loading = NO;  // Arc 1.177 keeps the tab's icon while it loads; the bar above the card shows it instead
   if (loading && !spin) {
     spin = [[NSProgressIndicator alloc] initWithFrame:cell.imageView.frame];
     spin.style = NSProgressIndicatorStyleSpinning;
@@ -9226,7 +9230,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   // The white backing under the card must keep the card's frame, or it sticks out above or beside the page as a white
   // bar (it used to keep its old size until the sidebar or toolbar was toggled).
   if (_cardEdge && !NSEqualRects(_cardEdge.frame, _content.frame)) _cardEdge.frame = _content.frame;
-  if (_loadingGlow.superlayer) [self updateLoadingGlow];
+  if (_loadingBarView.superview) [self updateLoadingGlow];
   if (_splitItems.count > 1) [self layoutPanes];
   [_statusBubble hideNow];
   if (_toastWindow) {  // the toast stays centred on the card
@@ -12415,40 +12419,39 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self updateLoadingGlow];
 }
 - (void)updateLoadingGlow {
+  // Arc 1.177: a short capsule centred over the page card, in the margin above it, that sways while the page loads
+  // (shots/arc/2/page-loading-*.png: ~46 x 4 pt, 3 pt below the window's top edge, white ~50% on a dark frame).
   BOOL on = _shown.loading && !_sidebarPeeking;
-  if (!_loadingGlow) {
-    CAGradientLayer* g = [CAGradientLayer layer];
-    g.startPoint = CGPointMake(0, 0.5);
-    g.endPoint = CGPointMake(1, 0.5);
-    g.locations = @[ @0, @0.5, @1 ];
-    _loadingGlow = g;
-  }
-  CAGradientLayer* g = (CAGradientLayer*)_loadingGlow;
+  NSView* bar = _loadingBarView;
   if (!on) {
-    [g removeAllAnimations];
-    [g removeFromSuperlayer];
+    [_loadingGlow removeAllAnimations];
+    [bar removeFromSuperview];
     return;
   }
-  NSColor* tint = _space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil;
-  if (!tint) tint = [NSColor colorWithSRGBRed:0.333 green:0.522 blue:1 alpha:1];  // Arc's accent
-  g.colors = @[ (id)[tint colorWithAlphaComponent:0].CGColor, (id)[tint colorWithAlphaComponent:0.9].CGColor,
-                (id)[tint colorWithAlphaComponent:0].CGColor ];
-  _cardEdge.wantsLayer = YES;
-  CGFloat W = NSWidth(_cardEdge.bounds), H = NSHeight(_cardEdge.bounds);
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  g.frame = CGRectMake(0, H - 2.5, W * 0.4, 2.5);
-  g.cornerRadius = 1.25;
-  [CATransaction commit];
-  if (g.superlayer != _cardEdge.layer) [_cardEdge.layer addSublayer:g];
-  if (![g animationForKey:@"sweep"] && !ReduceMotion()) {
-    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    a.fromValue = @(-W * 0.2);
-    a.toValue = @(W * 1.2);
-    a.duration = 1.4;
+  NSView* host = self.window.contentView;
+  if (!bar) {
+    bar = [[NSView alloc] initWithFrame:NSZeroRect];
+    bar.wantsLayer = YES;
+    bar.layer.cornerRadius = 2;
+    _loadingBarView = bar;
+    _loadingGlow = bar.layer;
+  }
+  NSRect card = [self pageCardFrame];
+  NSRect b = host.bounds;
+  CGFloat W = 46, H = 4, top = 3;
+  bar.frame = NSMakeRect(round(NSMidX(card) - W / 2), NSMaxY(b) - top - H, W, H);
+  NSColor* c = [self sidebarIsDark] ? [NSColor colorWithWhite:1 alpha:0.5] : [NSColor colorWithWhite:0 alpha:0.3];
+  bar.layer.backgroundColor = c.CGColor;
+  if (bar.superview != host) [host addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+  if (![bar.layer animationForKey:@"sway"] && !ReduceMotion()) {
+    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    a.fromValue = @(-22);
+    a.toValue = @(22);
+    a.duration = 0.8;
+    a.autoreverses = YES;
     a.repeatCount = HUGE_VALF;
     a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [g addAnimation:a forKey:@"sweep"];
+    [bar.layer addAnimation:a forKey:@"sway"];
   }
 }
 - (NSString*)splitRowStateForItem:(ArcItem*)split {  // tests (V19): segments, slashes, the dimmed pane count
@@ -12496,7 +12499,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   for (NSView* v in cell.subviews)
     if ([v.identifier isEqual:@"spinner"]) spin = (NSProgressIndicator*)v;
   return [NSString stringWithFormat:@"spinner=%d icon=%d glow=%d", spin && !spin.hidden, !cell.imageView.hidden,
-                                    _loadingGlow.superlayer != nil];
+                                    _loadingBarView.superview != nil];
 }
 - (void)setItem:(ArcItem*)item loadingForTest:(BOOL)loading {
   item.loading = !loading;
@@ -12505,6 +12508,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     item.loading = loading;
     [_outline reloadItem:item];
     [self updateLoadingGlow];
+    [self updateNavButtons];
   }
 }
 
@@ -12516,6 +12520,13 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     BOOL on = b == _navBack ? back : fwd;
     b.enabled = on;
     b.contentTintColor = on ? SidebarIconColor() : SidebarIconDimColor();
+  }
+  BOOL stop = _shown.loading;  // Arc: reload turns into Stop (an X) while the page loads
+  if (_navReload && (_navReload.action == @selector(stopLoadingPage:)) != stop) {
+    _navReload.image = [NSImage imageWithSystemSymbolName:stop ? @"xmark" : @"arrow.clockwise"
+                                 accessibilityDescription:stop ? @"Stop" : @"Reload"];
+    _navReload.action = stop ? @selector(stopLoadingPage:) : @selector(reloadPage:);
+    _navReload.toolTip = stop ? @"Stop loading this page" : @"Reload this page";
   }
 }
 - (BOOL)spaceDotsAreArcStyle {  // tests: every dot filled, the current one brighter
@@ -12658,6 +12669,22 @@ static NSUInteger gTitleBarDoubleClicks;
   if (y > NSMaxY(visible) - 4) return NSZeroPoint;
   return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
 }
+- (NSRect)loadingBarFrameForTest {
+  NSView* bar = _loadingBarView;
+  if (!bar.superview || bar.hidden) return NSZeroRect;
+  return [bar convertRect:bar.bounds toView:nil];
+}
+- (NSString*)reloadButtonStateForTest {
+  NSButton* r = _navReload;
+  return [NSString stringWithFormat:@"%@ %@", r.image.accessibilityDescription ?: @"?", NSStringFromSelector(r.action)];
+}
+- (BOOL)rowSpinnerShownForItem:(ArcItem*)item {
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  for (NSView* v in cell.subviews)
+    if ([v.identifier isEqual:@"spinner"] && !v.hidden) return YES;
+  return NO;
+}
 - (NSPoint)dragProbePointForTest:(NSString*)name {
   NSRect b = self.window.contentView.bounds;
   NSRect card = [self pageCardFrame];
@@ -12727,7 +12754,7 @@ static NSUInteger gTitleBarDoubleClicks;
     if (v && v != page && !v.hidden && v.superview == _content && ![_splitItems containsObject:[self itemForBrowserId:kv.first]])
       ++others;
   }
-  BOOL glow = _shown.loading || _loadingGlow.superlayer == nil;
+  BOOL glow = _shown.loading || _loadingBarView.superview == nil;
   return [NSString stringWithFormat:@"edge=%d page=%d window=%d glow=%d others=%d card=%.0fx%.0f chrome=%d | edgeFrame=%@ cardFrame=%@ "
                                     @"pageWin=%@ want=%@ radius=%.1f/%.1f",
                                     edge, fills, window, glow, others == 0, NSWidth(_content.frame), NSHeight(_content.frame), host != nil,

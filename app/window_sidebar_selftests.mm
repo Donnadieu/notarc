@@ -379,8 +379,43 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-LOADINGBAR: Arc 1.177 while the shown page loads (shots/arc/2/page-loading-*.png): a short capsule (~46 x 4
+// pt) centred over the page card in the margin above it, the reload button turns into Stop (an X), and nothing changes
+// in the tab row or the pill. When loading ends all of it goes back.
+// Fields: bar (shown while loading), centred, aboveCard (in the top margin, not on the page), size, stop (reload is an
+// X that stops), noRowSpinner, gone (bar hidden after), reloadBack (the arrow back, reloading).
+static void RunLoadingBarCheck(MainWindowController* w, void (^done)(void)) {
+  ArcItem* tab = w.shownItem;
+  [w setItem:tab loadingForTest:YES];
+  After(0.3, ^{
+    NSRect bar = [w loadingBarFrameForTest];
+    NSRect card = [w pageCardFrame];
+    NSRect content = w.window.contentView.bounds;
+    BOOL shown = !NSIsEmptyRect(bar);
+    BOOL centred = shown && fabs(NSMidX(bar) - NSMidX(card)) <= 1;
+    BOOL aboveCard = shown && NSMinY(bar) >= NSMaxY(card) - 0.5 && NSMaxY(bar) <= NSMaxY(content);
+    BOOL size = shown && bar.size.width >= 40 && bar.size.width <= 52 && bar.size.height >= 3 && bar.size.height <= 4.5;
+    NSString* reload = [w reloadButtonStateForTest];
+    BOOL stop = [reload isEqual:@"Stop stopLoadingPage:"];
+    BOOL noRowSpinner = ![w rowSpinnerShownForItem:tab];
+    [w setItem:tab loadingForTest:NO];
+    After(0.3, ^{
+      BOOL gone = NSIsEmptyRect([w loadingBarFrameForTest]);
+      NSString* after = [w reloadButtonStateForTest];
+      BOOL reloadBack = [after isEqual:@"Reload reloadPage:"];
+      std::printf("SELFTEST-LOADINGBAR bar=%d centred=%d aboveCard=%d size=%d stop=%d noRowSpinner=%d gone=%d reloadBack=%d\n",
+                  shown, centred, aboveCard, size, stop, noRowSpinner, gone, reloadBack);
+      if (!(centred && aboveCard && size && stop && reloadBack))
+        std::printf("SELFTEST-LOADINGBAR-DEBUG bar=%s card=%s reload=%s after=%s\n", NSStringFromRect(bar).UTF8String,
+                    NSStringFromRect(card).UTF8String, reload.UTF8String, after.UTF8String);
+      std::fflush(stdout);
+      done();
+    });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, then); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, then); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -390,6 +425,11 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"loadingbar"]) {
+    [window openInNewTab:@"https://example.com/"];
+    After(4, ^{ RunLoadingBarCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"windowdrag"]) {

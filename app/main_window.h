@@ -538,6 +538,11 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: named points in window coordinates for the drag map ("topStrip", "sidebarTopGap", "pill", "emptyList",
 // "bottomBarGap", "rightMargin", "bottomMargin", "page"); NSZeroPoint when the part isn't there.
 - (NSPoint)dragProbePointForTest:(NSString*)name;
+// Tests: the loading bar's frame in window coordinates (NSZeroRect when it isn't showing), the reload button's
+// symbol name ("arrow.clockwise" or "xmark") and what it does, and whether the tab row shows a spinner.
+- (NSRect)loadingBarFrameForTest;
+- (NSString*)reloadButtonStateForTest;
+- (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)
 - (StatusBubble*)statusBubbleForTest;
 - (CGFloat)pageCardRadius;
