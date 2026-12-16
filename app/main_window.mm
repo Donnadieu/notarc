@@ -6403,6 +6403,16 @@ static NSString* RelativeAgo(NSDate* d) {
   if (b) b->GetHost()->StartDownload(url.UTF8String);
 }
 
+// Self-test (declared in main.mm, not main_window.h): downloads url from item's web view. NO (nothing started) while
+// that tab has no page yet: Chromium drops a download asked of a web view that hasn't committed its first page.
+- (BOOL)startDownload:(NSString*)url inItem:(ArcItem*)item {
+  auto it = _browsers.find(item.browserId);
+  CefRefPtr<CefBrowser> b = it == _browsers.end() ? nullptr : it->second;
+  if (!b || b->IsLoading() || MainFrameURL(b).empty()) return NO;
+  b->GetHost()->StartDownload(url.UTF8String);
+  return YES;
+}
+
 - (BOOL)isLoading { auto b = [self currentBrowser]; return b && b->IsLoading(); }
 - (BOOL)canGoBack { auto b = [self currentBrowser]; return b && b->CanGoBack(); }
 - (NSString*)currentURL {
