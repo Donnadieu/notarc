@@ -794,3 +794,13 @@ extern NSString* const kArcImportCompletedKey;  // NSDate: the import ran
 extern NSString* const kArcImportDeclinedKey;   // BOOL: "Not Now" on the launch offer
 BOOL ArcImportOfferDue(NSDictionary* prefs, BOOL arcDataExists);
 NSString* ArcImportSummary(NSDictionary* counts, NSDictionary* cookieReport);
+
+// Arc's hidden tab keys (app/tab_cycle.mm): Ctrl+Shift+Tab, Ctrl+Cmd+Left / Right, Duplicate, Rename Current Item.
+@interface MainWindowController (TabCycle)
+- (void)noteTabVisit:(ArcItem*)item;
+- (IBAction)switchToRecentTabBackward:(id)sender;
+- (IBAction)cycleTabBackward:(id)sender;
+- (IBAction)cycleTabForward:(id)sender;
+- (IBAction)duplicateCurrentItem:(id)sender;
+- (IBAction)renameCurrentItem:(id)sender;
+@end

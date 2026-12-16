@@ -11,6 +11,7 @@
 //   "+sel:#tag" / "+@Title"  a NotArc-only command (or submenu) kept as it is, next to the Arc commands it goes with
 //   "+Title | sel | keys"    the same, with a new title or keys (a key Arc gives to another command)
 //   "~..."                   hidden, its keys still work (Arc hides these too)
+// Keys: ⇤ is Shift+Tab's own character (Arc's Tab Switcher (backward) is ⌃⇧ and it).
 //   "@..."                   an alternate (shown while the extra modifier is held)
 //   "!Title | keys"          an Arc command NotArc doesn't have yet (the MENUBAR check lists these)
 //   "=Services"              macOS's Services submenu
@@ -251,10 +252,15 @@ Pin/Unpin Tab | togglePin: | ⌘D
 +toggleFavorite:
 Open Little Window or Peek in… | openInMainWindow: | ⌘O
 New Folder… | newFolder:
+~Duplicate | duplicateCurrentItem:
+~Rename Current Item | renameCurrentItem:
 ---
 Next Tab | nextTab: | ⌥⌘↓
 Previous Tab | previousTab: | ⌥⌘↑
 ~Tab Switcher (forward) | switchToRecentTab: | ⌃⇥
+~Tab Switcher (backward) | switchToRecentTabBackward: | ⌃⇧⇤
+~Cycle Tab Forward | cycleTabForward: | ⌃⌘→
+~Cycle Tab Backward | cycleTabBackward: | ⌃⌘←
 ~+selectTabFromMenu:#0
 ~+selectTabFromMenu:#1
 ~+selectTabFromMenu:#2
@@ -343,7 +349,7 @@ static void ParseKeys(NSString* keys, BOOL alternate, NSString** key, NSEventMod
   }
   NSString* rest = [keys substringFromIndex:i];
   NSDictionary* names = @{@"←" : @(NSLeftArrowFunctionKey), @"→" : @(NSRightArrowFunctionKey),
-                          @"↑" : @(NSUpArrowFunctionKey), @"↓" : @(NSDownArrowFunctionKey), @"⇥" : @('\t'),
+                          @"↑" : @(NSUpArrowFunctionKey), @"↓" : @(NSDownArrowFunctionKey), @"⇥" : @('\t'), @"⇤" : @(0x19),
                           @"↩" : @('\r'), @"⌫" : @(0x08), @"⎋" : @(0x1b)};
   NSString* k = rest.lowercaseString;
   if (names[rest]) {

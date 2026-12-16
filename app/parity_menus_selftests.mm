@@ -52,6 +52,44 @@ static void MenusShot(NSView* v, NSString* name) {
   [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
+// A key press as AppKit handles it: the first live menu item with these keys (depth first, top to bottom; hidden
+// items only when their keys still work) gets it. Returns that item after sending its action to `w`, or nil.
+static NSString* MenusKeys(NSMenuItem* it) {
+  NSString* k = it.keyEquivalent;
+  if (!k.length) return @"";
+  NSEventModifierFlags m = it.keyEquivalentModifierMask;
+  unichar c0 = [k characterAtIndex:0];
+  if (c0 >= 'A' && c0 <= 'Z') m |= NSEventModifierFlagShift;
+  NSMutableString* s = [NSMutableString string];
+  if (m & NSEventModifierFlagControl) [s appendString:@"⌃"];
+  if (m & NSEventModifierFlagOption) [s appendString:@"⌥"];
+  if (m & NSEventModifierFlagShift) [s appendString:@"⇧"];
+  if (m & NSEventModifierFlagCommand) [s appendString:@"⌘"];
+  NSDictionary* names = @{ @(NSUpArrowFunctionKey) : @"↑", @(NSDownArrowFunctionKey) : @"↓",
+                           @(NSLeftArrowFunctionKey) : @"←", @(NSRightArrowFunctionKey) : @"→", @(0x1B) : @"⎋",
+                           @(0x09) : @"⇥", @(0x19) : @"⇥" };
+  [s appendString:names[@(c0)] ?: k.uppercaseString];
+  return s;
+}
+static NSMenuItem* MenusFirstWithKeys(NSMenu* menu, NSString* keys) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isSeparatorItem) continue;
+    BOOL live = !it.isHidden;
+    if (@available(macOS 12.0, *)) live = live || it.allowsKeyEquivalentWhenHidden;
+    if (live && it.keyEquivalent.length && [MenusKeys(it) isEqualToString:keys]) return it;
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) {
+      NSMenuItem* got = MenusFirstWithKeys(it.submenu, keys);
+      if (got) return got;
+    }
+  }
+  return nil;
+}
+static NSMenuItem* Press(MainWindowController* w, NSString* keys) {
+  NSMenuItem* it = MenusFirstWithKeys(NSApp.mainMenu, keys);
+  if (it && it.action) [NSApp sendAction:it.action to:w from:it];
+  return it;
+}
+
 static BOOL Enabled(id target, NSMenuItem* it) {
   return [target respondsToSelector:it.action] &&
          (![target respondsToSelector:@selector(validateMenuItem:)] || [target validateMenuItem:it]);
@@ -274,8 +312,130 @@ static void RunSpaceManagerCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// SELFTEST-NAVKEYS: Arc's page keys, pressed: Go Back (Cmd+[ and Cmd+Left), Go Forward (Cmd+] and Cmd+Right), Refresh
+// the Page (Cmd+R), Force Refresh (Shift+Cmd+R) and Stop Loading (Cmd+.). back/forward: each key takes the tab back or
+// forward a page; arrows: the hidden Cmd+Left/Right do the same; reload/force: the page loads again; stop: Cmd+. stops
+// a page that's loading.
+static void RunNavKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://nav.example/",
+      "<html><head><title>nav</title></head><body>nav<script>var n=+(sessionStorage.n||0)+1;sessionStorage.n=n;"
+      "document.title=location.pathname.slice(1)+'|'+n;</script></body></html>");
+  [w openInNewTab:@"https://nav.example/a"];
+  ArcItem* t = [w shownItem];
+  MenusPollTitle(t, @"a|", 16, ^(NSString*) {
+    [w navigateCurrentTab:@"https://nav.example/b"];
+    MenusPollTitle(t, @"b|", 16, ^(NSString* b1) {
+      NSMenuItem* k1 = Press(w, @"⌘[");
+      MenusPollTitle(t, @"a|", 12, ^(NSString* a2) {
+        NSMenuItem* k2 = Press(w, @"⌘]");
+        MenusPollTitle(t, @"b|", 12, ^(NSString* b2) {
+          BOOL back = k1 && [a2 hasPrefix:@"a|"] && k2 && [b2 hasPrefix:@"b|"];
+          NSMenuItem* k3 = Press(w, @"⌘←");
+          MenusPollTitle(t, @"a|", 12, ^(NSString* a3) {
+            NSMenuItem* k4 = Press(w, @"⌘→");
+            MenusPollTitle(t, @"b|", 12, ^(NSString* b3) {
+              BOOL arrows = k3 && [a3 hasPrefix:@"a|"] && k4 && [b3 hasPrefix:@"b|"];
+              int n0 = [[b3 componentsSeparatedByString:@"|"].lastObject intValue];
+              NSString* want1 = [NSString stringWithFormat:@"b|%d", n0 + 1];
+              NSMenuItem* k5 = Press(w, @"⌘R");
+              MenusPollTitle(t, want1, 12, ^(NSString* r1) {
+                BOOL reload = k5 && [r1 isEqualToString:want1];
+                NSString* want2 = [NSString stringWithFormat:@"b|%d", n0 + 2];
+                NSMenuItem* k6 = Press(w, @"⇧⌘R");
+                MenusPollTitle(t, want2, 12, ^(NSString* r2) {
+                  BOOL force = k6 && k6.action == NSSelectorFromString(@"hardReload:") && [r2 isEqualToString:want2];
+                  NSMenuItem* k7 = MenusFirstWithKeys(NSApp.mainMenu, @"⌘.");
+                  [w reloadPage:nil];
+                  Press(w, @"⌘.");
+                  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                    BOOL stop = k7 && k7.action == NSSelectorFromString(@"stopLoadingPage:") && ![w isLoading];
+                    std::printf("SELFTEST-NAVKEYS back=%d arrows=%d reload=%d force=%d stop=%d\n", back, arrows, reload,
+                                force, stop);
+                    if (!back || !arrows || !reload || !force)
+                      std::printf("SELFTEST-NAVKEYS-DEBUG b1=%s a2=%s b2=%s a3=%s b3=%s r1=%s r2=%s\n", b1.UTF8String,
+                                  a2.UTF8String, b2.UTF8String, a3.UTF8String, b3.UTF8String, r1.UTF8String, r2.UTF8String);
+                    std::fflush(stdout);
+                    BrowserClient::SetTestResponse("https://nav.example/", "");
+                    done();
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+}
+
+// SELFTEST-TABKEYS: Arc's hidden tab keys. switcherBack: Tab Switcher (backward) is there, hidden, with Ctrl+Shift+Tab
+// as in Arc, and a quick press goes to the tab used longest ago (the switcher's last tile, as Arc's would); cycle:
+// Cycle Tab Backward (Ctrl+Cmd+Left) and Forward (Ctrl+Cmd+Right) walk back and forth through the tabs visited, like
+// Back and Forward for tabs; fresh: visiting a tab after going back drops the forward ones, as in a page's history.
+static void RunTabKeysCheck(MainWindowController* w, void (^done)(void)) {
+  NSMutableArray<ArcItem*>* made = [NSMutableArray array];
+  for (NSString* u in @[ @"https://keys.example/1", @"https://keys.example/2", @"https://keys.example/3" ]) {
+    [w openInNewTab:u];
+    [made addObject:[w shownItem]];
+  }
+  ArcItem *a = made[0], *b = made[1], *c = made[2];
+  // Visit order: a, b, c, then b again (so a is the one used longest ago of the three).
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (![made containsObject:t]) t.lastActiveAt = [NSDate dateWithTimeIntervalSinceNow:-86400 * 30];
+  [w showItem:a];
+  [w showItem:b];
+  [w showItem:c];
+  [w showItem:b];
+  NSMenuItem* sb = MenusFirstWithKeys(NSApp.mainMenu, @"⌃⇧⇥");
+  BOOL hiddenKeys = sb && sb.isHidden && [sb.title isEqualToString:@"Tab Switcher (backward)"];
+  ArcItem* oldest = nil;
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (t != b && t.lastActiveAt && (!oldest || [t.lastActiveAt compare:oldest.lastActiveAt] == NSOrderedAscending)) oldest = t;
+  Press(w, @"⌃⇧⇥");
+  BOOL switcherBack = hiddenKeys && oldest && [w shownItem] == oldest;
+  [w showItem:a];
+  [w showItem:b];
+  [w showItem:c];
+  NSMenuItem* cb = Press(w, @"⌃⌘←");
+  BOOL back1 = [w shownItem] == b;
+  Press(w, @"⌃⌘←");
+  BOOL back2 = [w shownItem] == a;
+  NSMenuItem* cf = Press(w, @"⌃⌘→");
+  BOOL fwd1 = [w shownItem] == b;
+  BOOL cycle = cb && cb.isHidden && [cb.title isEqualToString:@"Cycle Tab Backward"] && cf && cf.isHidden &&
+               [cf.title isEqualToString:@"Cycle Tab Forward"] && back1 && back2 && fwd1;
+  // Back to a, then a fresh visit to c: nothing ahead any more.
+  Press(w, @"⌃⌘←");
+  [w showItem:c];
+  Press(w, @"⌃⌘→");
+  BOOL fresh = [w shownItem] == c;
+  Press(w, @"⌃⌘←");
+  fresh = fresh && [w shownItem] == a;
+  // Duplicate and Rename Current Item: hidden as in Arc, right under New Folder…, so a key can be given to them.
+  NSMenuItem* nf = MenuItemAtPath(NSApp.mainMenu, @"Tabs/New Folder…");
+  NSMenu* tabsMenu = nf.menu;
+  NSInteger at = nf ? [tabsMenu indexOfItem:nf] : -1;
+  NSMenuItem* dup = at >= 0 && at + 2 < tabsMenu.numberOfItems ? [tabsMenu itemAtIndex:at + 1] : nil;
+  NSMenuItem* ren = at >= 0 && at + 2 < tabsMenu.numberOfItems ? [tabsMenu itemAtIndex:at + 2] : nil;
+  NSUInteger before = w.currentSpace.allTabs.count;
+  [w showItem:c];
+  if (dup.action) [NSApp sendAction:dup.action to:w from:dup];
+  BOOL duplicate = [dup.title isEqualToString:@"Duplicate"] && dup.isHidden && w.currentSpace.allTabs.count == before + 1;
+  BOOL rename = [ren.title isEqualToString:@"Rename Current Item"] && ren.isHidden && Enabled(w, ren);
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (![made containsObject:t] && [t.url isEqualToString:c.url]) [made addObject:t];
+  std::printf("SELFTEST-TABKEYS switcherBack=%d cycle=%d fresh=%d duplicate=%d rename=%d\n", switcherBack, cycle, fresh,
+              duplicate, rename);
+  if (!switcherBack || !cycle)
+    std::printf("SELFTEST-TABKEYS-DEBUG sb=%s cb=%s cf=%s back1=%d back2=%d fwd1=%d\n", sb.title.UTF8String,
+                cb.title.UTF8String, cf.title.UTF8String, back1, back2, fwd1);
+  std::fflush(stdout);
+  [w archiveItems:made];
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, done); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, done); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -283,6 +443,8 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"exitcmd"]) run = RunExitCommandCheck;
   if ([only isEqualToString:@"restoredata"]) run = RunRestoreDataCheck;
   if ([only isEqualToString:@"spacemanager"]) run = RunSpaceManagerCheck;
+  if ([only isEqualToString:@"navkeys"]) run = RunNavKeysCheck;
+  if ([only isEqualToString:@"tabkeys"]) run = RunTabKeysCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

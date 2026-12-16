@@ -3635,6 +3635,7 @@ static NSString* const kPiPExitJS =
   [self selectSidebarRowFor:item];
   [self updateToolbarAddress];
   if (![self isMainWindowController]) [MainWindowController saveWindowState];
+  if (switched) [self noteTabVisit:item];  // Cycle Tab Backward / Forward (tab_cycle.mm)
   if (switched) {  // tab thumbnails (#65): only (re)arms a timer here; the copy itself is never on the switch path
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     _showGeneration++;
