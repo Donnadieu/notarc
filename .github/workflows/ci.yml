@@ -97,7 +97,8 @@ jobs:
           export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD" CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache -S . -B build >/dev/null
-          s=$(date +%s); ninja -C build | tail -3; echo "built in $(( $(date +%s) - s )) s"; ccache -s | grep -iE "hits|misses" | head -3
+          s=$(date +%s); ninja -C build | tail -3; b=$(( $(date +%s) - s )); echo "built in $b s"; ccache -s | grep -iE "hits|misses" | head -3
+          echo "BUILD_SECS=$b" >> "$GITHUB_ENV"
       - name: Keep the build
         if: steps.built.outputs.cache-hit != 'true' && strategy.job-index == 0
         uses: actions/cache/save@v4
@@ -126,11 +127,18 @@ jobs:
           path: ${{ runner.temp }}/selftest-logs
       - name: The 3-minute guard
         # The self-test fails past 180 s itself (selftest.sh); this fails the whole job past 3 minutes on a warm cache.
+        # A warm build takes 10 to 20 s. A change to a header most files include (app/main_window.h) recompiles most of
+        # app/ even with ccache, and on Dec 16 2026 that alone pushed jobs to 3.5 min, then a re-run of the same commit
+        # passed. So compile time past WARM_BUILD_SECS doesn't count: the guard still catches a slow suite or a slow
+        # setup step, not a big recompile.
         env:
           CLOCK_COLD: ${{ steps.cef.outputs.cache-hit != 'true' || steps.built.outputs.cache-matched-key == '' }}
+          WARM_BUILD_SECS: "30"
         run: |
           secs=$(( $(date +%s) - CLOCK_T0 ))
-          echo "ci ${{ matrix.name }} took $((secs / 60)) min $((secs % 60)) s (limit 3 min)"
+          extra=$(( ${BUILD_SECS:-0} - WARM_BUILD_SECS )); [ "$extra" -gt 0 ] || extra=0
+          echo "ci ${{ matrix.name }} took $((secs / 60)) min $((secs % 60)) s, build ${BUILD_SECS:-?} s (limit 3 min, plus $extra s of recompiling)"
+          secs=$(( secs - extra ))
           if [ "$secs" -gt 180 ]; then
             if [ "$CLOCK_COLD" = "true" ]; then
               echo "::warning::past 3 minutes on a cold cache (CEF download or a build from scratch); the next run is warm"
