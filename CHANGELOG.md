@@ -21,6 +21,8 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Close this Split Pane (^Shift-) closes the focused page, as in Arc ("Closes the Split View page that's currently in
   focus"): a Today page goes to the Archive, a pinned one unloads. It used to keep the page as its own tab, which is
   what Separate Page from Split View does. New check: SPLITCLOSE.
+- Command bar parity: CMDBARURL also checks that the bar has no copy button, as in Arc, and that Cmd+C there copies the
+  selected URL.
 - Split view parity check: SPLITDIVIDER (the gap between panes is the divider, with Arc's left-right or up-down
   resize cursor, and a drag moves the boundary, side by side and stacked).
 - Split view parity check: SPLITADD (Add Split View is ^Shift= and opens the command bar; the page opens as a pane to
