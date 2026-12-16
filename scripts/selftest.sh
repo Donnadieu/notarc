@@ -50,13 +50,18 @@ for p in $(seq 1 "$PASSES"); do
   # NOTARC_SELFTEST_HALF it runs with part 1, the half with the shorter parts (CI, Dec 15 2026: parts 1-2 about 100 s,
   # parts 3-4 111-124 s; beside parts 3-4 it pushed that job past 3 minutes).
   if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "${NOTARC_SELFTEST_HALF%% *}" = "1" ]; then
-    HOME_DIR="$WORK/p$p-parity"
-    python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
-    mkdir -p "$HOME_DIR/tmp"
-    LOG="$LOGDIR/selftest-$STAMP-p$p-parity.log"
-    CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_ONLY=parity NOTARC_CHROME_PAGES=1 \
-      perl -e 'alarm 120; exec @ARGV' "$BIN" --selftest > "$LOG" 2>&1 &
-    PIDS+=($!); LOGS+=("$LOG")
+    # Two runs side by side, about half each (app/parity_selftests.mm): as one it reached its 120 s stop on CI.
+    for half in parity1 parity2; do
+      HOME_DIR="$WORK/p$p-$half"
+      python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
+      mkdir -p "$HOME_DIR/tmp"
+      LOG="$LOGDIR/selftest-$STAMP-p$p-$half.log"
+      CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_ONLY=$half NOTARC_CHROME_PAGES=1 \
+        perl -e 'alarm 120; exec @ARGV' "$BIN" --selftest 2>&1 | STAMPS="${LOG%.log}.times" perl -MTime::HiRes=time -ne \
+        'BEGIN { $| = 1; $t = time; open(T, ">", $ENV{STAMPS}) or die; select((select(T), $| = 1)[0]) }
+         print; printf T "%6.1f %s", time - $t, $_' > "$LOG" &
+      PIDS+=($!); LOGS+=("$LOG")
+    done
   fi
   EXITS=""
   for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
