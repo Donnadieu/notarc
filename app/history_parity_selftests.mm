@@ -250,8 +250,13 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                       @"all(document, 'cr-lazy-render-lit#drawer').forEach(d => d.get && d.get());"
                       @" const vis = () => all(document, 'a#clear-browsing-data').find(a => a.getBoundingClientRect().width > 0);"
                       @" setTimeout(() => { if (!vis()) all(document, 'cr-drawer').forEach(d => d.openDrawer && d.openDrawer());"
-                      @"  until(vis, 2000, a => { if (!a) return done('0|0'); setTimeout(() => { const r = a.getBoundingClientRect();"
-                      @"   done(Math.round(r.left + 30) + '|' + Math.round(r.top + r.height / 2)); }, 350); }); }, 100);",
+                      // The drawer slides in: wait until the link is on the page and still across two checks 0.1 s apart (CI's slow
+                      // Macs measured it mid-slide, at x -122).
+                      @"  let last = '';"
+                      @"  const settled = () => { const a = vis(); if (!a) return null; const r = a.getBoundingClientRect();"
+                      @"   const k = Math.round(r.left) + ',' + Math.round(r.top); const ok = r.left >= 0 && k === last; last = k; return ok ? a : null; };"
+                      @"  until(settled, 4000, a => { if (!a) return done('0|0'); const r = a.getBoundingClientRect();"
+                      @"   done(Math.round(r.left + 30) + '|' + Math.round(r.top + r.height / 2)); }); }, 100);",
                       ^(NSString* t5) {
                     NSArray* f5 = [t5 componentsSeparatedByString:@"|"];
                     NSUInteger top = TopLevelWindows();
