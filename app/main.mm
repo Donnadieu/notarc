@@ -59,6 +59,7 @@
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
+#import "app/restore_data.h"
 #import "app/archive_store.h"
 #import "app/arc_cookies.h"
 #import "app/tab_thumbnails.h"
@@ -646,6 +647,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
   NSError* error = nil;
   NSString* focused = nil;
   // Our own store wins; Arc's files are only imported when we have none yet.
+  // Help > Restore Data: a backup chosen last time goes into place first; then today's copy (Arc keeps dated copies).
+  if (SidebarRestoreApplyPending(storePath)) std::fprintf(stderr, "restored the sidebar from a backup\n");
+  if (!self.selfTest) SidebarBackupTake(storePath, 20 * 3600);
   NSArray<ArcSpace*>* spaces = SidebarStoreLoad(storePath, &focused, &error);
   self.freshInstall = spaces == nil && ![NSFileManager.defaultManager fileExistsAtPath:storePath];  // V56: first launch ever
   if (spaces) {
@@ -8116,6 +8120,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
 // Help > Getting Started (Arc: showWelcomeToArc:): the welcome again, over the front window.
 - (IBAction)showGettingStarted:(id)sender {
   [self.window showWelcome];
+}
+// Help > Restore Data (Arc: presentRestoreDataFlow:): the sidebar's dated copies, and the chosen one back.
+- (IBAction)restoreData:(id)sender {
+  RestoreDataWindowController* rd = [RestoreDataWindowController shared];
+  rd.testMode = self.selfTest;
+  __weak MainWindowController* w = self.window;
+  [rd showForStore:self.window.storePath ?: SidebarStorePath(self.selfTest) relaunch:^{ [w relaunchToApplyExtensions:nil]; }];
 }
 - (IBAction)showReleaseNotes:(id)sender {
   [self.window openInNewTab:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];

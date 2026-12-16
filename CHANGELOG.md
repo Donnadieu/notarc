@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Help > Restore Data, as in Arc: NotArc keeps a dated copy of the sidebar each day (the newest 20, like Arc's
+  StorableSidebar copies) and lists them with their Spaces and tabs. Restore puts the chosen one back at a relaunch;
+  the sidebar it replaces is kept as a copy. 122 of Arc's 123 menu commands. New check: RESTOREDATA.
 - View > Exit (Esc), as in Arc: Esc closes a Peek, takes a page out of its own full screen, or leaves focus mode.
   With none of them, or while typing in a field, Esc goes to the page as before. The Services menu is back in the
   NotArc menu (it was dropped while empty at launch). 121 of Arc's 123 menu commands. New check: EXITCMD.

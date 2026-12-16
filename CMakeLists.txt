@@ -27,6 +27,8 @@ set(APP_SRCS
   app/parity_selftests.mm
   app/parity_menus_selftests.h
   app/parity_menus_selftests.mm
+  app/restore_data.h
+  app/restore_data.mm
   app/library_panel.h
   app/library_panel.mm
   app/tab_thumbnails.h

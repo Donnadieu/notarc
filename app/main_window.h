@@ -292,6 +292,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (BOOL)removeExtensionWithID:(NSString*)extensionID;
 - (BOOL)extensionPickerButtonShown;  // tests
 - (NSInteger)relaunchRequestsForTest;
+- (IBAction)relaunchToApplyExtensions:(id)sender;  // quits and reopens NotArc (asks first if downloads are running)
 // The extension's action popup in a bubble under the picker button (Chrome-style pages; see extension_popup.h).
 - (ExtensionPopup*)showPopupOfExtension:(NotArcExtension*)extension;
 @property(nonatomic, readonly) ExtensionPopup* extensionPopup;  // the open bubble, or nil

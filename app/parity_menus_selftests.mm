@@ -5,6 +5,8 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/restore_data.h"
+#import "app/sidebar_store.h"
 #import "app/shortcuts.h"
 
 // Self-tests for the Arc parity of menus, shortcuts, context menus, Settings, Find and New Tab (checklist sections
@@ -105,13 +107,76 @@ static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-RESTOREDATA: Help > Restore Data, as in Arc (presentRestoreDataFlow:): dated copies of the sidebar, a
+// window that lists them, and the chosen one back at the next launch. item: the item is there and reaches a handler;
+// backup: a copy is taken (and not again within the hour); list: the copies are listed newest first, with their Spaces
+// and tabs, and a damaged one can't be restored; window: the item opens the window with every copy, Restore off until
+// a good copy is picked; restore: Restore asks for a relaunch with the copy waiting; applied: at the next launch the
+// copy is the sidebar and the one it replaced is kept as a copy.
+static void RunRestoreDataCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Help/Restore Data");
+  BOOL item = it && it.action && [NSApp targetForAction:it.action to:it.target from:it] != nil;
+  NSString* store = w.storePath ?: SidebarStorePath(YES);
+  [w saveSidebarNow];
+  NSString* dir = store.stringByDeletingLastPathComponent;
+  NSString* stem = store.lastPathComponent.stringByDeletingPathExtension;
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSData* storeBefore = [NSData dataWithContentsOfFile:store];
+  NSUInteger spaces = w.spaces.count;
+  NSString* made = SidebarBackupTake(store, 0);
+  NSString* again = SidebarBackupTake(store, 3600);
+  BOOL backup = made && [fm fileExistsAtPath:made] && !again && [made.lastPathComponent hasPrefix:[stem stringByAppendingString:@"."]];
+  NSString* broken = [dir stringByAppendingPathComponent:[stem stringByAppendingString:@".2001-01-01-00-00-00-000.json"]];
+  [@"{not json" writeToFile:broken atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  NSArray<NSDictionary*>* list = SidebarBackupList(store);
+  BOOL listed = list.count >= 2 && [list.firstObject[@"path"] isEqual:made] && [list.firstObject[@"ok"] boolValue] &&
+                [list.firstObject[@"spaces"] unsignedIntegerValue] == spaces && [list.lastObject[@"path"] isEqual:broken] &&
+                ![list.lastObject[@"ok"] boolValue];
+  NSInteger relaunches = w.relaunchRequestsForTest;
+  if (item) [it.menu performActionForItemAtIndex:[it.menu indexOfItem:it]];
+  RestoreDataWindowController* rd = [RestoreDataWindowController shared];
+  BOOL shown = rd.window.isVisible && rd.rows.count == list.count;
+  BOOL offAtFirst = !rd.restoreButton.enabled;
+  [rd selectRow:(NSInteger)rd.rows.count - 1];
+  BOOL offBroken = !rd.restoreButton.enabled;
+  [rd selectRow:0];
+  BOOL window = shown && offAtFirst && offBroken && rd.restoreButton.enabled;
+  [rd restoreWithoutAsking];
+  BOOL restore = w.relaunchRequestsForTest == relaunches + 1 && !rd.window.isVisible;
+  // The next launch: the sidebar was changed meanwhile; the waiting copy goes into place, the change is kept.
+  ArcSpace* other = [ArcSpace new];
+  other.title = @"Changed since";
+  other.spaceID = NSUUID.UUID.UUIDString;
+  SidebarStoreSave(@[ other ], other.spaceID, store, nil);
+  NSUInteger copiesBefore = SidebarBackupList(store).count;
+  BOOL put = SidebarRestoreApplyPending(store);
+  NSArray<ArcSpace*>* back = SidebarStoreLoad(store, nil, nil);
+  BOOL keptChange = NO;
+  for (NSDictionary* b in SidebarBackupList(store))
+    if ([SidebarStoreLoad(b[@"path"], nil, nil).firstObject.title isEqual:@"Changed since"]) keptChange = YES;
+  BOOL applied = put && back.count == spaces && SidebarBackupList(store).count == copiesBefore + 1 && keptChange &&
+                 !SidebarRestoreApplyPending(store);
+  std::printf("SELFTEST-RESTOREDATA item=%d backup=%d list=%d window=%d restore=%d applied=%d\n", item, backup, listed,
+              window, restore, applied);
+  if (!listed || !window || !applied)
+    std::printf("SELFTEST-RESTOREDATA-DEBUG copies=%lu rows=%lu shown=%d offAtFirst=%d offBroken=%d put=%d back=%lu spaces=%lu kept=%d\n",
+                (unsigned long)list.count, (unsigned long)rd.rows.count, shown, offAtFirst, offBroken, put,
+                (unsigned long)back.count, (unsigned long)spaces, keptChange);
+  std::fflush(stdout);
+  [rd.window orderOut:nil];
+  for (NSDictionary* b in SidebarBackupList(store)) [fm removeItemAtPath:b[@"path"] error:nil];
+  if (storeBefore) [storeBefore writeToFile:store atomically:YES];
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, done);
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, done); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
   void (*run)(MainWindowController*, void (^)(void)) = nullptr;
   if ([only isEqualToString:@"exitcmd"]) run = RunExitCommandCheck;
+  if ([only isEqualToString:@"restoredata"]) run = RunRestoreDataCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

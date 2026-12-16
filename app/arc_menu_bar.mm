@@ -303,7 +303,7 @@ Bring All to Front | arrangeInFront:
 Getting Started | showGettingStarted:
 Essential Keyboard Shortcuts | showKeyboardShortcuts:
 Release Notes | showReleaseNotes:
-!Restore Data
+Restore Data | restoreData:
 Export Notes | exportAllNotes:
 ---
 > Troubleshooting
