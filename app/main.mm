@@ -2169,10 +2169,27 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
 // the smallest and largest sizes, and the size is remembered for the next float.
 - (void)runFloatResizeSelfTest:(ArcItem*)t then:(void (^)(void))done {
   MainWindowController* w = self.window;
+  // Reopen floats the media bar's tab once it's known to have a video (mediaBarReopen:), and only once Chromium has
+  // closed the picture-in-picture window Minimize left: Minimize (sendFloatToMiniPlayer:) asks the page to leave PiP
+  // and returns at once. A Reopen in that gap gets 'already' from the page and skips the still-visible window when
+  // it looks for the new one, so nothing floats. On CI (Dec 16, #264's and #270's runs) this check came right after
+  // Minimize and a switch back from another Space: bar=1 video=1 playing=1, yet floated=0 and every field read 0. So
+  // wait for what the press needs, then press.
+  WaitUntil(^{
+    [w pollMediaNow];
+    if (w.floatingVideoWindow != nil && w.floatingVideoItem == t) return YES;
+    return (BOOL)(w.mediaBarItem == t && t.mediaHasVideo && !FindPictureInPictureWindow(NSApp.windows, [NSSet set]));
+  }, 10, ^{ [self runFloatResizeChecks:t then:done]; });
+}
+- (void)runFloatResizeChecks:(ArcItem*)t then:(void (^)(void))done {
+  MainWindowController* w = self.window;
   BOOL (^floating)(void) = ^BOOL { return w.floatingVideoWindow != nil && w.floatingVideoItem == t; };
-  [w pressMiniPlayerControl:@"reopen"];
+  if (!floating()) [w pressMiniPlayerControl:@"reopen"];
   WaitUntil(floating, 6, ^{
     BOOL had = floating();
+    if (!had)
+      std::printf("FLOATRESIZE-DEBUG notFloated bar=%d video=%d playing=%d pipWindow=%d\n", w.mediaBarItem == t,
+                  t.mediaHasVideo, t.mediaPlaying, FindPictureInPictureWindow(NSApp.windows, [NSSet set]) != nil);
     NSRect f0 = w.floatingVideoFrame;
     double aspect = NSWidth(f0) > 0 ? NSHeight(f0) / NSWidth(f0) : 0;
     NSRect vis = w.floatingVideoWindow.screen.visibleFrame;
