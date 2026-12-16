@@ -115,9 +115,9 @@ static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
       "height:200px}#v{background:#123;width:320px;height:180px;margin-top:220px}</style></head><body>"
       "<button id=b onclick=\"document.getElementById('v').requestFullscreen()\">full</button><div id=v></div>"
       "<script>document.addEventListener('fullscreenchange',()=>{document.title='ex|'+(document.fullscreenElement?1:0);});"
-      "</script></body></html>");
+      "addEventListener('load',()=>{document.title='ex|0';});</script></body></html>");
   [w openInNewTab:@"https://exit.example/page"];
-  MenusPollTitle([w shownItem], @"ex", 12, ^(NSString*) {
+  MenusPollTitle([w shownItem], @"ex|0", 16, ^(NSString*) {  // loaded: its button can be clicked
     ArcItem* t = [w shownItem];
     BOOL idle = !Enabled(w, it);
     // Peek
@@ -146,8 +146,14 @@ static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
         if (w.commandBarWindow.isVisible) [w.commandBarWindow orderOut:nil];
         // A page in its own full screen
         [w showItem:t];
-        [w clickPageForTest:t x:60 y:60];
-        MenusPollTitle(t, @"ex|1", 12, ^(NSString*) {
+        // A click on the page's button asks for full screen; again if the first one came before it could take it.
+        __block int ticks = 0;
+        MenusPoll(^{
+          if ([t.liveTitle hasPrefix:@"ex|1"]) return YES;
+          if (ticks % 20 == 0 && ticks < 80) [w clickPageForTest:t x:60 y:60];  // every second, four times at most
+          ++ticks;
+          return NO;
+        }, 120, ^{
           BOOL pageOn = w.pageFullscreen && Enabled(w, it);
           if (pageOn) [NSApp sendAction:it.action to:w from:it];
           MenusPollTitle(t, @"ex|0", 12, ^(NSString* after) {
