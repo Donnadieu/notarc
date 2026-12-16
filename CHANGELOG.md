@@ -4,6 +4,14 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- The Space menu (right-click the Space's name or its icon in the switcher) is Arc's: Change Space Icon…, Rename Space…,
+  Edit Theme Color…, Set Profile | New Folder, Live Folders | Share Space…, Export "<Space>" into Folder | Manage Spaces… |
+  Delete Space. Export turns the Space into a folder in another Space. Appearance shows while Option is held.
+- Right-clicking a page gives Arc's menus instead of Chromium's: the page's (Back, Forward, Reload | Save As…, Print…,
+  Cast…, Translate | View Page Source, Inspect), a link's (Open Link in New Tab, New Window, Split View, Little Arc,
+  Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
+  Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
+  Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
 - Renaming a Space looks as in Arc: the title row fills with a rounded tint, the caret sits at the start of the name,
   and "Done" sits at the right; the delete confirmation quotes the name ("Delete your “Work” Space?").
 - The sidebar's right-click menus are Arc's: a tab's (Copy Link, Share, Change Icon…, Rename…, Mute, Add or Open in

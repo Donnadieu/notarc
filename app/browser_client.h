@@ -127,22 +127,52 @@ class BrowserClient : public CefClient,
   // Right-clicking a link adds NotArc's link actions on top of Chromium's menu.
   // Image, page and selection actions (#70) share the same callback: `url` is the image's or page's address, `text` the
   // selected text.
+  // The order of the first groups decides which address a command gets (UrlKindFor): link, then image, then page.
   enum LinkCommand {
     kLinkNewTab = 0, kLinkBackgroundTab, kLinkSplit, kLinkPeek, kLinkLittle, kLinkCopyMarkdown,
-    kImageOpen, kImageCopy, kImageCopyAddress, kImageSave,
+    kLinkNewWindow, kLinkIncognito, kLinkSaveAs, kLinkCopyAddress,
+    kImageOpen, kImageCopy, kImageCopyAddress, kImageSave, kImageCapture, kImageSearch,
     kPageCopyURL, kPageCopyMarkdown, kPageCapture, kPageTranslate, kPageBoost,
-    kSelectionSearch,
+    kPageBack, kPageForward, kPageReload, kPageSaveAs, kPagePrint, kPageCast, kPageViewSource, kInspect,
+    kSelectionSearch, kSelectionCopy, kSelectionLookUp, kSpeechStart, kSpeechStop,
     kLinkCount
   };
-  // What NotArc adds to Chromium's menu for a right-click (pure, for tests): command ids and titles, in order.
-  static std::vector<std::pair<int, std::string>> MenuItemsFor(bool link, bool image, bool selection, bool editable,
-                                                              const std::string& selectionText);
-  using LinkMenuCallback = std::function<void(int browser_id, int command, const std::string& url, const std::string& text)>;
+  // Arc 1.177's right-click menus on a page (shots/arc/16/ctx-page-*, ctx-link-*, ctx-image-*, ctx-text-*), built in
+  // place of Chromium's. Pure, for tests. A text field keeps Chromium's own menu (an empty list).
+  struct PageMenuContext {
+    bool link = false, image = false, selection = false, editable = false;
+    bool canGoBack = false, canGoForward = false, canCast = false, speaking = false;
+    std::string selectionText, engine = "Google", translateTo = "English";
+  };
+  struct PageMenuRow {
+    int command = -1;  // -1: a line
+    std::string title;
+    bool enabled = true;
+    std::vector<PageMenuRow> submenu;
+  };
+  static std::vector<PageMenuRow> ArcPageMenu(const PageMenuContext& c);
+  // "-" for a line, else the title, " >" with a submenu, " (grey)" when off.
+  static std::vector<std::string> DescribePageMenu(const std::vector<PageMenuRow>& rows);
+  // Self-tests: right-clicks record their menu here and show nothing.
+  static void SetCaptureContextMenusForTest(bool on);
+  static std::vector<std::string> LastContextMenuForTest();
+  static void ClearLastContextMenuForTest();
+  // Set by NotArc while it reads text aloud (Speech > Stop Speaking).
+  static void SetSpeaking(bool on);
+  // The next download of `url` asks where to save it (Save Link As…, Save Image As…, Save As…).
+  static void AskWhereToSave(const std::string& url);
+  static bool WillAskWhereToSaveForTest(const std::string& url);
+  using LinkMenuCallback = std::function<void(int browser_id, int command, const std::string& url, const std::string& text,
+                                              int x, int y)>;
   void set_link_menu_callback(LinkMenuCallback cb) { on_link_menu_ = std::move(cb); }
+  // Whether a page can be cast now (Cast… is grey without it).
+  void set_can_cast_callback(std::function<bool(int browser_id)> cb) { can_cast_ = std::move(cb); }
   void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model) override;
   bool OnContextMenuCommand(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                             CefRefPtr<CefContextMenuParams> params, int command_id, EventFlags event_flags) override;
+  bool RunContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params,
+                      CefRefPtr<CefMenuModel> model, CefRefPtr<CefRunContextMenuCallback> callback) override;
 
   // Asked before a user-initiated main-frame navigation; returning true cancels it (the window
   // shows the link somewhere else instead, e.g. Peek).
@@ -274,6 +304,7 @@ class BrowserClient : public CefClient,
   NavigationFilter navigation_filter_;
   OpenCallback on_open_;
   LinkMenuCallback on_link_menu_;
+  std::function<bool(int)> can_cast_;
   MediaCallback on_media_;
   ZapCallback on_zap_;
   LoadEndCallback on_load_end_;

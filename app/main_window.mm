@@ -2381,6 +2381,24 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
 @interface MainWindowController () <SpaceDotsDropOwner>
 @end
 
+// Fills a Space switcher icon's right-click menu with that Space's menu as it opens.
+static char kSpaceIconFillerKey;
+@interface SpaceIconMenuFiller : NSObject <NSMenuDelegate>
+@property(nonatomic, weak) MainWindowController* owner;
+@property(nonatomic, weak) ArcSpace* space;
+@end
+@implementation SpaceIconMenuFiller
+- (void)menuNeedsUpdate:(NSMenu*)menu {
+  NSMenu* fresh = [self.owner spaceMenuForSpace:self.space];
+  [menu removeAllItems];
+  menu.autoenablesItems = NO;
+  for (NSMenuItem* mi in [fresh.itemArray copy]) {
+    [fresh removeItem:mi];
+    [menu addItem:mi];
+  }
+}
+@end
+
 @implementation MainWindowController {
   NSMutableArray<ArcSpace*>* _spaces;
   ArcSpace* _space;  // currently shown Space
@@ -2575,6 +2593,8 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   std::map<int, CefRefPtr<CefRegistration>> _devtoolsRegs;
   int _devtoolsNextId;
   NSData* _lastCapture;
+  NSString* _lastLookUp;
+  NSString* _lastSpoken;
   NSString* _suggestRequested;               // search suggestions (#31): query last fetched
   NSString* _suggestQuery;                   // query the current _searchSuggestions belong to
   NSArray<NSString*>* _searchSuggestions;
@@ -3747,12 +3767,17 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
         [OwnerOf(browserId, weakSelf) browser:browserId title:nil url:[NSString stringWithUTF8String:url.c_str()]];
       });
   _client->set_focus_callback([weakSelf](int browserId) { [OwnerOf(browserId, weakSelf) paneFocused:browserId]; });
-  _client->set_link_menu_callback([weakSelf](int browserId, int command, const std::string& url, const std::string& text) {
-    NSString* target = [NSString stringWithUTF8String:url.c_str()];
-    NSString* sel = [NSString stringWithUTF8String:text.c_str()];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [OwnerOf(browserId, weakSelf) handleLinkCommand:command url:target text:sel fromBrowser:browserId];
-    });
+  _client->set_link_menu_callback(
+      [weakSelf](int browserId, int command, const std::string& url, const std::string& text, int x, int y) {
+        NSString* target = [NSString stringWithUTF8String:url.c_str()];
+        NSString* sel = [NSString stringWithUTF8String:text.c_str()];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [OwnerOf(browserId, weakSelf) handleLinkCommand:command url:target text:sel at:NSMakePoint(x, y) fromBrowser:browserId];
+        });
+      });
+  _client->set_can_cast_callback([weakSelf](int browserId) {
+    MainWindowController* strong = OwnerOf(browserId, weakSelf);
+    return strong && [strong canRunChromeCommand:"IDC_ROUTE_MEDIA"];
   });
   _client->set_open_callback([weakSelf](int browserId, const std::string& url, int disposition, bool gesture) -> bool {
     MainWindowController* strong = OwnerOf(browserId, weakSelf);
@@ -9914,6 +9939,12 @@ static ArcItem* NewSection(NSString* title) {
                        : (sp.title ?: @"Space");  // Arc: "Work ⌃2" (i is already the 1-based place here)
     b.identifier = current ? @"current" : nil;
     b.accessibilityLabel = sp.title ?: @"Space";
+    b.menu = [[NSMenu alloc] initWithTitle:@"Space"];
+    SpaceIconMenuFiller* filler = [SpaceIconMenuFiller new];
+    filler.owner = self;
+    filler.space = sp;
+    b.menu.delegate = filler;
+    objc_setAssociatedObject(b.menu, &kSpaceIconFillerKey, filler, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_spaceIcons addSubview:b];
   }
   // Arc hides the switcher when there's only one Space. SpaceDotsView spaces the dots for the sidebar's width.
@@ -10103,6 +10134,12 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
     @"dbg" : [NSString stringWithFormat:@"blurMaterial=%ld %@", (long)blur.material, dbg],
   };
 }
+- (NSMenu*)spaceBarIconMenuForTest:(NSUInteger)index {
+  if (index >= _spaceIcons.subviews.count) return nil;
+  NSMenu* m = _spaceIcons.subviews[index].menu;
+  [m.delegate menuNeedsUpdate:m];
+  return m;
+}
 - (void)clickSpaceBarIcon:(NSUInteger)index {  // tests
   if (index < _spaceIcons.subviews.count) [(NSButton*)_spaceIcons.subviews[index] performClick:nil];
 }
@@ -10155,27 +10192,119 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   _spaceHeaderTitle.stringValue = _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, name] : name;
 }
 - (NSString*)spaceHeaderText { return _spaceHeaderTitle.stringValue; }  // tests
-- (NSMenu*)spaceMenu {
-  NSMenu* m = [[NSMenu alloc] initWithTitle:@"Space"];
-  for (NSArray* e in @[ @[ @"Rename Space...", @"renameCurrentSpace:" ], @[ @"Edit Theme Color...", @"editThemeColor:" ],
-                        @[ @"Change Space Icon...", @"changeSpaceIcon:" ], @[ @"-", @"" ], @[ @"New Space...", @"newSpace:" ],
-                        @[ @"Delete Space...", @"deleteCurrentSpace:" ] ]) {
-    if ([e[0] isEqualToString:@"-"]) { [m addItem:NSMenuItem.separatorItem]; continue; }
-    [m addItemWithTitle:e[0] action:NSSelectorFromString(e[1]) keyEquivalent:@""].target = self;
-    if ([e[1] isEqualToString:@"changeSpaceIcon:"]) {
-      NSMenuItem* ap = [m addItemWithTitle:@"Appearance" action:nil keyEquivalent:@""];
-      ap.submenu = [[NSMenu alloc] initWithTitle:@"Appearance"];
-      for (NSArray* o in @[ @[ @"Default (Settings)", @"auto" ], @[ @"Light", @"light" ], @[ @"Dark", @"dark" ] ]) {
-        NSMenuItem* i = [ap.submenu addItemWithTitle:o[0] action:@selector(setSpaceAppearance:) keyEquivalent:@""];
-        i.target = self;
-        i.representedObject = o[1];
-        NSString* cur = _space.colorScheme ?: @"auto";
-        i.state = [cur isEqualToString:o[1]] ? NSControlStateValueOn : NSControlStateValueOff;
-      }
-      [m addItem:[self profileMenuItem]];
-    }
+// Arc 1.177's Space menu, from the Space's title and from its icon in the switcher (shots/arc/16/ctx-space-title-*,
+// ctx-space-icon-*): Change Space Icon…, Rename Space…, Edit Theme Color…, Set Profile ▸ | New Folder, Live Folders ▸ |
+// Share Space…, Export "<Space>" into Folder ▸ | Manage Spaces… | Delete Space. No icons. NotArc's Appearance submenu
+// shows in place of Edit Theme Color… while Option is held. From another Space's icon, a command first switches to it.
+- (NSMenu*)spaceMenu { return [self spaceMenuForSpace:_space]; }
+- (void)wrapSpaceMenuItem:(NSMenuItem*)mi forSpace:(ArcSpace*)sp {
+  if (mi.submenu) {
+    for (NSMenuItem* sub in mi.submenu.itemArray) [self wrapSpaceMenuItem:sub forSpace:sp];
+    return;
   }
+  if (!mi.action || mi.isSeparatorItem) return;
+  NSMutableDictionary* d = [NSMutableDictionary dictionaryWithObjectsAndKeys:sp, @"space", NSStringFromSelector(mi.action),
+                                                                             @"action", nil];
+  if (mi.target) d[@"target"] = mi.target;
+  if (mi.representedObject) d[@"object"] = mi.representedObject;
+  mi.representedObject = d;
+  mi.action = @selector(spaceMenuRun:);
+  mi.target = self;
+}
+- (void)spaceMenuRun:(NSMenuItem*)sender {
+  NSDictionary* d = sender.representedObject;
+  ArcSpace* sp = d[@"space"];
+  if (sp && sp != _space && [_spaces containsObject:sp]) [self selectSpaceAtIndex:[_spaces indexOfObject:sp]];
+  NSMenuItem* as = [[NSMenuItem alloc] initWithTitle:sender.title action:NSSelectorFromString(d[@"action"]) keyEquivalent:@""];
+  as.representedObject = d[@"object"];
+  as.tag = sender.tag;
+  [NSApp sendAction:as.action to:d[@"target"] ?: self from:as];
+}
+- (NSMenu*)spaceMenuForSpace:(ArcSpace*)sp {
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@"Space"];
+  m.autoenablesItems = NO;
+  if (!sp) return m;
+  NSMenuItem* (^add)(NSString*, SEL) = ^NSMenuItem*(NSString* title, SEL action) {
+    NSMenuItem* mi = [m addItemWithTitle:title action:action keyEquivalent:@""];
+    mi.target = self;
+    return mi;
+  };
+  add(@"Change Space Icon…", @selector(changeSpaceIcon:));
+  add(@"Rename Space…", @selector(renameCurrentSpace:));
+  NSMenuItem* theme = add(@"Edit Theme Color…", @selector(editThemeColor:));
+  NSMenuItem* ap = [[NSMenuItem alloc] initWithTitle:@"Appearance" action:nil keyEquivalent:@""];
+  ap.submenu = [[NSMenu alloc] initWithTitle:@"Appearance"];
+  for (NSArray* o in @[ @[ @"Default (Settings)", @"auto" ], @[ @"Light", @"light" ], @[ @"Dark", @"dark" ] ]) {
+    NSMenuItem* i = [ap.submenu addItemWithTitle:o[0] action:@selector(setSpaceAppearance:) keyEquivalent:@""];
+    i.target = self;
+    i.representedObject = o[1];
+    i.state = [(sp.colorScheme ?: @"auto") isEqualToString:o[1]] ? NSControlStateValueOn : NSControlStateValueOff;
+  }
+  ap.keyEquivalentModifierMask = theme.keyEquivalentModifierMask | NSEventModifierFlagOption;
+  ap.alternate = YES;
+  [m addItem:ap];
+  NSMenuItem* profile = [self profileMenuItem];
+  profile.title = profile.submenu.title = @"Set Profile";
+  for (NSMenuItem* i in profile.submenu.itemArray)
+    if (i.action == @selector(assignProfileFromMenu:))
+      i.state = [i.representedObject isEqual:sp.profileDirectory] ? NSControlStateValueOn : NSControlStateValueOff;
+  [m addItem:profile];
+  [m addItem:NSMenuItem.separatorItem];
+  add(@"New Folder", @selector(newFolder:));
+  NSMenuItem* live = [self newLiveFolderMenuItem];
+  live.title = live.submenu.title = @"Live Folders";
+  [m addItem:live];
+  for (NSMenuItem* mi in m.itemArray) [self wrapSpaceMenuItem:mi forSpace:sp];
+  [m addItem:NSMenuItem.separatorItem];
+  NSMenuItem* share = add(@"Share Space…", @selector(menuShareItems:));
+  share.representedObject = @[ sp.pinned, sp.unpinned ];
+  share.enabled = [self tabsIn:share.representedObject].count > 0;
+  NSMenuItem* exportItem = add([NSString stringWithFormat:@"Export “%@” into Folder", sp.title.length ? sp.title : @"Space"], nil);
+  exportItem.submenu = [[NSMenu alloc] initWithTitle:exportItem.title];
+  for (ArcSpace* other in _spaces) {
+    if (other == sp) continue;
+    NSMenuItem* mi = [exportItem.submenu addItemWithTitle:other.title.length ? other.title : @"Space"
+                                               action:@selector(menuExportSpace:)
+                                        keyEquivalent:@""];
+    mi.target = self;
+    mi.representedObject = @[ sp, other ];
+  }
+  exportItem.enabled = exportItem.submenu.numberOfItems > 0;
+  [m addItem:NSMenuItem.separatorItem];
+  NSMenuItem* manage = add(@"Manage Spaces…", @selector(toggleSpaceManager:));
+  [m addItem:NSMenuItem.separatorItem];
+  NSMenuItem* del = add(@"Delete Space", @selector(deleteCurrentSpace:));
+  del.enabled = _spaces.count > 1;
+  [self wrapSpaceMenuItem:manage forSpace:sp];
+  [self wrapSpaceMenuItem:del forSpace:sp];
   return m;
+}
+- (void)menuExportSpace:(NSMenuItem*)sender {
+  NSArray* a = sender.representedObject;
+  [self exportSpace:a[0] intoFolderIn:a[1]];
+}
+// Arc's Export "<Space>" into Folder: the Space becomes a folder (its name and icon) at the top of another Space's
+// pinned tabs, holding everything it had, pinned and Today; the Space itself goes.
+- (ArcItem*)exportSpace:(ArcSpace*)sp intoFolderIn:(ArcSpace*)target {
+  if (!sp || !target || sp == target || ![_spaces containsObject:sp] || ![_spaces containsObject:target]) return nil;
+  NSArray<ArcItem*>* items = [sp.pinned.children arrayByAddingObjectsFromArray:sp.unpinned.children];
+  NSString* name = sp.title.length ? sp.title : @"Space";
+  if (_space != target) [self selectSpaceAtIndex:[_spaces indexOfObject:target]];
+  NSMutableArray<ArcItem*>* moved = [NSMutableArray array];
+  NSInteger i = 0;
+  for (ArcItem* it in items)
+    if ([self moveItem:it fromSpace:sp toSpace:target pinned:YES index:i]) {
+      [moved addObject:it];
+      ++i;
+    }
+  ArcItem* folder = moved.count ? [self newFolderWithItems:moved] : [self createFolderNamed:name];
+  if (!folder) return nil;
+  [self renameItem:folder to:name];
+  if (sp.iconEmoji.length) [self setIcon:sp.iconEmoji forItem:folder];
+  [self deleteSpace:sp];
+  [self rebuildSpacePicker];
+  [self scheduleSave];
+  return folder;
 }
 
 #pragma mark Profiles
@@ -12763,8 +12892,109 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (void)handleLinkCommand:(int)command url:(NSString*)url fromBrowser:(int)browserId {
   [self handleLinkCommand:command url:url text:nil fromBrowser:browserId];
 }
-// Right-click actions on links, images, the page and selected text (#70).
 - (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text fromBrowser:(int)browserId {
+  [self handleLinkCommand:command url:url text:text at:NSMakePoint(-1, -1) fromBrowser:browserId];
+}
+- (NSString*)lastLookUpForTest { return _lastLookUp; }
+- (NSString*)lastSpokenForTest { return _lastSpoken; }
+- (NSData*)lastCaptureForTest { return _lastCapture; }
+- (void)rightClickPageForTest:(ArcItem*)item x:(int)x y:(int)y {
+  auto it = _browsers.find(item.browserId);
+  if (it == _browsers.end()) return;
+  CefMouseEvent m;
+  m.x = x;
+  m.y = y;
+  it->second->GetHost()->SendMouseMoveEvent(m, false);
+  it->second->GetHost()->SendMouseClickEvent(m, MBT_RIGHT, false, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, MBT_RIGHT, true, 1);
+}
+// Speech > Start Speaking / Stop Speaking, one voice for the whole app as in macOS. Never aloud in self-tests.
+static NSSpeechSynthesizer* PageSpeech(void) {
+  static NSSpeechSynthesizer* speech;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  if (!speech) speech = [[NSSpeechSynthesizer alloc] initWithVoice:nil];
+#pragma clang diagnostic pop
+  return speech;
+}
+// Arc's page menu commands that aren't about one address (shots/arc/16/ctx-*): YES when handled.
+- (BOOL)handlePageMenuCommand:(int)command url:(NSString*)url text:(NSString*)text at:(NSPoint)at from:(ArcItem*)from
+                      browser:(CefRefPtr<CefBrowser>)b {
+  switch (command) {
+    case BrowserClient::kPageBack: if (b && b->CanGoBack()) b->GoBack(); return YES;
+    case BrowserClient::kPageForward: if (b && b->CanGoForward()) b->GoForward(); return YES;
+    case BrowserClient::kPageReload: if (b) b->Reload(); return YES;
+    case BrowserClient::kPagePrint: if (b) b->GetHost()->Print(); return YES;
+    case BrowserClient::kSelectionCopy: if (b && b->GetFocusedFrame()) b->GetFocusedFrame()->Copy(); return YES;
+    case BrowserClient::kPageSaveAs:
+    case BrowserClient::kPageCast:
+      if (from && from != _shown) [self showItem:from];
+      if (command == BrowserClient::kPageCast) [self castPage:nil];
+      else [self savePageAs:nil];
+      return YES;
+    case BrowserClient::kInspect:
+      if (!b || self.selfTestProfiles) return YES;  // no Developer Tools window in test runs
+      {
+        CefWindowInfo info;
+        CefBrowserSettings settings;
+        b->GetHost()->ShowDevTools(info, nullptr, settings, at.x >= 0 ? CefPoint((int)at.x, (int)at.y) : CefPoint());
+      }
+      return YES;
+    case BrowserClient::kSelectionLookUp: {
+      _lastLookUp = [text copy];
+      if (self.selfTestProfiles || !text.length) return YES;
+      NSView* v = [self webViewForItem:from ?: _shown];
+      NSPoint p = NSMakePoint(MAX(at.x, 0), v.isFlipped ? MAX(at.y, 0) : NSHeight(v.bounds) - MAX(at.y, 0));
+      [v showDefinitionForAttributedString:[[NSAttributedString alloc] initWithString:text] atPoint:p];
+      return YES;
+    }
+    case BrowserClient::kSpeechStart: {
+      _lastSpoken = [text copy];
+      if (self.selfTestProfiles || !text.length) return YES;
+      NSSpeechSynthesizer* speech = PageSpeech();
+      [speech stopSpeaking];
+      BrowserClient::SetSpeaking([speech startSpeakingString:text]);
+      __block id watch = nil;  // the menu greys Stop Speaking again once it has finished
+      watch = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
+        if (PageSpeech().isSpeaking) return;
+        BrowserClient::SetSpeaking(false);
+        [timer invalidate];
+        watch = nil;
+      }];
+      return YES;
+    }
+    case BrowserClient::kSpeechStop:
+      [PageSpeech() stopSpeaking];
+      BrowserClient::SetSpeaking(false);
+      return YES;
+  }
+  return NO;
+}
+// Capture Image…: a capture of just the image under the pointer, like Capture Area around it.
+- (void)captureImageAt:(NSPoint)at in:(ArcItem*)from {
+  if (from && from != _shown) [self showItem:from];
+  ArcItem* page = _shown;
+  NSString* js = [NSString stringWithFormat:@"(()=>{let e=document.elementFromPoint(%d,%d);while(e&&e.tagName!=='IMG')"
+                                            @"e=e.parentElement;if(!e)return null;const r=e.getBoundingClientRect();"
+                                            @"return [r.left,r.top,r.width,r.height];})()",
+                                            (int)at.x, (int)at.y];
+  __weak MainWindowController* weakSelf = self;
+  [self devtools:page method:@"Runtime.evaluate" params:@{@"expression" : js, @"returnByValue" : @YES}
+            done:^(NSDictionary* r) {
+              NSArray* v = r[@"result"][@"value"];
+              MainWindowController* me = weakSelf;
+              if (!me || ![v isKindOfClass:NSArray.class] || v.count != 4) { NSBeep(); return; }
+              NSRect rect = NSMakeRect([v[0] doubleValue], [v[1] doubleValue], [v[2] doubleValue], [v[3] doubleValue]);
+              [me capture:@"area" rect:rect done:^(NSData* png) { [weakSelf deliverCapture:png]; }];
+            }];
+}
+// Right-click actions on links, images, the page and selected text (#70), as Arc 1.177 has them.
+- (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text at:(NSPoint)at fromBrowser:(int)browserId {
+  {
+    auto bit = _browsers.find(browserId);
+    CefRefPtr<CefBrowser> b = bit != _browsers.end() ? bit->second : nullptr;
+    if ([self handlePageMenuCommand:command url:url text:text at:at from:[self itemForBrowser:browserId] browser:b]) return;
+  }
   if (command == BrowserClient::kSelectionSearch) {
     NSString* q = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     q = [q stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
@@ -12777,6 +13007,34 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
   NSPasteboard* pb = [self copyPasteboard];
   switch (command) {
     case BrowserClient::kImageOpen: [self openInNewTab:url]; return;
+    case BrowserClient::kLinkCopyAddress:
+      [pb clearContents];
+      [pb setString:url forType:NSPasteboardTypeString];
+      return;
+    case BrowserClient::kLinkSaveAs: {  // Save Link As…: the download asks where (OnBeforeDownload)
+      BrowserClient::AskWhereToSave(url.UTF8String);
+      auto it = _browsers.find(browserId);
+      if (it != _browsers.end() && !self.selfTestProfiles) it->second->GetHost()->StartDownload(url.UTF8String);
+      return;
+    }
+    case BrowserClient::kLinkNewWindow: {
+      NSUInteger before = _space.unpinned.children.count;
+      [self openInNewTab:url background:YES];
+      if (_space.unpinned.children.count == before + 1) [self openNewWindowShowing:_space.unpinned.children.firstObject];
+      return;
+    }
+    case BrowserClient::kLinkIncognito: [self openIncognitoWindow:url]; return;
+    case BrowserClient::kPageViewSource:
+      if ([url hasPrefix:@"http"]) [self openInNewTab:[@"view-source:" stringByAppendingString:url]];
+      return;
+    case BrowserClient::kImageCapture: [self captureImageAt:at in:from]; return;
+    case BrowserClient::kImageSearch: {
+      NSString* enc = [url stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+      [self openInNewTab:[SearchEngineName() isEqual:@"Bing"]
+                             ? [@"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:" stringByAppendingString:enc]
+                             : [@"https://lens.google.com/uploadbyurl?url=" stringByAppendingString:enc]];
+      return;
+    }
     case BrowserClient::kImageCopyAddress:
     case BrowserClient::kPageCopyURL:
       [pb clearContents];
@@ -12788,9 +13046,10 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
       [pb setString:[NSString stringWithFormat:@"[%@](%@)", title, url] forType:NSPasteboardTypeString];
       return;
     }
-    case BrowserClient::kImageSave: {
+    case BrowserClient::kImageSave: {  // Save Image As…: the download asks where (OnBeforeDownload)
+      BrowserClient::AskWhereToSave(url.UTF8String);
       auto it = _browsers.find(browserId);
-      if (it != _browsers.end()) it->second->GetHost()->StartDownload(url.UTF8String);
+      if (it != _browsers.end() && !self.selfTestProfiles) it->second->GetHost()->StartDownload(url.UTF8String);
       return;
     }
     case BrowserClient::kImageCopy: {

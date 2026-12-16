@@ -109,6 +109,12 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSRect)frameOfPaneItem:(ArcItem*)item;
 - (ArcItem*)parentOfItemForTest:(ArcItem*)item;
 - (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text fromBrowser:(int)browserId;  // #70
+// The same at the point that was right-clicked (page coordinates, from the top left): Look Up, Inspect, Capture Image…
+- (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text at:(NSPoint)at fromBrowser:(int)browserId;
+- (void)rightClickPageForTest:(ArcItem*)item x:(int)x y:(int)y;
+@property(nonatomic, readonly, copy) NSString* lastLookUpForTest;   // Look Up in tests: the text, nothing shown
+@property(nonatomic, readonly, copy) NSString* lastSpokenForTest;   // Start Speaking in tests: the text, never aloud
+@property(nonatomic, readonly) NSData* lastCaptureForTest;
 - (NSSize)lastCopiedImageSize;
 - (void)browser:(int)browserId pageLanguage:(NSString*)lang;  // #52 translate offer
 - (NSString*)lastTranslateOffer;  // #44
@@ -763,6 +769,11 @@ NSPasteboard* SelfTestPasteboard(void);
 - (IBAction)useSelectionToFind:(id)sender;
 - (IBAction)sharePage:(id)sender;
 - (IBAction)changeProfileForCurrentSpace:(id)sender;
+- (NSMenu*)spaceMenu;  // the current Space's
+- (NSMenu*)spaceMenuForSpace:(ArcSpace*)space;  // Arc's Space menu, for any Space (its switcher icon's)
+- (ArcItem*)exportSpace:(ArcSpace*)space intoFolderIn:(ArcSpace*)target;  // Export "<Space>" into Folder
+- (NSMenu*)spaceBarIconMenuForTest:(NSUInteger)index;
+
 - (IBAction)exportAllNotes:(id)sender;
 - (NSString*)exportAllNotesInto:(NSString*)parent;
 - (IBAction)newProfileForSpace:(id)sender;

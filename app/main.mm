@@ -5035,7 +5035,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                       [w.currentSpace.allTabs.lastObject.url hasPrefix:@"https://example.com/in-new-space"];
       [w assignSpace:made toProfile:original.profileDirectory];
       BOOL profBack = [made.profileDirectory isEqualToString:original.profileDirectory] && made.favorites == original.favorites;
-      BOOL inMenu = [w.spaceMenuTitles containsObject:@"Profile"];
+      BOOL inMenu = [w.spaceMenuTitles containsObject:@"Set Profile"];  // Arc's word
       std::printf("SELFTEST-PROFILES created=%d assigned=%d back=%d menu=%d\n", named, assigned, profBack, inMenu);
       NSUInteger idx = [w.spaces indexOfObject:made];
       [w moveSpace:made by:-1];
@@ -5051,8 +5051,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       // Arc's Space title row: shows the current Space's name (renamed above) and has the Space menu.
       BOOL header = [w.spaceHeaderText hasSuffix:@"SelfTest Renamed"];
       NSArray* menu = w.spaceMenuTitles;
-      BOOL menuOK = [menu containsObject:@"Rename Space..."] && [menu containsObject:@"Edit Theme Color..."] &&
-                    [menu containsObject:@"Delete Space..."];
+      BOOL menuOK = [menu containsObject:@"Rename Space…"] && [menu containsObject:@"Edit Theme Color…"] &&
+                    [menu containsObject:@"Delete Space"];  // Arc 1.177's words (shots/arc/16/ctx-space-title-*)
       std::printf("SELFTEST-SPACEBAR icons=%d current=%d click=%d header=%d menu=%d\n", barCount, barMarked, barClick, header,
                   menuOK);
       // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page pops.
@@ -6308,17 +6308,20 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     SelfTestSlot(85, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       auto titles = [](bool link, bool image, bool sel, bool edit) {
+        BrowserClient::PageMenuContext c;
+        c.link = link, c.image = image, c.selection = sel, c.editable = edit;
+        if (sel) c.selectionText = "a long piece of selected text here";
         NSMutableArray* out = [NSMutableArray array];
-        for (auto& it : BrowserClient::MenuItemsFor(link, image, sel, edit, "a long piece of selected text here"))
-          [out addObject:it.first < 0 ? @"-" : [NSString stringWithUTF8String:it.second.c_str()]];
+        for (auto& s : BrowserClient::DescribePageMenu(BrowserClient::ArcPageMenu(c))) [out addObject:@(s.c_str())];
         return out;
       };
       NSArray* img = titles(false, true, false, false), *page = titles(false, false, false, false);
       NSArray* linkImg = titles(true, true, false, false), *sel = titles(false, false, true, false);
-      BOOL menus = [img containsObject:@"Copy Image"] && [img containsObject:@"Save Image to Downloads"] &&
-                   ![img containsObject:@"Copy Page URL"] && [page containsObject:@"Capture Page"] &&
-                   [page containsObject:@"Boost This Site..."] && [linkImg containsObject:@"-"] &&
-                   [linkImg containsObject:@"Open Link in Peek"] && [sel.firstObject hasPrefix:@"Search for \u201Ca long piece"] &&
+      // Arc 1.177's rows (SELFTEST-CTXPAGE checks them all).
+      BOOL menus = [img containsObject:@"Copy Image"] && [img containsObject:@"Save Image As…"] &&
+                   ![img containsObject:@"Reload"] && [page containsObject:@"Reload"] &&
+                   [page containsObject:@"View Page Source"] && [linkImg containsObject:@"-"] &&
+                   [linkImg containsObject:@"Open Link in Little Arc"] && [sel.firstObject hasPrefix:@"Look Up \u201Ca long piece"] &&
                    titles(false, false, true, true).count == 0;
       ArcItem* t = w.shownItem;
       NSPasteboard* pb = SelfTestPasteboard();

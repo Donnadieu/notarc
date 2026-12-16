@@ -950,8 +950,240 @@ static void RunSidebarMenusCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// SELFTEST-CTXPAGE: the right-click menus on a page, as Arc 1.177 has them (shots/arc/16/ctx-page-*, ctx-link-*,
+// ctx-image-*, ctx-text-*), in place of Chromium's.
+//   page, link, linkPlain, image, text, speech, long, field: the rows for each kind of right-click (built from what
+//   Chromium reports, with Google as the engine); real*: a real right-click on a test page's blank space, link, image
+//   and selected text gets that menu; copyAddress: Copy Link Address copies the link; saveAs: Save Link As… asks where;
+//   capture: Capture Image… captures just the image; lookUp: Look Up gets the text; speak: Start Speaking reads the
+//   text (never aloud in tests); source: View Page Source opens the source.
+static NSArray<NSString*>* PageMenuRows(BrowserClient::PageMenuContext c) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (auto& s : BrowserClient::DescribePageMenu(BrowserClient::ArcPageMenu(c))) [out addObject:@(s.c_str())];
+  return out;
+}
+static NSArray<NSString*>* LastPageMenu() {
+  NSMutableArray* out = [NSMutableArray array];
+  for (auto& s : BrowserClient::LastContextMenuForTest()) [out addObject:@(s.c_str())];
+  return out;
+}
+static void RunPageMenusCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::PageMenuContext page;
+  page.canGoBack = true;
+  NSArray* pageRows = PageMenuRows(page);
+  BOOL pageOK = [pageRows isEqual:@[
+    @"Back", @"Forward (grey)", @"Reload", @"-", @"Save As…", @"Print…", @"Cast… (grey)", @"Translate to English", @"-",
+    @"View Page Source", @"Inspect"
+  ]];
+  BrowserClient::PageMenuContext link;
+  link.link = link.selection = true;
+  link.selectionText = "Example link";
+  NSArray* linkRows = PageMenuRows(link);
+  BOOL linkOK = [linkRows isEqual:@[
+    @"Open Link in New Tab", @"Open Link in New Window", @"Open Link in Split View", @"Open Link in Little Arc",
+    @"Open Link in Incognito Window", @"-", @"Save Link As…", @"Copy Link Address", @"-", @"Copy",
+    @"Search Google for “Example link”", @"Print…", @"-", @"Inspect", @"-", @"Speech >"
+  ]];
+  BrowserClient::PageMenuContext plain;
+  plain.link = true;
+  NSArray* plainRows = PageMenuRows(plain);
+  BOOL linkPlain = [plainRows isEqual:@[
+    @"Open Link in New Tab", @"Open Link in New Window", @"Open Link in Split View", @"Open Link in Little Arc",
+    @"Open Link in Incognito Window", @"-", @"Save Link As…", @"Copy Link Address", @"-", @"Inspect"
+  ]];
+  BrowserClient::PageMenuContext image;
+  image.image = true;
+  NSArray* imageRows = PageMenuRows(image);
+  BOOL imageOK = [imageRows isEqual:@[
+    @"Open Image in New Tab", @"Save Image As…", @"Capture Image…", @"Copy Image", @"Copy Image Address",
+    @"Search Google for Image", @"-", @"Inspect"
+  ]];
+  BrowserClient::PageMenuContext text;
+  text.selection = true;
+  text.selectionText = "this";
+  NSArray* textRows = PageMenuRows(text);
+  BOOL textOK = [textRows isEqual:@[
+    @"Look Up “this”", @"-", @"Search Google for “this”", @"Copy", @"Print…", @"-", @"Inspect", @"-", @"Speech >"
+  ]];
+  auto rows = BrowserClient::ArcPageMenu(text);
+  BOOL speech = !rows.empty() && BrowserClient::DescribePageMenu(rows.back().submenu) ==
+                                     std::vector<std::string>{"Start Speaking", "Stop Speaking (grey)"};
+  text.speaking = true;
+  rows = BrowserClient::ArcPageMenu(text);
+  speech = speech && BrowserClient::DescribePageMenu(rows.back().submenu) ==
+                         std::vector<std::string>{"Start Speaking", "Stop Speaking"};
+  BrowserClient::PageMenuContext lng;
+  lng.selection = true;
+  lng.selectionText = "one two\nthree four five six seven eight nine ten eleven twelve";
+  NSArray* longRows = PageMenuRows(lng);
+  BOOL longOK = [longRows.firstObject isEqual:@"Look Up “one two three four five six seven eight nine ten…”"];
+  BrowserClient::PageMenuContext field;
+  field.editable = field.selection = true;
+  field.selectionText = "x";
+  BOOL fieldOK = BrowserClient::ArcPageMenu(field).empty();
+
+  // Real right-clicks on a test page.
+  NSString* png = @"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=";
+  NSString* html = [NSString stringWithFormat:
+      @"<html><head><title>pm|0</title><style>body{margin:0;font:20px Helvetica}</style></head><body>"
+      @"<a id=l href='https://pm.example/next' style='position:absolute;left:20px;top:20px'>Example link</a>"
+      @"<img id=i src='data:image/png;base64,%@' style='position:absolute;left:20px;top:80px;width:60px;height:60px'>"
+      @"<p id=t style='position:absolute;left:20px;top:170px;margin:0'>this text</p>"
+      @"<script>document.title='pm|1'</script></body></html>", png];
+  BrowserClient::SetTestResponse("https://pm.example/", html.UTF8String);
+  BrowserClient::SetCaptureContextMenusForTest(true);
+  [w openInNewTab:@"https://pm.example/page"];
+  ArcItem* tab = w.shownItem;
+  NSMutableDictionary* got = [NSMutableDictionary dictionary];
+  NSArray* clicks = @[
+    @[ @"blank", @420, @320, @"getSelection().removeAllRanges()" ],
+    @[ @"link", @40, @30, @"getSelection().removeAllRanges()" ],
+    @[ @"image", @50, @110, @"getSelection().removeAllRanges()" ],
+    @[ @"text", @30, @180, @"getSelection().selectAllChildren(document.getElementById('t'))" ],
+  ];
+  __block void (^step)(NSUInteger) = nil;
+  __block int tries = 0;  // the first right-click after a load can be lost on a slow CI Mac: up to three
+  void (^finish)(void) = ^{
+    BrowserClient::SetCaptureContextMenusForTest(false);
+    NSArray* blank = got[@"blank"], *l = got[@"link"], *im = got[@"image"], *tx = got[@"text"];
+    BOOL realPage = [blank.firstObject isEqual:@"Back (grey)"] && blank.count > 1 && [blank[1] isEqual:@"Forward (grey)"] &&
+                    [blank containsObject:@"View Page Source"];
+    BOOL realLink = [l.firstObject isEqual:@"Open Link in New Tab"] && [l containsObject:@"Copy Link Address"];
+    BOOL realImage = [im.firstObject isEqual:@"Open Image in New Tab"] && [im containsObject:@"Capture Image…"];
+    BOOL realText = [tx.firstObject hasPrefix:@"Look Up “this"] && [tx containsObject:@"Speech >"];
+    // The commands.
+    int bid = tab.browserId;
+    NSPasteboard* pb = w.copyPasteboard;
+    [w handleLinkCommand:BrowserClient::kLinkCopyAddress url:@"https://pm.example/next" text:nil fromBrowser:bid];
+    BOOL copyAddress = [[pb stringForType:NSPasteboardTypeString] isEqual:@"https://pm.example/next"];
+    [w handleLinkCommand:BrowserClient::kLinkSaveAs url:@"https://pm.example/file.zip" text:nil fromBrowser:bid];
+    BOOL saveAs = BrowserClient::WillAskWhereToSaveForTest("https://pm.example/file.zip");
+    [w handleLinkCommand:BrowserClient::kSelectionLookUp url:nil text:@"this text" at:NSMakePoint(30, 180) fromBrowser:bid];
+    BOOL lookUp = [w.lastLookUpForTest isEqual:@"this text"];
+    [w handleLinkCommand:BrowserClient::kSpeechStart url:nil text:@"this text" at:NSMakePoint(30, 180) fromBrowser:bid];
+    BOOL speak = [w.lastSpokenForTest isEqual:@"this text"];
+    NSUInteger before = w.currentSpace.unpinned.children.count;
+    [w handleLinkCommand:BrowserClient::kPageViewSource url:@"https://pm.example/page" text:nil fromBrowser:bid];
+    ArcItem* src = w.currentSpace.unpinned.children.firstObject;
+    BOOL source = w.currentSpace.unpinned.children.count == before + 1 && [src.url hasPrefix:@"view-source:https://pm.example/page"];
+    if (src && src != tab) [w deleteSidebarItem:src];
+    [w showItem:tab];
+    NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ctxpage-capture"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    w.captureDirectory = dir;
+    NSData* earlier = w.lastCaptureForTest;
+    [w handleLinkCommand:BrowserClient::kImageCapture url:@"data:image/png" text:nil at:NSMakePoint(50, 110) fromBrowser:bid];
+    MenusWaitUntil(^{ return (BOOL)(w.lastCaptureForTest && w.lastCaptureForTest != earlier); }, 24, ^{
+      NSBitmapImageRep* rep = w.lastCaptureForTest != earlier ? [NSBitmapImageRep imageRepWithData:w.lastCaptureForTest] : nil;
+      CGFloat scale = w.window.backingScaleFactor ?: 1;
+      BOOL capture = rep && llabs((long long)rep.pixelsWide - (long long)(60 * scale)) <= 2 * scale &&
+                     llabs((long long)rep.pixelsHigh - (long long)(60 * scale)) <= 2 * scale;
+      w.captureDirectory = nil;
+      std::printf("SELFTEST-CTXPAGE page=%d link=%d linkPlain=%d image=%d text=%d speech=%d long=%d field=%d realPage=%d "
+                  "realLink=%d realImage=%d realText=%d copyAddress=%d saveAs=%d capture=%d lookUp=%d speak=%d source=%d\n",
+                  pageOK, linkOK, linkPlain, imageOK, textOK, speech, longOK, fieldOK, realPage, realLink, realImage,
+                  realText, copyAddress, saveAs, capture, lookUp, speak, source);
+      if (!pageOK || !linkOK || !imageOK || !textOK || !longOK || !realPage || !realLink || !realImage || !realText || !capture)
+        std::printf("SELFTEST-CTXPAGE-DEBUG page=[%s] link=[%s] image=[%s] text=[%s] long=[%s] realBlank=[%s] realLink=[%s] "
+                    "realImage=[%s] realText=[%s] capture=%ldx%ld\n",
+                    [pageRows componentsJoinedByString:@","].UTF8String, [linkRows componentsJoinedByString:@","].UTF8String,
+                    [imageRows componentsJoinedByString:@","].UTF8String, [textRows componentsJoinedByString:@","].UTF8String,
+                    [longRows.firstObject UTF8String], [blank componentsJoinedByString:@","].UTF8String,
+                    [l componentsJoinedByString:@","].UTF8String, [im componentsJoinedByString:@","].UTF8String,
+                    [tx componentsJoinedByString:@","].UTF8String, (long)rep.pixelsWide, (long)rep.pixelsHigh);
+      std::fflush(stdout);
+      BrowserClient::SetTestResponse("https://pm.example/", "");
+      done();
+    });
+  };
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-retain-cycles"
+  step = ^(NSUInteger i) {
+    if (i >= clicks.count) {
+      dispatch_async(dispatch_get_main_queue(), ^{ step = nil; });  // not while this very block runs
+      return finish();
+    }
+    NSArray* c = clicks[i];
+    [w runJS:c[3] inItem:tab];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      BrowserClient::ClearLastContextMenuForTest();
+      [w rightClickPageForTest:tab x:[c[1] intValue] y:[c[2] intValue]];
+      MenusPoll(^{ return (BOOL)(BrowserClient::LastContextMenuForTest().size() > 0); }, 20, ^{
+        got[c[0]] = LastPageMenu();
+        if (!LastPageMenu().count && ++tries < 3) return step(i);
+        tries = 0;
+        step(i + 1);
+      });
+    });
+  };
+#pragma clang diagnostic pop
+  MenusPollTitle(tab, @"pm|1", 16, ^(NSString*) { step(0); });
+}
+
+// SELFTEST-CTXSPACE: the Space menu, as Arc 1.177 has it from the Space's title and its switcher icon
+// (shots/arc/16/ctx-space-title-*, ctx-space-icon-*).
+//   rows: its rows, groups and words; noIcons: no row has an icon; option: Appearance shows with Option in place of
+//   Edit Theme Color…; profile/live: Set Profile ▸ lists the profiles, Live Folders ▸ has the + menu's kinds; icon: the
+//   switcher icon of another Space has that Space's menu; switches: a command from it switches to that Space first;
+//   export: Export "<Space>" into Folder ▸ <other> makes a folder of the Space (its name, icon and tabs, pinned and Today)
+//   in the other Space and the Space goes. (Delete Space and Export are grey with one Space left: not checked.)
+static void RunSpaceMenuCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://sp.example/", "<html><head><title>Sp</title></head><body>sp</body></html>");
+  ArcSpace* home = w.currentSpace;
+  ArcSpace* other = [w createSpaceNamed:@"Ctx Export"];
+  [w switchToSpace:home];
+  NSString* name = home.title ?: @"Space";
+  NSArray* rows = MenusDescribe(w.spaceMenu);
+  BOOL rowsOK = [rows isEqual:@[
+    @"Change Space Icon…", @"Rename Space…", @"Edit Theme Color…", @"Set Profile >", @"-", @"New Folder", @"Live Folders >",
+    @"-", @"Share Space…", [NSString stringWithFormat:@"Export “%@” into Folder >", name], @"-", @"Manage Spaces…", @"-",
+    @"Delete Space"
+  ]];
+  BOOL noIcons = YES;
+  for (NSMenuItem* mi in w.spaceMenu.itemArray)
+    if (mi.image && !mi.isAlternate) noIcons = NO;
+  NSMenu* sm = w.spaceMenu;
+  NSMenuItem* theme = MenusFind(sm, @"Edit Theme Color…");
+  NSInteger at = [sm indexOfItem:theme];
+  NSMenuItem* alt = at >= 0 && at + 1 < sm.numberOfItems ? [sm itemAtIndex:at + 1] : nil;
+  BOOL option = alt.isAlternate && [alt.title isEqual:@"Appearance"] && alt.submenu.numberOfItems == 3;
+  NSMenu* prof = MenusFind(sm, @"Set Profile").submenu;
+  BOOL profile = prof.numberOfItems >= (NSInteger)w.profileDirectories.count + 2;
+  NSMenu* live = MenusFind(sm, @"Live Folders").submenu;
+  BOOL liveOK = live.numberOfItems > 0 && live.numberOfItems == [w newLiveFolderMenuItem].submenu.numberOfItems;
+  // The other Space's switcher icon.
+  NSMenu* im = [w spaceBarIconMenuForTest:[w.spaces indexOfObject:other]];
+  BOOL icon = [MenusDescribe(im) containsObject:@"Export “Ctx Export” into Folder >"] && MenusDescribe(im).count == rows.count;
+  MenusRun(MenusFind(im, @"New Folder"));
+  BOOL switches = w.currentSpace == other && other.pinned.children.count + other.unpinned.children.count > 0;
+  // Export the other Space (a pinned tab, a Today tab, the folder just made) into a folder here.
+  [w openInNewTab:@"https://sp.example/today"];
+  [w openInNewTab:@"https://sp.example/pinned"];
+  ArcItem* pin = other.unpinned.children.firstObject;
+  [w moveItem:pin toParent:other.pinned index:0];
+  other.iconEmoji = @"🧪";
+  NSUInteger count = other.pinned.children.count + other.unpinned.children.count;
+  NSMenu* fromOther = [w spaceMenuForSpace:other];
+  MenusRun(MenusFind(MenusFind(fromOther, @"Export “Ctx Export” into Folder").submenu, name));
+  ArcItem* folder = nil;
+  for (ArcItem* it in home.pinned.children)
+    if (it.isFolder && [(it.displayTitle ?: it.title) isEqual:@"Ctx Export"]) folder = it;
+  BOOL exported = ![w.spaces containsObject:other] && w.currentSpace == home && folder &&
+                folder.children.count == count && [folder.iconEmoji isEqual:@"🧪"] && [folder.children containsObject:pin];
+  std::printf("SELFTEST-CTXSPACE rows=%d noIcons=%d option=%d profile=%d live=%d icon=%d switches=%d export=%d "
+              "spaces=%lu\n", rowsOK, noIcons, option, profile, liveOK, icon, switches, exported, (unsigned long)w.spaces.count);
+  if (!rowsOK || !icon || !exported)
+    std::printf("SELFTEST-CTXSPACE-DEBUG rows=[%s] icon=[%s] folder=%s kids=%lu/%lu\n", [rows componentsJoinedByString:@","].UTF8String,
+                [MenusDescribe(im) componentsJoinedByString:@","].UTF8String, (folder.displayTitle ?: folder.title).UTF8String,
+                (unsigned long)folder.children.count, (unsigned long)count);
+  std::fflush(stdout);
+  if (folder) [w deleteSidebarItem:folder];
+  BrowserClient::SetTestResponse("https://sp.example/", "");
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, done); }); }); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, done); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -966,6 +1198,8 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
   if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
   if ([only isEqualToString:@"ctxsidebar"]) run = RunSidebarMenusCheck;
+  if ([only isEqualToString:@"ctxpage"]) run = RunPageMenusCheck;
+  if ([only isEqualToString:@"ctxspace"]) run = RunSpaceMenuCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
