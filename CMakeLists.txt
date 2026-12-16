@@ -181,6 +181,14 @@ target_link_options(${APP_NAME} PRIVATE "-L${NOTARC_SDK}/usr/lib/swift" "-L${_sw
 target_compile_options(${APP_NAME} PRIVATE
   $<$<COMPILE_LANGUAGE:OBJCXX>:${CEF_COMPILER_FLAGS} ${CEF_CXX_COMPILER_FLAGS}>
   $<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<CONFIG:Release>>:${CEF_COMPILER_FLAGS_RELEASE} ${CEF_CXX_COMPILER_FLAGS_RELEASE}>)
+# One precompiled header for the .mm files: Cocoa and the C++ headers nearly all of them include. Reading those took
+# about 60% of each small file's compile (0.5 of 0.8 s), so a change to a shared header rebuilt most of app/ in 40 to
+# 64 s on CI's 3-core runners and took the job past its 3 minutes (here, app/ at -j3: 16.8 s before, 9.8 s with it).
+# -fno-pch-timestamp lets ccache reuse the files built with it.
+target_precompile_headers(${APP_NAME} PRIVATE
+  "$<$<COMPILE_LANGUAGE:OBJCXX>:<Cocoa/Cocoa.h>>" "$<$<COMPILE_LANGUAGE:OBJCXX>:<QuartzCore/QuartzCore.h>>"
+  "$<$<COMPILE_LANGUAGE:OBJCXX>:<string>>" "$<$<COMPILE_LANGUAGE:OBJCXX>:<vector>>")
+target_compile_options(${APP_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:SHELL:-Xclang -fno-pch-timestamp>")
 add_dependencies(${APP_NAME} libcef_dll_wrapper)
 target_link_libraries(${APP_NAME} libcef_dll_wrapper ${CEF_STANDARD_LIBS} sqlite3 "-framework Security" "-framework QuartzCore" "-framework UniformTypeIdentifiers" "-framework Carbon" "-framework UserNotifications" "-framework EventKit" "-framework AVFoundation" "-weak_framework ScreenCaptureKit" "-framework LocalAuthentication")  # updater uses Foundation + CommonCrypto (libSystem); Space themes use CAGradientLayer; tab thumbnails use ScreenCaptureKit (macOS 14.4+); passwords use LocalAuthentication
 set_target_properties(${APP_NAME} PROPERTIES
