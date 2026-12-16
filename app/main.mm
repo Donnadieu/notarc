@@ -5604,7 +5604,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-ROWMOTION grow=%d closeShrinks=%d\n", grew, shrank);
         NSString* metrics = w.layoutMetricsForTest;  // V63/V64: Arc's type and measurements, read from the live layout
         NSString* want = @"sidebar=273 inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
-                         @"tab=14-medium space=13-semibold address=13-regular command=20";
+                         @"tab=14-medium space=13-semibold address=13-regular command=18";
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
         NSString* drag = w.dragLookForTest;  // V21: gap opens, lifted pill, folder lights up, page drop splits
@@ -6496,7 +6496,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                       [style containsString:@"cell=NSTableCellView"];
         if (!styled) std::printf("SELFTEST-CMDSTYLE-DEBUG %s\n", style.UTF8String);
         {  // Visual parity V5: Arc's big centred bar: opaque card, 20 pt input, 40 pt rows, Return's action on the pill.
-          BOOL card = [style containsString:@"card=CommandBarCardView"] && [style containsString:@"font=20"] &&
+          BOOL card = [style containsString:@"card=CommandBarCardView"] && [style containsString:@"font=18"] &&
                       [style containsString:@"row=50"] && [style containsString:@"scrim=1"];
           BOOL centred = [style hasSuffix:@"centred=1"];
           BOOL hint = ![style containsString:@"hint=-"];

@@ -168,7 +168,10 @@ static const CGFloat kToolbarHeight = 38;
 // the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
 // Space colour (~25% of the desktop), and at least 38% under a full-strength theme (SELFTEST-SEETHROUGH).
 static const float kDefaultThemeCover = 0.5f, kMaxThemeCover = 0.62f;
-static const CGFloat kCommandFieldSize = 20;  // Arc: 20 pt input (V63)
+// Arc 1.177: 18 pt medium input (measured from shots/arc/7/bar-*: "Search or Enter URL..." is 177 px wide at 1x).
+static const CGFloat kCommandFieldSize = 18;
+// Arc's (i) footer under the list: "We talk to your search engine..." with Search Settings… and Dismiss.
+static const CGFloat kCommandInfoFooterHeight = 60;
 static const CGFloat kSuggestionRow = 50;  // Arc: 50 pt rows (46 pt pill) under a 64 pt input row
 static const NSUInteger kMaxSuggestions = 8;
 static const NSUInteger kCompactSuggestions = 5;  // Arc's dropdown under the pill (V67)
@@ -1959,6 +1962,9 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSBox* _commandDivider;
   NSTextField* _commandField;
   NSImageView* _commandIcon;
+  NSButton* _commandInfoButton;  // Arc's (i) at the right of the big bar's field
+  NSView* _commandInfoFooter;     // what it opens: why suggestions are fetched, Search Settings… and Dismiss
+  NSString* _commandTyped;        // what was typed, without the inline completion after it
   NSView* _commandScrim;
   NSButton* _navBack;
   NSView* _peekScrim;
@@ -12411,8 +12417,21 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     _commandIcon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightMedium];
     _commandIcon.contentTintColor = [NSColor.labelColor colorWithAlphaComponent:0.33];
     [_commandBar.contentView addSubview:_commandIcon];
+    _commandInfoButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"info.circle"
+                                                             accessibilityDescription:@"About search suggestions"]
+                                            target:self
+                                            action:@selector(toggleCommandInfo:)];
+    _commandInfoButton.identifier = @"commandInfoButton";
+    _commandInfoButton.bordered = NO;
+    _commandInfoButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightRegular];
+    _commandInfoButton.contentTintColor = NSColor.secondaryLabelColor;
+    _commandInfoButton.toolTip = @"About search suggestions";
+    [_commandBar.contentView addSubview:_commandInfoButton];
+    _commandInfoFooter = [self makeCommandInfoFooter];
+    _commandInfoFooter.hidden = YES;
+    [_commandBar.contentView addSubview:_commandInfoFooter];
     _commandField = [[NSTextField alloc] initWithFrame:NSMakeRect(48, 17, 576, 26)];
-    _commandField.font = [NSFont systemFontOfSize:kCommandFieldSize];
+    _commandField.font = [NSFont systemFontOfSize:kCommandFieldSize weight:NSFontWeightMedium];
     _commandField.bezeled = NO;
     _commandField.focusRingType = NSFocusRingTypeNone;
     _commandField.drawsBackground = NO;
@@ -12451,14 +12470,18 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     _suggestionScroll.drawsBackground = NO;
     [_commandBar.contentView addSubview:_suggestionScroll];
   }
-  _commandField.placeholderString = @"Search or Enter URL...";
   _commandField.stringValue = (!newTab && _shown.url) ? NotArcDisplayURL(_shown.url) : @"";  // arc://history/ as in Arc
+  _commandTyped = _commandField.stringValue;
+  _commandInfoFooter.hidden = YES;
   // Clicking the pill (or Cmd+L) with the sidebar showing opens Arc's compact dropdown over the pill; a new tab gets
   // the big centred bar (Omar, Nov 11, from his Arc 1.169 screenshot).
   _commandCompact = !newTab && ![self sidebarCollapsed] && _addressPill && !_addressPill.isHiddenOrHasHiddenAncestor;
   _suggestionList.compact = _commandCompact;
-  _commandField.font = [NSFont systemFontOfSize:_commandCompact ? 13 : kCommandFieldSize
-                                         weight:_commandCompact ? NSFontWeightMedium : NSFontWeightRegular];
+  _commandField.font = [NSFont systemFontOfSize:_commandCompact ? 13 : kCommandFieldSize weight:NSFontWeightMedium];
+  // Arc's placeholder is a mid grey (#7d7e7e on its light card, #969797 on the dark one), darker than AppKit's.
+  _commandField.placeholderAttributedString = [[NSAttributedString alloc]
+      initWithString:@"Search or Enter URL..."
+          attributes:@{NSFontAttributeName : _commandField.font, NSForegroundColorAttributeName : NSColor.secondaryLabelColor}];
   NSImage* siteIcon = _commandCompact && _shown ? [self iconImageForItem:_shown] : nil;
   if (siteIcon.isTemplate) siteIcon = nil;
   _commandIcon.image = siteIcon ?: [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil];
@@ -12494,7 +12517,8 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
                                     @"row=%.0f hint=%@ scrim=%d centred=%d",
                                     (int)lround(c.redComponent * 255), (int)lround(c.greenComponent * 255),
                                     (int)lround(c.blueComponent * 255), NSStringFromClass(rv.class), !_commandDivider.hidden,
-                                    _commandField.placeholderString, NSStringFromClass(first.class), NSWidth(bf),
+                                    _commandField.placeholderAttributedString.string ?: _commandField.placeholderString,
+                                    NSStringFromClass(first.class), NSWidth(bf),
                                     _commandField.font.pointSize, cardClass, kSuggestionRow,
                                     hint.stringValue.length ? hint.stringValue : @"-", _commandScrim && !_commandScrim.hidden, centred];
 }
@@ -12578,7 +12602,8 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   // Arc: centred over the window, about a fifth of the way down; up to 680 pt wide; 60 pt input row with a 20 pt
   // font, then 40 pt rows with 8 pt of padding.
   CGFloat listH = _suggestionList.items.count * kSuggestionRow + (_suggestionList.items.count ? 16 : 0);
-  CGFloat h = 64 + listH;
+  CGFloat footH = _commandInfoFooter.hidden ? 0 : kCommandInfoFooterHeight;
+  CGFloat h = 64 + listH + footH;
   NSRect f = self.window.frame;
   // Arc (measured from its own videos): about two thirds of the window wide, top a quarter of the way down.
   CGFloat W = round(MIN(780, MAX(480, f.size.width * 0.65)));
@@ -12609,6 +12634,8 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     _suggestionScroll.hidden = listH == 0;
     _commandDivider.hidden = YES;
     _commandScrim.hidden = YES;
+    _commandInfoButton.hidden = YES;
+    _commandInfoFooter.hidden = YES;
     if (_siteSearch) {  // Site Search works here too: the capsule at the start of the input, the field after it
       _siteCapsule.frame = NSMakeRect(49, NSMidY(_commandField.frame) - 11, _siteCapsule.frame.size.width, 22);
       CGFloat fx = NSMaxX(_siteCapsule.frame) + 8;
@@ -12617,12 +12644,38 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     return;
   }
   [_commandBar setFrame:NSMakeRect(left, top - h, W, h) display:YES];
-  _commandIcon.frame = NSMakeRect(18, h - 42, 20, 20);
-  _commandIcon.contentTintColor = [NSColor colorWithWhite:IsDark(_commandBar.contentView) ? 1 : 0 alpha:0.33];
-  CGFloat fieldX = _siteSearch ? 48 + _siteCapsule.frame.size.width + 8 : 48;
-  _commandField.frame = NSMakeRect(fieldX, h - 45, W - fieldX - 16, 26);
-  if (_siteSearch) _siteCapsule.frame = NSMakeRect(48, NSMidY(_commandField.frame) - 12, _siteCapsule.frame.size.width, 24);
-  _suggestionScroll.frame = NSMakeRect(8, 8, W - 16, MAX(0, listH - 16));
+  // Arc 1.177 at 1x, from the card's top-left: the icon's glyph centred at (30.5, 31), black (white in dark), the
+  // text drawn from x 54, the (i) centred 33.5 pt from the right edge.
+  _commandIcon.frame = NSMakeRect(21, h - 40, 20, 20);
+  _commandIcon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+  _commandIcon.contentTintColor = NSColor.labelColor;
+  // Arc: a globe once the field holds an address (typed or inline-completed), the magnifier for a search.
+  NSString* fieldText = _commandField.stringValue;
+  BOOL address = fieldText.length && [fieldText rangeOfString:@" "].location == NSNotFound &&
+                 ([fieldText containsString:@"."] || [fieldText containsString:@"://"] || [fieldText hasPrefix:@"localhost"]);
+  _commandIcon.image = [NSImage imageWithSystemSymbolName:address ? @"globe" : @"magnifyingglass" accessibilityDescription:nil];
+  // Arc's (i): a 22 pt disc (white with a soft shadow; near-black in dark) holding a grey info glyph.
+  CGFloat infoW = 22;
+  _commandInfoButton.hidden = !_commandInfoFooter.hidden;
+  _commandInfoButton.frame = NSMakeRect(W - 33 - infoW / 2, h - 31 - infoW / 2, infoW, infoW);
+  _commandInfoButton.wantsLayer = YES;
+  _commandInfoButton.layer.cornerRadius = infoW / 2;
+  _commandInfoButton.layer.masksToBounds = NO;
+  BOOL darkBar = IsDark(_commandBar.contentView);
+  _commandInfoButton.layer.backgroundColor = (darkBar ? [NSColor colorWithWhite:0.016 alpha:1] : NSColor.whiteColor).CGColor;
+  _commandInfoButton.layer.shadowColor = NSColor.blackColor.CGColor;
+  _commandInfoButton.layer.shadowOpacity = darkBar ? 0 : 0.12;
+  _commandInfoButton.layer.shadowRadius = 3;
+  _commandInfoButton.layer.shadowOffset = CGSizeMake(0, -1);
+  CGFloat fieldX = _siteSearch ? 51 + _siteCapsule.frame.size.width + 8 : 51;
+  CGFloat fieldR = _commandInfoButton.hidden ? 16 : 33.5 + infoW / 2 + 8;
+  _commandField.frame = NSMakeRect(fieldX, h - 45, W - fieldX - fieldR, 26);
+  if (_siteSearch) _siteCapsule.frame = NSMakeRect(51, NSMidY(_commandField.frame) - 12, _siteCapsule.frame.size.width, 24);
+  _commandInfoFooter.frame = NSMakeRect(0, 0, W, footH);
+  [_commandBar.contentView.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_commandInfoFooter.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
+  }];
+  _suggestionScroll.frame = NSMakeRect(8, 8 + footH, W - 16, MAX(0, listH - 16));
   _suggestionTable.tableColumns.firstObject.width = W - 16;
   _suggestionScroll.hidden = listH == 0;
   _commandDivider.frame = NSMakeRect(0, h - 64, W, 1);
@@ -14156,7 +14209,95 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 // Folder renames from the sidebar (double-click / New Folder).
 - (void)controlTextDidChange:(NSNotification*)note {
   if (note.object == _findField) [self findText:_findField.stringValue forward:YES];
-  if (note.object == _commandField) [self refreshSuggestions];
+  if (note.object == _commandField) {
+    NSString* now = _commandField.stringValue;
+    BOOL grew = now.length > _commandTyped.length;  // typing, not Backspace (which only takes the completion away)
+    _commandTyped = now;
+    [self refreshSuggestions];
+    if (grew) [self inlineCompleteCommandField];
+  }
+}
+
+// Arc's inline autocomplete: while the typed text is the start of an open tab's or a visited page's address (its
+// host, without https:// or www.), the rest of that host is filled in after the caret, selected, so Return goes
+// there and typing on replaces it. Only while the caret is at the end and nothing past the host has been typed.
+- (void)inlineCompleteCommandField {
+  NSText* ed = _commandField.currentEditor;
+  NSString* typed = _commandField.stringValue;
+  if (!ed || _siteSearch || typed.length < 2 || ed.selectedRange.location != typed.length ||
+      [typed rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@" /:"]].location != NSNotFound)
+    return;
+  NSString* q = typed.lowercaseString;
+  NSString* best = nil;
+  for (NSDictionary* s in _suggestionList.items) {
+    NSString* kind = s[@"kind"];
+    if (![kind isEqualToString:@"tab"] && ![kind isEqualToString:@"history"] && ![kind isEqualToString:@"site"]) continue;
+    NSString* url = [kind isEqualToString:@"tab"] ? ((ArcItem*)s[@"item"]).url : s[@"url"];
+    NSString* host = [NSURL URLWithString:url ?: @""].host.lowercaseString;
+    if ([host hasPrefix:@"www."] && ![q hasPrefix:@"www."]) host = [host substringFromIndex:4];
+    if (host.length > q.length && [host hasPrefix:q]) {
+      best = host;
+      break;
+    }
+  }
+  if (!best) return;
+  _commandField.stringValue = [typed stringByAppendingString:[best substringFromIndex:typed.length]];
+  ed.selectedRange = NSMakeRange(typed.length, best.length - typed.length);
+}
+
+- (NSView*)makeCommandInfoFooter {
+  NSView* foot = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 640, kCommandInfoFooterHeight)];
+  foot.identifier = @"commandInfoFooter";
+  foot.wantsLayer = YES;
+  foot.layer.shadowColor = [NSColor colorWithWhite:0 alpha:1].CGColor;
+  foot.layer.shadowOpacity = 0.06;
+  foot.layer.shadowRadius = 8;
+  foot.layer.shadowOffset = CGSizeMake(0, 2);
+  NSImageView* icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"info.circle" accessibilityDescription:nil]];
+  icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular];
+  icon.contentTintColor = NSColor.secondaryLabelColor;
+  icon.frame = NSMakeRect(15, 22, 16, 16);
+  [foot addSubview:icon];
+  NSTextField* title = [NSTextField labelWithString:@"We talk to your search engine to help us suggest results."];
+  title.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+  title.frame = NSMakeRect(45, 30, 440, 16);
+  [foot addSubview:title];
+  NSMutableAttributedString* more = [[NSMutableAttributedString alloc]
+      initWithString:@"Learn more about your data on NotArc here."
+          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:12], NSForegroundColorAttributeName : NSColor.secondaryLabelColor}];
+  [more addAttributes:@{NSLinkAttributeName : [NSURL URLWithString:@"https://github.com/Donnadieu/notarc#readme"],
+                        NSUnderlineStyleAttributeName : @(NSUnderlineStyleSingle)}
+                range:[more.string rangeOfString:@"here"]];
+  NSTextField* sub = [NSTextField labelWithAttributedString:more];
+  sub.allowsEditingTextAttributes = YES;
+  sub.selectable = YES;
+  sub.frame = NSMakeRect(45, 12, 440, 16);
+  [foot addSubview:sub];
+  NSButton* dismiss = [NSButton buttonWithTitle:@"Dismiss" target:self action:@selector(toggleCommandInfo:)];
+  NSButton* settings = [NSButton buttonWithTitle:@"Search Settings…" target:self action:@selector(openSearchSettings:)];
+  for (NSButton* b in @[ dismiss, settings ]) {
+    b.controlSize = NSControlSizeLarge;
+    [b sizeToFit];
+    b.autoresizingMask = NSViewMinXMargin;
+    [foot addSubview:b];
+  }
+  dismiss.frame = NSMakeRect(640 - 10 - NSWidth(dismiss.frame), round((kCommandInfoFooterHeight - NSHeight(dismiss.frame)) / 2),
+                             NSWidth(dismiss.frame), NSHeight(dismiss.frame));
+  settings.frame = NSMakeRect(NSMinX(dismiss.frame) - 8 - NSWidth(settings.frame), NSMinY(dismiss.frame), NSWidth(settings.frame),
+                              NSHeight(settings.frame));
+  return foot;
+}
+
+- (void)toggleCommandInfo:(id)sender {
+  _commandInfoFooter.hidden = !_commandInfoFooter.hidden;
+  [self refreshSuggestions];
+  [_commandBar makeFirstResponder:_commandField];
+}
+
+- (void)openSearchSettings:(id)sender {
+  [self hideCommandBar];
+  [[SettingsWindowController shared] selectPane:@"general"];
+  [[SettingsWindowController shared] showWindow:nil];
 }
 
 - (void)controlTextDidEndEditing:(NSNotification*)note {
