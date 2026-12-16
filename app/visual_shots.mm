@@ -535,6 +535,22 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       if (c.shownItem) [c runJS:arg inItem:c.shownItem];
     } else if ([cmd isEqual:@"status"]) {  // status <url>: the status bubble, as pointing at a link to <url> shows it
       [c browser:c.shownBrowserIdForTest statusText:arg ?: @""];
+    } else if ([cmd isEqual:@"dblclick-space"]) {  // double-click empty sidebar space under the rows (a new tab)
+      NSPoint p = [c emptySidebarSpacePointForTest];
+      NSView* hit = [c.window.contentView.superview hitTest:p];
+      for (NSInteger n = 1; n <= 2 && hit; ++n) {
+        NSEvent* (^ev)(NSEventType) = ^NSEvent*(NSEventType t) {
+          return [NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:c.window.windowNumber context:nil eventNumber:0 clickCount:n
+                                    pressure:t == NSEventTypeLeftMouseDown ? 1 : 0];
+        };
+        [NSApp postEvent:ev(NSEventTypeLeftMouseUp) atStart:NO];
+        [hit mouseDown:ev(NSEventTypeLeftMouseDown)];
+        while ([NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]) {
+        }
+      }
+      SEL relayout = NSSelectorFromString(@"refreshSuggestions");  // as cmdbar: lay the panel out once it's up
+      if ([c respondsToSelector:relayout]) ((void (*)(id, SEL))[c methodForSelector:relayout])(c, relayout);
     } else if ([cmd isEqual:@"poll-media"]) {
       [c pollMediaNow];
     } else if ([cmd isEqual:@"load"]) {

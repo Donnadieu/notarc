@@ -251,11 +251,19 @@ static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(voi
   BOOL unset = [topAction(@"", 2) isEqual:@"zoom"];
   BOOL single = [topAction(@"Maximize", 1) isEqual:@"-"];
   [MainWindowController setTitleBarDoubleClickActionForTest:nil];
+  // Empty space under the rows: in a Space of its own with one tab (after the other checks the sidebar can be full).
+  ArcSpace* home = [w currentSpace];
+  ArcSpace* scratch = [w createSpaceNamed:@"SelfTest Double-click"];
+  [w selectSpaceAtIndex:[w.spaces indexOfObject:scratch]];
+  [w openInNewTab:@"https://dblclick.example/space"];
+  After(1, ^{
   NSPoint space = [w emptySidebarSpacePointForTest];
   [w hideCommandBar];
   NSString* hitSpace = NSEqualPoints(space, NSZeroPoint) ? @"no-space" : ClickInWindow(win, space, 2);
   BOOL emptyNewTab = [w commandBarOpenForNewTabForTest];
   [w hideCommandBar];
+  [w selectSpaceAtIndex:[w.spaces indexOfObject:home]];
+  [w deleteSpace:scratch];
   After(0.5, ^{
     NSRect row = [w sidebarRowFrameForTest:w.shownItem];
     NSPoint rp = NSMakePoint(NSMidX(row), NSMidY(row));
@@ -270,6 +278,7 @@ static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(voi
     std::fflush(stdout);
     BrowserClient::SetTestResponse("https://dblclick.example/", "");
     done();
+  });
   });
   });
 }
