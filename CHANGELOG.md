@@ -6,6 +6,11 @@ or later. From 0.5.0 on, NotArc updates itself.
 ## Unreleased
 - Renaming a Space looks as in Arc: the title row fills with a rounded tint, the caret sits at the start of the name,
   and "Done" sits at the right; the delete confirmation quotes the name ("Delete your “Work” Space?").
+- The sidebar's right-click menus are Arc's: a tab's (Copy Link, Share, Change Icon…, Rename…, Mute, Add or Open in
+  Split View, Duplicate, Move to, Archive Tab / Tabs Below, or Edit Pinned Page and Remove Pin when pinned), a folder's
+  (Share Folder…, New Nested Folder…, Turn "<folder>" into Space, Change Icon…, Rename…, Duplicate, Move to, Delete) and
+  several tabs' (Copy Links, Share N Items…, Open in Split View, New Folder with N Items, Archive Tabs...), with no icons.
+  Change Icon… puts an emoji on a tab or folder. NotArc's extras show while Option is held.
 - The sidebar's + menu is Arc's: New Space, New Folder | New Easel, New Note | New Split, New Tab, with Arc's keys, in
   Arc's panel with a tail at the + (which turns into an x), New Tab selected as it opens, arrows and Return to choose.
   Option still turns New Folder into New Live Folder. New Boost, New Profile and Split View Below stay in the menu bar.

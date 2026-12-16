@@ -23,6 +23,7 @@ static NSDictionary* EncodeItem(ArcItem* item) {
   if (item.url.length) d[@"url"] = item.url;
   if (item.pinnedURL.length) d[@"pinnedURL"] = item.pinnedURL;
   if (item.hideUnreadBadge) d[@"hideUnread"] = @YES;
+  if (item.iconEmoji.length) d[@"icon"] = item.iconEmoji;
   if (item.renamed) d[@"renamed"] = @YES;
   if (item.liveUnread) d[@"liveUnread"] = @YES;
   if (item.browserId) d[@"open"] = @YES;
@@ -61,6 +62,7 @@ static ArcItem* DecodeItem(NSDictionary* d, int depth) {
   item.wasOpen = [d[@"open"] boolValue];
   item.isFolder = [d[@"folder"] boolValue];
   item.hideUnreadBadge = [d[@"hideUnread"] boolValue];
+  if ([d[@"icon"] isKindOfClass:NSString.class]) item.iconEmoji = d[@"icon"];
   item.renamed = [d[@"renamed"] boolValue];
   item.liveUnread = [d[@"liveUnread"] boolValue];
   item.isSplit = [d[@"split"] boolValue];

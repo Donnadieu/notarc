@@ -704,6 +704,8 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)handleLinkCommand:(int)command url:(NSString*)url fromBrowser:(int)browserId;
 - (NSMenu*)sidebarMenuForItem:(ArcItem*)item;
 - (void)renameItem:(ArcItem*)item to:(NSString*)title;
+- (void)setIcon:(NSString*)emoji forItem:(ArcItem*)item;  // Change Icon…: an emoji for a tab or folder, nil for none
+- (NSMenu*)sidebarMenuForItems:(NSArray<ArcItem*>*)items;  // several rows selected
 - (ArcItem*)duplicateItem:(ArcItem*)item;  // tabs and folders (folders copy their whole contents)
 - (IBAction)copyCleanLink:(id)sender;      // current page's URL without tracking parameters
 // mode: 0 = other tabs, 1 = tabs above, 2 = tabs below (Today only). Returns how many were archived.

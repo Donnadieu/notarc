@@ -10,6 +10,7 @@
 @property(nonatomic) BOOL renamed;  // `title` is the user's own name (or a tidied one, #18): it wins over liveTitle
 // Arc's "Show Unread Badge" (Favorites, on by default): turned off per tab.
 @property(nonatomic) BOOL hideUnreadBadge;
+@property(nonatomic, copy) NSString* iconEmoji;  // Change Icon…: drawn instead of the favicon or folder
 @property(nonatomic, copy) NSString* url;        // nil for folders and section roots; current page
 // Pinned tabs and Favorites: the URL the tab returns to when closed or reset (Arc's saved URL).
 @property(nonatomic, copy) NSString* pinnedURL;
