@@ -2646,12 +2646,15 @@ void RunTabsParityChecks(MainWindowController *w, void (^done)(void)) {
 // The parity part runs as two halves side by side (scripts/selftest.sh), each
 // stopped at 120 s on CI. With every tab check at the end of the first half it
 // took 118 s on CI and the second 103 s (Dec 16 2026), so the checks from
-// "spaceslide" on run at the end of the third part (parity3, menus and keys),
-// the lightest.
+// "spaceslide" on ran at the end of the third part (parity3, menus and keys),
+// the lightest. Then #258 added five more tab checks to the first part: on
+// main's run 49838591892 parity1 ended at 119.6 s, a breath from its 120 s stop,
+// with parity2 at 93 s and parity3 at 82 s. So the checks from "splitpreview" on
+// (about 15 s) run in the third part now.
 static size_t TabsHalfway() {
   size_t n = sizeof(kTabsChecks) / sizeof(kTabsChecks[0]);
   for (size_t i = 0; i < n; ++i)
-    if (!strcmp(kTabsChecks[i].name, "spaceslide"))
+    if (!strcmp(kTabsChecks[i].name, "splitpreview"))
       return i;
   return n;
 }
