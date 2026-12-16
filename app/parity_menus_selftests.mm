@@ -458,13 +458,27 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
   BOOL listed = all.count == 4;
   for (NSMenuItem* it in all) listed = listed && MenuItemAtPath(mm, ShortcutPath(it)) == it && !it.keyEquivalent.length;
   if (!listed) {
-    std::printf("SELFTEST-KEYASSIGN listed=0 duplicate=0 rename=0 reset=0 cookies=0\n");
+    std::printf("SELFTEST-KEYASSIGN listed=0 saved=0 duplicate=0 rename=0 reset=0 cookies=0\n");
     std::fflush(stdout);
     return done();
   }
   NSEventModifierFlags m = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
   NSArray<NSString*>* keys = @[ @"7", @"8", @"9", @"0" ];
   for (NSUInteger i = 0; i < all.count; ++i) SetShortcut(mm, ShortcutPath(all[i]), keys[i], m);
+  // saved: a copy of the menu bar with these items keyless again, as a relaunch builds it, gets the keys back from
+  // the saved settings (main.mm applies them the same way at launch).
+  NSMenu* fresh = [mm copy];
+  for (NSMenuItem* it in all) {
+    NSMenuItem* again = MenuItemAtPath(fresh, ShortcutPath(it));
+    again.keyEquivalent = @"";
+    again.keyEquivalentModifierMask = 0;
+  }
+  ApplyShortcutOverrides(fresh);
+  BOOL saved = YES;
+  for (NSUInteger i = 0; i < all.count; ++i) {
+    NSMenuItem* again = MenuItemAtPath(fresh, ShortcutPath(all[i]));
+    saved = saved && again && [again.keyEquivalent isEqualToString:keys[i]] && (again.keyEquivalentModifierMask & m) == m;
+  }
   [w openInNewTab:@"https://example.com/keyassign-home"];
   ArcItem* t = [w shownItem];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -495,9 +509,9 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
             [w selfTestCountCookiesNamed:@"ka_site" done:^(NSUInteger site) {
               [w selfTestCountCookiesNamed:@"ka_other" done:^(NSUInteger other) {
                 BOOL cookies = k4 == clr && site == 0 && other == 1;
-                std::printf("SELFTEST-KEYASSIGN listed=%d duplicate=%d rename=%d reset=%d cookies=%d\n", listed, duplicate,
-                            rename, reset, cookies);
-                if (!duplicate || !rename || !reset || !cookies)
+                std::printf("SELFTEST-KEYASSIGN listed=%d saved=%d duplicate=%d rename=%d reset=%d cookies=%d\n", listed,
+                            saved, duplicate, rename, reset, cookies);
+                if (!saved || !duplicate || !rename || !reset || !cookies)
                   std::printf("SELFTEST-KEYASSIGN-DEBUG k1=%s k2=%s k3=%s k4=%s fr=%s away=%d url=%s pin=%s site=%lu other=%lu\n",
                               k1.title.UTF8String, k2.title.UTF8String, k3.title.UTF8String, k4.title.UTF8String,
                               NSStringFromClass(fr.class).UTF8String, away, t.url.UTF8String, t.pinnedURL.UTF8String,
@@ -521,8 +535,85 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// The find bar's panel over w (Arc's floating bar at the page card's top right), its field and its "N of M" label.
+static NSPanel* MenusFindBar(MainWindowController* w, NSSearchField** field, NSTextField** label) {
+  for (NSWindow* c in w.window.childWindows) {
+    if (![c isKindOfClass:NSPanel.class]) continue;
+    NSSearchField* f = nil;
+    NSTextField* l = nil;
+    for (NSView* v in c.contentView.subviews) {
+      if ([v isKindOfClass:NSSearchField.class]) f = (NSSearchField*)v;
+      else if ([v isKindOfClass:NSTextField.class] && !((NSTextField*)v).editable) l = (NSTextField*)v;
+    }
+    if (f && [f.placeholderString isEqualToString:@"Find in page"]) {
+      if (field) *field = f;
+      if (label) *label = l;
+      return (NSPanel*)c;
+    }
+  }
+  return nil;
+}
+
+// Presses keys[i..] one at a time, each time waiting for the find label to change, and collects what it reads.
+static void FindSteps(MainWindowController* w, NSTextField* label, NSArray<NSString*>* keys, NSUInteger i,
+                      NSMutableArray<NSString*>* seen, void (^then)(void)) {
+  if (i == keys.count) return then();
+  NSString* before = label.stringValue ?: @"";
+  Press(w, keys[i]);
+  MenusWaitUntil(^{ return (BOOL)(![label.stringValue isEqualToString:before]); }, 30, ^{
+    [seen addObject:label.stringValue ?: @"(nil)"];
+    FindSteps(w, label, keys, i + 1, seen, then);
+  });
+}
+
+// SELFTEST-FINDKEYS: find in page by Arc's keys. open: Cmd+F opens the bar; count: three matches read "1 of 3";
+// next: Cmd+G steps to "2 of 3", "3 of 3", then wraps to "1 of 3"; previous: Shift+Cmd+G steps back to "3 of 3";
+// none: a word that isn't there reads "No matches"; escape: Esc in the field closes the bar; noCmdE: Use Selection
+// to Find has no key, as in Arc (Cmd+E isn't Arc's).
+static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://find.example/",
+      "<html><head><title>find</title></head><body><p>apple pie</p><p>an apple</p><p>apple tree</p></body></html>");
+  [w openInNewTab:@"https://find.example/page"];
+  ArcItem* t = [w shownItem];
+  MenusPollTitle(t, @"find", 16, ^(NSString*) {
+    NSMenuItem* kf = Press(w, @"⌘F");
+    NSSearchField* field = nil;
+    NSTextField* label = nil;
+    NSPanel* bar = MenusFindBar(w, &field, &label);
+    BOOL open = kf && bar.isVisible && field && label;
+    field.stringValue = @"apple";
+    label.stringValue = @"";
+    NSMutableArray<NSString*>* seen = [NSMutableArray array];
+    FindSteps(w, label, @[ @"⌘G", @"⌘G", @"⌘G", @"⌘G", @"⇧⌘G" ], 0, seen, ^{
+      NSArray* want = @[ @"1 of 3", @"2 of 3", @"3 of 3", @"1 of 3", @"3 of 3" ];
+      BOOL count = seen.count > 0 && [seen[0] isEqual:want[0]];
+      BOOL next = seen.count >= 4 && [[seen subarrayWithRange:NSMakeRange(1, 3)] isEqual:[want subarrayWithRange:NSMakeRange(1, 3)]];
+      BOOL previous = seen.count >= 5 && [seen[4] isEqual:want[4]];
+      field.stringValue = @"zebra";
+      Press(w, @"⌘G");
+      MenusWaitUntil(^{ return (BOOL)[label.stringValue isEqualToString:@"No matches"]; }, 30, ^{
+        BOOL none = [label.stringValue isEqualToString:@"No matches"];
+        NSTextView* editor = (NSTextView*)[bar fieldEditor:YES forObject:field];
+        [(id<NSControlTextEditingDelegate>)w control:field textView:editor doCommandBySelector:@selector(cancelOperation:)];
+        BOOL escape = !bar.isVisible && !MenusFindBar(w, nil, nil);
+        NSMenuItem* use = MenusItemWithAction(NSApp.mainMenu, NSSelectorFromString(@"useSelectionToFind:"));
+        BOOL noCmdE = use && use.keyEquivalent.length == 0 && !MenusFirstWithKeys(NSApp.mainMenu, @"⌘E");
+        std::printf("SELFTEST-FINDKEYS open=%d count=%d next=%d previous=%d none=%d escape=%d noCmdE=%d\n", open, count,
+                    next, previous, none, escape, noCmdE);
+        if (!open || !count || !next || !previous || !none || !escape)
+          std::printf("SELFTEST-FINDKEYS-DEBUG seen=%s label=%s\n", [seen componentsJoinedByString:@","].UTF8String,
+                      label.stringValue.UTF8String);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://find.example/", "");
+        [w archiveItems:@[ t ]];
+        done();
+      });
+    });
+  });
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, done); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, done); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -533,6 +624,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"navkeys"]) run = RunNavKeysCheck;
   if ([only isEqualToString:@"tabkeys"]) run = RunTabKeysCheck;
   if ([only isEqualToString:@"keyassign"]) run = RunKeyAssignCheck;
+  if ([only isEqualToString:@"findkeys"]) run = RunFindKeysCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
