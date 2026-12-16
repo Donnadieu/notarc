@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Spaces > Manage Spaces…, as in Arc's Space Manager: every Space side by side over the window with its Pinned and
+  Today tabs and folders. Drag a Space's handle to reorder Spaces, drag a tab or folder into another Space or another
+  place, click a Space's name to go there. Every one of Arc's 123 menu commands is now built. New check: SPACEMANAGER.
 - Help > Restore Data, as in Arc: NotArc keeps a dated copy of the sidebar each day (the newest 20, like Arc's
   StorableSidebar copies) and lists them with their Spaces and tabs. Restore puts the chosen one back at a relaunch;
   the sidebar it replaces is kept as a copy. 122 of Arc's 123 menu commands. New check: RESTOREDATA.

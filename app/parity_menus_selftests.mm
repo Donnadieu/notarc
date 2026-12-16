@@ -5,9 +5,11 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/arc_import.h"
 #import "app/restore_data.h"
 #import "app/sidebar_store.h"
 #import "app/shortcuts.h"
+#import "app/space_manager.h"
 
 // Self-tests for the Arc parity of menus, shortcuts, context menus, Settings, Find and New Tab (checklist sections
 // 14-19). One at a time: NOTARC_SELFTEST_ONLY=exitcmd (and the others below); NOTARC_SELFTEST_ONLY=parity runs them
@@ -26,6 +28,28 @@ static void MenusWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     MenusWaitUntil(cond, tries - 1, then);
   });
+}
+
+// NOTARC_SHOTS=<folder>: a check saves a picture of what it drew there (for the parity screenshots).
+static void MenusShot(NSView* v, NSString* name) {
+  const char* dir = getenv("NOTARC_SHOTS");
+  if (!dir || !v) return;
+  [v.window displayIfNeeded];
+  NSBitmapImageRep* page = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+  [v cacheDisplayInRect:v.bounds toBitmapImageRep:page];
+  // The window's own background under it (a view's picture leaves it out).
+  NSBitmapImageRep* rep = [page copy];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [(v.window.backgroundColor ?: NSColor.windowBackgroundColor) setFill];
+    NSRectFill(NSMakeRect(0, 0, rep.pixelsWide, rep.pixelsHigh));
+  }];
+  [page drawInRect:NSMakeRect(0, 0, rep.pixelsWide, rep.pixelsHigh) fromRect:NSZeroRect
+         operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  [NSGraphicsContext restoreGraphicsState];
+  NSString* path = [[NSString stringWithUTF8String:dir] stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
 static BOOL Enabled(id target, NSMenuItem* it) {
@@ -140,6 +164,7 @@ static void RunRestoreDataCheck(MainWindowController* w, void (^done)(void)) {
   [rd selectRow:(NSInteger)rd.rows.count - 1];
   BOOL offBroken = !rd.restoreButton.enabled;
   [rd selectRow:0];
+  MenusShot(rd.window.contentView, @"restore-data");
   BOOL window = shown && offAtFirst && offBroken && rd.restoreButton.enabled;
   [rd restoreWithoutAsking];
   BOOL restore = w.relaunchRequestsForTest == relaunches + 1 && !rd.window.isVisible;
@@ -169,14 +194,95 @@ static void RunRestoreDataCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// SELFTEST-SPACEMANAGER: View > Spaces > Manage Spaces…, as in Arc (toggleSpaceManager:): every Space side by side
+// over the window. item: the item is there and reaches a handler; shown: choosing it puts the manager over the window
+// with one column per Space, in order, each with its Pinned and Today items; reorder: a Space's handle dropped one
+// column on moves the Space there (the Space list follows); move: a tab dropped into another Space's Pinned moves it
+// there (gone from the first, at the place it was dropped); same: a drop inside its own Space reorders it; choose: a
+// click on a Space's name goes there and closes the manager; toggle: the item again (and Esc) closes it.
+static void RunSpaceManagerCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"View/Spaces/Manage Spaces…");
+  if (!it) it = MenuItemAtPath(NSApp.mainMenu, @"Spaces/Manage Spaces…");
+  BOOL item = it && it.action == NSSelectorFromString(@"toggleSpaceManager:") && Enabled(w, it);
+  ArcSpace* start = [w currentSpace];
+  NSArray<ArcSpace*>* before = [w.spaces copy];
+  // Two Spaces with tabs, made for the test.
+  ArcSpace* a = [w createSpaceNamed:@"Mgr A"];
+  ArcSpace* b = [w createSpaceNamed:@"Mgr B"];
+  ArcItem* t1 = [ArcItem new];
+  t1.itemID = NSUUID.UUID.UUIDString;
+  t1.title = @"One";
+  t1.url = @"https://one.example/";
+  t1.children = [NSMutableArray array];
+  ArcItem* t2 = [ArcItem new];
+  t2.itemID = NSUUID.UUID.UUIDString;
+  t2.title = @"Two";
+  t2.url = @"https://two.example/";
+  t2.children = [NSMutableArray array];
+  [a.pinned.children addObject:t1];
+  [a.pinned.children addObject:t2];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  SpaceManagerView* m = w.spaceManager;
+  NSUInteger ia = [w.spaces indexOfObject:a], ib = [w.spaces indexOfObject:b];
+  BOOL shown = m && m.superview == w.window.contentView && m.columnCount == w.spaces.count &&
+               [m.columnTitles[ia] isEqual:@"Mgr A"] && [m rowsOfColumn:ia pinned:YES].count == 2 &&
+               [m rowsOfColumn:ib pinned:YES].count == 0;
+  // Reorder: A one column on (to where B is).
+  [m moveColumn:ia to:ib];
+  BOOL reorder = [w.spaces indexOfObject:a] == ib && [w.spaces indexOfObject:b] == ia && [m.columnTitles[ib] isEqual:@"Mgr A"];
+  ia = [w.spaces indexOfObject:a];
+  ib = [w.spaces indexOfObject:b];
+  // Move a tab into B's Pinned.
+  MenusShot(w.window.contentView, @"space-manager");
+  BOOL moved = [m dropItem:t2 onColumn:ib pinned:YES index:0];
+  BOOL move = moved && ![a.pinned.children containsObject:t2] && b.pinned.children.firstObject == t2 &&
+              [m rowsOfColumn:ib pinned:YES].count == 1;
+  // Within B: a second tab, then drop the first under it.
+  ArcItem* t3 = [ArcItem new];
+  t3.itemID = NSUUID.UUID.UUIDString;
+  t3.title = @"Three";
+  t3.url = @"https://three.example/";
+  t3.children = [NSMutableArray array];
+  [b.pinned.children addObject:t3];
+  [m reload];
+  BOOL same = [m dropItem:t2 onColumn:ib pinned:YES index:2] && b.pinned.children.lastObject == t2 &&
+              b.pinned.children.firstObject == t3;
+  // Today: drop into B's Today.
+  BOOL today = [m dropItem:t1 onColumn:ib pinned:NO index:0] && b.unpinned.children.firstObject == t1;
+  [w switchToSpace:a];
+  BOOL stillShown = w.spaceManager == m;
+  [m chooseColumn:[w.spaces indexOfObject:b]];
+  BOOL choose = m && [w currentSpace] == b && !w.spaceManager;
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  BOOL reopened = w.spaceManager != nil;
+  [w.spaceManager cancelOperation:nil];
+  BOOL toggle = reopened && !w.spaceManager;
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  toggle = toggle && !w.spaceManager;
+  std::printf("SELFTEST-SPACEMANAGER item=%d shown=%d reorder=%d move=%d same=%d today=%d choose=%d toggle=%d\n", item,
+              shown, reorder, move, same, today, choose, toggle);
+  if (!shown || !choose)
+    std::printf("SELFTEST-SPACEMANAGER-DEBUG m=%d cols=%lu spaces=%lu stillShown=%d\n", m != nil,
+                (unsigned long)m.columnCount, (unsigned long)w.spaces.count, stillShown);
+  std::fflush(stdout);
+  [w.spaceManager dismiss];
+  [w switchToSpace:start];
+  [w deleteSpace:a];
+  [w deleteSpace:b];
+  (void)before;
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, done); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, done); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
   void (*run)(MainWindowController*, void (^)(void)) = nullptr;
   if ([only isEqualToString:@"exitcmd"]) run = RunExitCommandCheck;
   if ([only isEqualToString:@"restoredata"]) run = RunRestoreDataCheck;
+  if ([only isEqualToString:@"spacemanager"]) run = RunSpaceManagerCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

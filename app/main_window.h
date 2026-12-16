@@ -12,6 +12,7 @@ NSString* CleanLinkURL(NSString* url);
 
 NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a page title (V3)
 @class Boost;
+@class SpaceManagerView;
 @class LinkRouting;
 @class FaviconColors;
 @class BoostColorWheel;
@@ -705,6 +706,11 @@ NSPasteboard* SelfTestPasteboard(void);
 // mode: 0 = other tabs, 1 = tabs above, 2 = tabs below (Today only). Returns how many were archived.
 - (NSUInteger)archiveTodayTabsRelativeTo:(ArcItem*)item mode:(int)mode;
 - (BOOL)moveItem:(ArcItem*)item toSpace:(ArcSpace*)space pinned:(BOOL)pinned;
+// The Space Manager's drag: from any Space into any Space's Pinned or Today, at `index` (-1 = the end).
+- (BOOL)moveItem:(ArcItem*)item fromSpace:(ArcSpace*)from toSpace:(ArcSpace*)to pinned:(BOOL)pinned index:(NSInteger)index;
+- (NSImage*)iconImageForItem:(ArcItem*)item;  // the site's icon, or a globe
+- (IBAction)toggleSpaceManager:(id)sender;    // View > Spaces > Manage Spaces… (Arc's Space Manager)
+- (SpaceManagerView*)spaceManager;            // nil while it's closed
 
 // Archive (Arc: auto-archive of Today tabs + Cmd+Shift+T style reopen).
 @property(nonatomic, copy) NSString* archivePath;

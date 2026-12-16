@@ -154,9 +154,9 @@ BOOL SidebarRestoreApplyPending(NSString* storePath) {
       @"NotArc keeps a copy of your Spaces, pinned tabs, folders and Favorites each day. Pick one to put back. "
       @"Your sidebar as it is now is kept as a backup too, and NotArc relaunches."];
   body.textColor = NSColor.secondaryLabelColor;
-  body.frame = NSMakeRect(20, 290, 480, 40);
+  body.frame = NSMakeRect(20, 276, 480, 54);
   [root addSubview:body];
-  NSScrollView* sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, 480, 222)];
+  NSScrollView* sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 60, 480, 206)];
   sv.hasVerticalScroller = YES;
   sv.borderType = NSBezelBorder;
   _table = [[NSTableView alloc] initWithFrame:sv.bounds];

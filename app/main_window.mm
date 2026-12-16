@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import "app/main_window.h"
+#import "app/space_manager.h"
 #import "app/arc_alert.h"
 #import "app/theme_picker.h"
 #import "app/floating_video.h"
@@ -12280,6 +12281,68 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     else [self layoutPanes];
   }
   return YES;
+}
+
+// The Space Manager's drag (Arc: SpaceManagementView): a tab or folder from any Space into any Space's Pinned or
+// Today, at a place in it. The open Space's sidebar follows; a tab leaving the open Space closes its page.
+- (BOOL)moveItem:(ArcItem*)item fromSpace:(ArcSpace*)from toSpace:(ArcSpace*)to pinned:(BOOL)pinned index:(NSInteger)index {
+  if (!item || !from || !to || item.isSection) return NO;
+  ArcItem* target = pinned ? to.pinned : to.unpinned;
+  if (!target || item == target || Contains(item, target)) return NO;
+  if (from == _space) {
+    ArcItem* parent = [self parentOfItem:item];
+    if (parent.isSplit) [self detachFromSplit:item keep:YES];
+  }
+  BOOL removed = NO;
+  NSInteger oldIndex = NSNotFound;
+  for (ArcItem* section in [self sectionsOfSpace:from]) {
+    if (section == target) oldIndex = [target.children indexOfObject:item];
+    removed = removed || RemoveItem(section, item);
+  }
+  if (!removed) return NO;
+  if (from != to) {
+    NSMutableArray<ArcItem*>* stack = [NSMutableArray arrayWithObject:item];
+    while (stack.count) {
+      ArcItem* t = stack.lastObject;
+      [stack removeLastObject];
+      if (t == _shown) _shown = nil;
+      [self unloadItem:t];
+      [stack addObjectsFromArray:t.children];
+    }
+  }
+  if (oldIndex != NSNotFound && index > oldIndex) index--;
+  if (index < 0 || index > (NSInteger)target.children.count) index = target.children.count;
+  [target.children insertObject:item atIndex:index];
+  if (from == _space || to == _space) {
+    [_outline reloadData];
+    for (ArcItem* section in [self sectionsOfSpace:_space]) [_outline expandItem:section];
+  }
+  [self scheduleSave];
+  if (from == _space && !_shown) {
+    ArcItem* first = _space.allTabs.firstObject;
+    if (first) [self showItem:first];
+    else [self layoutPanes];
+  }
+  return YES;
+}
+
+// View > Spaces > Manage Spaces… (Arc: toggleSpaceManager:).
+- (IBAction)toggleSpaceManager:(id)sender {
+  SpaceManagerView* m = [self spaceManager];
+  if (m) {
+    [m dismiss];
+    return;
+  }
+  m = [[SpaceManagerView alloc] initWithWindow:self];
+  m.frame = self.window.contentView.bounds;
+  m.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self.window.contentView addSubview:m positioned:NSWindowAbove relativeTo:nil];
+  [self.window makeFirstResponder:m];
+}
+- (SpaceManagerView*)spaceManager {
+  for (NSView* v in self.window.contentView.subviews)
+    if ([v isKindOfClass:SpaceManagerView.class]) return (SpaceManagerView*)v;
+  return nil;
 }
 
 #pragma mark Command bar and tab actions

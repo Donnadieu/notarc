@@ -244,7 +244,7 @@ Previous Space | previousSpace: | ⌥⌘←
 +selectSpaceFromMenu:#7
 +selectSpaceFromMenu:#8
 ---
-!Manage Spaces…
+Manage Spaces… | toggleSpaceManager:
 # Tabs
 New Tab… | newTab: | ⌘T
 Pin/Unpin Tab | togglePin: | ⌘D
