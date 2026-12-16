@@ -93,6 +93,20 @@ static BOOL IsMark(NSString* v, NSString* size) {
   return p.count == 3 && [p[0] isEqualToString:size] && [p[1] intValue] > 20 && [p[2] intValue] == 0;
 }
 
+// Opens a logo page in `item` and reads its pixels; on a slow CI Mac the read can run before the image page is up
+// (it came back empty), so it loads and reads again, `tries` times in all.
+static void ReadLogo(MainWindowController* w, ArcItem* item, NSString* url, NSString* prefix, int tries,
+                     void (^got)(NSString*)) {
+  LoadAndWait(w, item, url, ^{
+    RunPageJS(w, item, prefix, kLogoJS, ^(NSString* v) {
+      if (v.length && ![v isEqualToString:@"err"]) return got(v);
+      if (tries <= 1) return got(v);
+      [w loadURL:@"about:blank" inItem:item];
+      After(0.3, ^{ ReadLogo(w, item, url, prefix, tries - 1, got); });
+    });
+  });
+}
+
 // SELFTEST-HISTORYARC: the History page reads and behaves as Arc's does.
 //   label: the page's own menu names the app ("$AppName$ history" in Arc's strings, "Arc history"; here "NotArc
 //   history"; stock Chromium said "Chromium history"). listed: pages just visited are on it. search: the page's search
@@ -226,17 +240,13 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                                             [w currentSpace].unpinned.children.count == tabs);
                             if (![r[@"click"] boolValue]) debug([NSString stringWithFormat:@"click at=%@ shown=%@", t6, [w currentURL]]);
                             // 7. The logo, each size opened as its own page so the page can read its pixels.
-                            LoadAndWait(w, x, @"chrome://theme/current-channel-logo@1x", ^{
-                              RunPageJS(w, x, @"g1", kLogoJS, ^(NSString* g1) {
-                                LoadAndWait(w, x, @"chrome://theme/current-channel-logo@2x", ^{
-                                  RunPageJS(w, x, @"g2", kLogoJS, ^(NSString* g2) {
-                                    r[@"mark"] = @(IsMark(g1, @"32x32"));
-                                    r[@"mark2x"] = @(IsMark(g2, @"64x64"));
-                                    if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
-                                      debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
-                                    finish();
-                                  });
-                                });
+                            ReadLogo(w, x, @"chrome://theme/current-channel-logo@1x", @"g1", 2, ^(NSString* g1) {
+                              ReadLogo(w, x, @"chrome://theme/current-channel-logo@2x", @"g2", 2, ^(NSString* g2) {
+                                r[@"mark"] = @(IsMark(g1, @"32x32"));
+                                r[@"mark2x"] = @(IsMark(g2, @"64x64"));
+                                if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
+                                  debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
+                                finish();
                               });
                             });
                           });
