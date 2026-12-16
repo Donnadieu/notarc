@@ -17,8 +17,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   Little window, and both Little window settings on by default, as in Arc).
 - NotArc's Dock menu is Arc's: New Window, New Incognito Window, and while Little windows are open, Show Little Windows
   and Close Little Windows (closing archives their pages). Check: LITTLEDOCK.
-- The tab checks are split across the parity parts (the newest from SPACESLIDE on run after the menus, in the third), so none
-  nears its 120 s stop on CI.
+- Tests: the Arc parity part runs as four runs, two side by side on each of two CI Macs (was three on one Mac, which went
+  past their 120 s stop on a slow CI Mac): older page and menu checks, History and command bar, menus and split view,
+  tabs and Spaces.
 - The Space title row behaves as Arc's: at rest only the name; on hover the row tints, a chevron fades in at its start,
   the name slides right and "…" shows. The chevron (and Arc's hidden View > Expand / Collapse Pinned Section) hides
   and shows the Space's pinned tabs, remembered per Space. Check: SPACEHEADER.

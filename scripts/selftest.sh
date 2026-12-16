@@ -32,9 +32,19 @@ for p in $(seq 1 "$PASSES"); do
   STAMP=$(date +%H%M%S)
   START=$(date +%s)
   PIDS=(); LOGS=()
-  HALVES=$(seq 1 "$SHARDS"); [ -n "${NOTARC_SELFTEST_HALF:-}" ] && HALVES="$NOTARC_SELFTEST_HALF"
-  # NOTARC_SELFTEST_HALF=parity (CI's third job): only the Arc parity part, below.
-  [ "${NOTARC_SELFTEST_HALF:-}" = "parity" ] && HALVES=""
+  # NOTARC_SELFTEST_HALF lists the parts to run: numbers for parts 1 to 4, parity1 to parity4 for the Arc parity
+  # runs below (CI's parity jobs), "parity" for all four. Unset: everything.
+  HALVES=$(seq 1 "$SHARDS"); PARITY="parity1 parity2 parity3 parity4"
+  if [ -n "${NOTARC_SELFTEST_HALF:-}" ]; then
+    HALVES=""; PARITY=""
+    for w in $NOTARC_SELFTEST_HALF; do
+      case "$w" in
+        parity) PARITY="parity1 parity2 parity3 parity4" ;;
+        parity*) PARITY="$PARITY $w" ;;
+        *) HALVES="$HALVES $w" ;;
+      esac
+    done
+  fi
   for s in $HALVES; do
     HOME_DIR="$WORK/p$p-s$s"
     python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
@@ -48,13 +58,14 @@ for p in $(seq 1 "$PASSES"); do
        print; printf T "%6.1f %s", time - $t, $_' > "$LOG" &
     PIDS+=($!); LOGS+=("$LOG")
   done
-  # The Arc parity part (app/parity_selftests.mm), with Chrome-style pages on, beside the others. On CI it has its own
-  # job (NOTARC_SELFTEST_HALF=parity): beside parts 1-2 or 3-4 on a 3-core CI Mac it pushed that job past 3 minutes
-  # (Dec 15 2026), and four runs at once in one job made timed checks fail (Dec 16 2026).
-  if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "$NOTARC_SELFTEST_HALF" = "parity" ]; then
-    # Three runs side by side, about a third each (app/parity_selftests.mm): as one, then as two, they reached the 120 s
+  # The Arc parity part (app/parity_selftests.mm), with Chrome-style pages on, beside the others. On CI it has two jobs
+  # of its own, two runs each (NOTARC_SELFTEST_HALF="parity1 parity2" and "parity3 parity4"): beside parts 1-2 or 3-4
+  # on a 3-core CI Mac it pushed that job past 3 minutes (Dec 15 2026), four runs at once in one job made timed checks
+  # fail, and three side by side went past the 120 s stop on a slow CI Mac (Dec 16 2026).
+  if [ -n "$PARITY" ]; then
+    # Four runs, about a quarter each (app/parity_selftests.mm): as one, two, then three runs they reached the 120 s
     # stop on CI.
-    for half in parity1 parity2 parity3; do
+    for half in $PARITY; do
       HOME_DIR="$WORK/p$p-$half"
       python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
       mkdir -p "$HOME_DIR/tmp"
