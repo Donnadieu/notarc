@@ -667,6 +667,7 @@ static NSImage* SpaceDotImage(CGFloat diameter) {
 - (void)springLoadSpaceAtIndex:(NSUInteger)index;
 - (BOOL)dropDraggedItems:(id<NSDraggingInfo>)info onSpaceAtIndex:(NSUInteger)index;
 - (NSUInteger)currentSpaceIndex;
+- (void)moveSpaceFromIndex:(NSUInteger)from toIndex:(NSUInteger)to;  // a Space icon dragged along the switcher
 @end
 static const NSTimeInterval kSpaceSpringDelay = 0.5;
 
@@ -674,8 +675,47 @@ static const NSTimeInterval kSpaceSpringDelay = 0.5;
 @property(nonatomic, weak) id<SpaceDotsDropOwner> owner;
 @property(nonatomic, strong) NSTextField* dragTip;  // the hovered Space's name and key, during a drag (not a subview)
 @property(nonatomic) NSInteger hoverIndex;          // -1: none
+@property(nonatomic, weak) NSButton* reorderDot;     // the Space icon being dragged along the switcher (Arc)
+@property(nonatomic) CGFloat reorderX;               // where the pointer holds it
+@property(nonatomic) NSInteger reorderTarget;        // the slot it would land in
 - (void)layoutDots;
 - (NSInteger)dotIndexAt:(NSPoint)windowPoint;
+- (void)beginReorderOf:(NSButton*)dot;
+- (void)reorderMovedTo:(CGFloat)x;
+- (void)endReorder;
+@end
+
+// Arc: Space icons in the switcher can be dragged sideways to reorder the Spaces; the others slide to make room and
+// the icon lands in the open slot. A press without a drag is a click (switch to that Space).
+@interface SpaceDotButton : NSButton
+@end
+@implementation SpaceDotButton
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)mouseDown:(NSEvent*)e {
+  SpaceDotsView* bar = [self.superview isKindOfClass:SpaceDotsView.class] ? (SpaceDotsView*)self.superview : nil;
+  CGFloat startX = e.locationInWindow.x;
+  BOOL dragging = NO;
+  for (;;) {
+    NSEvent* n = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp
+                                    untilDate:[NSDate dateWithTimeIntervalSinceNow:5]
+                                       inMode:NSEventTrackingRunLoopMode
+                                      dequeue:YES];
+    if (!n) {
+      if (NSEvent.pressedMouseButtons & 1) continue;  // held still
+      break;
+    }
+    if (n.type == NSEventTypeLeftMouseUp) break;
+    if (!dragging && bar && bar.subviews.count > 1 && fabs(n.locationInWindow.x - startX) > 3) {
+      dragging = YES;
+      [bar beginReorderOf:self];
+    }
+    if (dragging) [bar reorderMovedTo:[bar convertPoint:n.locationInWindow fromView:nil].x];
+  }
+  if (dragging)
+    [bar endReorder];
+  else
+    [self sendAction:self.action to:self.target];
+}
 @end
 @implementation SpaceDotsView
 - (instancetype)initWithFrame:(NSRect)f {
@@ -759,23 +799,73 @@ static const NSTimeInterval kSpaceSpringDelay = 0.5;
   NSView* hit = [super hitTest:p];
   return hit == self ? nil : hit;
 }
+- (CGFloat)dotPitch {
+  NSUInteger n = self.subviews.count;
+  CGFloat W = NSWidth(self.bounds);
+  CGFloat pitch = kSpaceDotPitch * W / kSpaceDotSpan;
+  if (n > 1) pitch = MIN(pitch, MAX(0, W - 2 * kSpaceDotEdge) / (n - 1));
+  return pitch;
+}
+- (CGFloat)dotCenterX:(NSUInteger)i {
+  NSUInteger n = self.subviews.count;
+  CGFloat pitch = [self dotPitch];
+  return NSWidth(self.bounds) / 2 - pitch * (n - 1) / 2 + pitch * i;
+}
+- (void)beginReorderOf:(NSButton*)dot {
+  self.reorderDot = dot;
+  self.reorderTarget = dot.tag;
+  self.reorderX = NSMidX(dot.frame);
+  [self hideDragTip];
+}
+- (void)reorderMovedTo:(CGFloat)x {
+  NSUInteger n = self.subviews.count;
+  if (!self.reorderDot || !n) return;
+  CGFloat pitch = MAX(1, [self dotPitch]);
+  self.reorderX = MAX([self dotCenterX:0], MIN([self dotCenterX:n - 1], x));
+  NSInteger t = (NSInteger)lround((self.reorderX - [self dotCenterX:0]) / pitch);
+  self.reorderTarget = MAX(0, MIN((NSInteger)n - 1, t));
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+    ctx.duration = 0.15;
+    ctx.allowsImplicitAnimation = YES;
+    [self layoutDots];
+  }];
+}
+- (void)endReorder {
+  NSButton* dot = self.reorderDot;
+  NSInteger to = self.reorderTarget;
+  self.reorderDot = nil;
+  if (dot && to != dot.tag)
+    [self.owner moveSpaceFromIndex:(NSUInteger)dot.tag toIndex:(NSUInteger)to];  // rebuilds the icons
+  else
+    [self layoutDots];
+}
 - (void)layoutDots {
   NSArray<NSButton*>* dots = self.subviews;
   NSUInteger n = dots.count;
   if (!n) return;
-  CGFloat W = NSWidth(self.bounds), H = NSHeight(self.bounds);
-  CGFloat pitch = kSpaceDotPitch * W / kSpaceDotSpan;
-  if (n > 1) pitch = MIN(pitch, MAX(0, W - 2 * kSpaceDotEdge) / (n - 1));
+  CGFloat H = NSHeight(self.bounds);
+  CGFloat pitch = [self dotPitch];
   CGFloat scale = MAX(0.55, MIN(1, pitch / kSpaceDotPitch));
-  CGFloat slot = MAX(10, pitch), x0 = W / 2 - pitch * (n - 1) / 2;
+  CGFloat slot = MAX(10, pitch);
+  // Mid-reorder: the held icon follows the pointer; the rest fill the other slots in order.
+  NSMutableArray<NSButton*>* order = [dots mutableCopy];
+  if (self.reorderDot && [order containsObject:self.reorderDot]) {
+    [order removeObject:self.reorderDot];
+    [order insertObject:self.reorderDot atIndex:(NSUInteger)MIN(self.reorderTarget, (NSInteger)order.count)];
+  }
   for (NSUInteger i = 0; i < n; ++i) {
-    NSButton* b = dots[i];
+    NSButton* b = order[i];
     BOOL current = [b.identifier isEqualToString:@"current"];
     if (b.image)
       b.image = SpaceDotImage(round(kSpaceDotPoint * scale * 2) / 2);
     else
       b.font = [NSFont systemFontOfSize:round((current ? 15 : 13) * scale)];
-    b.frame = NSMakeRect(round(x0 + pitch * i - slot / 2), 0, round(slot), H);
+    CGFloat cx = b == self.reorderDot ? self.reorderX : [self dotCenterX:i];
+    NSRect f = NSMakeRect(round(cx - slot / 2), 0, round(slot), H);
+    if (b == self.reorderDot || !NSAnimationContext.currentContext.allowsImplicitAnimation)
+      b.frame = f;
+    else
+      b.animator.frame = f;
   }
 }
 @end
@@ -1472,6 +1562,27 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @end
 
 // Arc's Space title row: just the name; the "..." button appears on hover; right-click opens the Space menu.
+// The Space title while it's being renamed in place (Arc): Return or clicking away keeps the name, Escape puts the
+// old one back.
+@interface SpaceTitleEditor : NSObject <NSTextFieldDelegate>
+@property(nonatomic, copy) void (^finish)(NSString* name);  // nil: cancelled
+@property(nonatomic) BOOL cancelled;
+@end
+@implementation SpaceTitleEditor
+- (BOOL)control:(NSControl*)c textView:(NSTextView*)tv doCommandBySelector:(SEL)cmd {
+  if (cmd != @selector(cancelOperation:)) return NO;
+  self.cancelled = YES;
+  [c.window makeFirstResponder:nil];
+  return YES;
+}
+- (void)controlTextDidEndEditing:(NSNotification*)note {
+  NSTextField* f = note.object;
+  void (^done)(NSString*) = self.finish;
+  self.finish = nil;
+  if (done) done(self.cancelled ? nil : f.stringValue);
+}
+@end
+
 @interface SpaceHeaderView : NSView
 @property(nonatomic, weak) NSView* reveal;
 @property(nonatomic, copy) NSMenu* (^menuProvider)(void);
@@ -2493,6 +2604,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   BOOL _iconRefreshQueued;
   NSMutableDictionary<NSString*, NSString*>* _profileNames;  // profile folder -> name
   NSTextField* _spaceHeaderTitle;
+  SpaceTitleEditor* _spaceTitleEditor;  // while the Space is renamed in place
   NSString* _lastSpaceSlide;   // tests: "left" / "right" / "none"
   NSString* _lastSidebarMotion;  // tests (V66)
   NSUInteger _liftedDrags;
@@ -9781,12 +9893,12 @@ static ArcItem* NewSection(NSString* title) {
     BOOL current = sp == _space;
     NSButton* b;
     if (sp.iconEmoji.length) {
-      b = [NSButton buttonWithTitle:sp.iconEmoji target:self action:@selector(spaceIconClicked:)];
+      b = [SpaceDotButton buttonWithTitle:sp.iconEmoji target:self action:@selector(spaceIconClicked:)];
       b.alphaValue = current ? 1 : 0.55;
     } else {
       // Arc: filled 8 pt dots for every Space; the current one is brighter.
-      b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:sp.title]
-                             target:self action:@selector(spaceIconClicked:)];
+      b = [SpaceDotButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:sp.title]
+                                   target:self action:@selector(spaceIconClicked:)];
       b.contentTintColor = SpaceDotColor(current);
       b.imagePosition = NSImageOnly;
       b.imageScaling = NSImageScaleNone;  // SpaceDotsView sizes the symbol; the button is as wide as the dot's slot
@@ -9805,6 +9917,10 @@ static ArcItem* NewSection(NSString* title) {
 }
 - (void)spaceIconClicked:(NSButton*)sender { [self selectSpaceAtIndex:(NSUInteger)sender.tag]; }
 - (NSUInteger)currentSpaceIndex { return [_spaces indexOfObject:_space]; }
+- (void)moveSpaceFromIndex:(NSUInteger)from toIndex:(NSUInteger)to {
+  if (from >= _spaces.count || to >= _spaces.count || from == to) return;
+  [self moveSpace:_spaces[from] by:(NSInteger)to - (NSInteger)from];
+}
 - (BOOL)canDropOnSpaceIcon:(id<NSDraggingInfo>)info { return [self draggedItem:info] != nil; }
 - (void)springLoadSpaceAtIndex:(NSUInteger)index {
   if (index < _spaces.count && _spaces[index] != _space) [self selectSpaceAtIndex:index];
@@ -11344,9 +11460,48 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self updateNewSpaceCreateButton];
 }
 
+// Arc renames a Space in place: its title in the sidebar turns into a field with the name selected.
 - (IBAction)renameCurrentSpace:(id)sender {
-  NSString* name = [self askForSpaceName:@"Rename Space" initial:_space.title];
-  if (name.length) [self renameSpace:_space to:name];
+  if (_spaceTitleEditor) return;  // already editing
+  BOOL wasHidden = _spaceHeader.hidden;  // a hidden title shows while it's renamed
+  if (wasHidden) [self applySpaceHeader:YES];
+  _spaceHeader.alphaValue = 1;
+  ArcSpace* space = _space;
+  NSTextField* f = _spaceHeaderTitle;
+  _spaceTitleEditor = [SpaceTitleEditor new];
+  __weak MainWindowController* weakSelf = self;
+  _spaceTitleEditor.finish = ^(NSString* name) {
+    MainWindowController* me = weakSelf;
+    if (!me) return;
+    f.editable = f.selectable = NO;
+    f.delegate = nil;
+    me->_spaceTitleEditor = nil;
+    if (wasHidden) [me applySpaceHeader:SettingBool(kSettingShowSpaceHeader)];
+    NSString* trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (trimmed.length && ![trimmed isEqualToString:space.title])
+      [me renameSpace:space to:trimmed];
+    else
+      [me updateSpaceHeader];
+  };
+  f.delegate = _spaceTitleEditor;
+  f.stringValue = space.title ?: @"";
+  f.editable = f.selectable = YES;
+  f.focusRingType = NSFocusRingTypeNone;
+  [self.window makeFirstResponder:f];
+  [f.currentEditor selectAll:nil];
+}
+- (BOOL)spaceTitleEditingForTest { return _spaceTitleEditor != nil && _spaceHeaderTitle.currentEditor != nil; }
+- (NSTextView*)spaceTitleEditorForTest { return (NSTextView*)_spaceHeaderTitle.currentEditor; }
+
+// Arc's words (Arc 1.x strings): "Delete your <name> Space?" / "This will archive all the tabs and folders inside it."
+- (ArcAlert*)deleteSpaceAlert:(ArcSpace*)space {
+  ArcAlert* alert = [ArcAlert new];
+  alert.messageText = [NSString stringWithFormat:@"Delete your %@ Space?", space.title.length ? space.title : @"Space"];
+  alert.informativeText = @"This will archive all the tabs and folders inside it.";
+  [alert addButtonWithTitle:@"Delete"];
+  [alert addButtonWithTitle:@"Cancel"];
+  alert.buttons.firstObject.hasDestructiveAction = YES;
+  return alert;
 }
 
 - (IBAction)deleteCurrentSpace:(id)sender {
@@ -11354,12 +11509,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     NSBeep();
     return;
   }
-  ArcAlert* alert = [ArcAlert new];
-  alert.messageText = [NSString stringWithFormat:@"Delete \u201c%@\u201d?", _space.title];
-  alert.informativeText = @"Its tabs move to the Archive, so you can reopen them later.";
-  [alert addButtonWithTitle:@"Delete"];
-  [alert addButtonWithTitle:@"Cancel"];
-  alert.buttons.firstObject.hasDestructiveAction = YES;
+  ArcAlert* alert = [self deleteSpaceAlert:_space];
   if ([alert runModal] == NSAlertFirstButtonReturn) [self deleteSpace:_space];
 }
 

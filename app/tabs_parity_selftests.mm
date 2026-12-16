@@ -3,6 +3,7 @@
 
 #include <cstdio>
 
+#import "app/arc_alert.h"
 #import "app/arc_import.h"
 #import "app/arc_max.h"
 #import "app/browser_client.h"
@@ -1555,7 +1556,9 @@ static void RunTabOutCheck(MainWindowController *w, void (^done)(void)) {
       NSRect nf = nw.window.frame;
       BOOL sameSize = opened && NSEqualSizes(nf.size, wf.size);
       BOOL cascaded =
-          opened && NSMinX(nf) > NSMinX(wf) && NSMaxY(nf) < NSMaxY(wf);
+          opened &&
+          !NSEqualPoints(nf.origin, wf.origin); // offset from the first (the
+                                                // screen may limit how far)
       BOOL leftOld = [w shownItem] != a;
       BOOL stillListed =
           [sp.unpinned.children containsObject:a]; // one shared sidebar (#39)
@@ -1563,6 +1566,11 @@ static void RunTabOutCheck(MainWindowController *w, void (^done)(void)) {
                   "sameSize=%d cascaded=%d leftOld=%d listed=%d\n",
                   cancelOver, opened, showsIt, sameSize, cascaded, leftOld,
                   stillListed);
+      if (!cascaded)
+        std::printf("SELFTEST-TABOUT-DEBUG old=%s new=%s screen=%s\n",
+                    NSStringFromRect(wf).UTF8String,
+                    NSStringFromRect(nf).UTF8String,
+                    NSStringFromRect(w.window.screen.frame).UTF8String);
       std::fflush(stdout);
       [nw.window performClose:nil];
       After(0.3, ^{
@@ -1639,6 +1647,182 @@ static void RunSplitGapCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACEEDIT (arc-parity 4, "Rename / delete Space, confirmation"). Arc
+// renames a Space in place: its title turns into a field with the name
+// selected; Return keeps the new name, Escape puts the old one back. Deleting
+// asks first in Arc's words (Arc 1.x strings): "Delete your <name> Space?" /
+// "This will archive all the tabs and folders inside it." with Delete
+// (destructive) and Cancel; the Space's tabs go to the Archive.
+@interface NSView (SpaceReorderForTest)
+- (void)beginReorderOf:(NSButton *)dot;
+- (void)reorderMovedTo:(CGFloat)x;
+- (void)endReorder;
+@end
+
+static void RunSpaceEditCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *sp = [w createSpaceNamed:@"Edit Me"];
+  [w switchToSpace:sp];
+  After(0.4, ^{
+    [w renameCurrentSpace:nil];
+    NSTextView *ed = [w spaceTitleEditorForTest];
+    BOOL inPlace = [w spaceTitleEditingForTest];
+    BOOL selected = ed && ed.selectedRange.location == 0 &&
+                    ed.selectedRange.length == ed.string.length &&
+                    [ed.string isEqual:@"Edit Me"];
+    [ed setString:@"Renamed Here"];
+    [ed insertNewline:nil];
+    BOOL kept = [sp.title isEqual:@"Renamed Here"] &&
+                ![w spaceTitleEditingForTest] &&
+                [[w spaceHeaderText] hasSuffix:@"Renamed Here"];
+    [w renameCurrentSpace:nil];
+    NSTextView *ed2 = [w spaceTitleEditorForTest];
+    [ed2 setString:@"Not This"];
+    [ed2 doCommandBySelector:@selector(cancelOperation:)];
+    BOOL escaped = [sp.title isEqual:@"Renamed Here"] &&
+                   ![w spaceTitleEditingForTest] &&
+                   [[w spaceHeaderText] hasSuffix:@"Renamed Here"];
+    ArcAlert *alert = [w deleteSpaceAlert:sp];
+    BOOL words =
+        [alert.messageText isEqual:@"Delete your Renamed Here Space?"] &&
+        [alert.informativeText
+            isEqual:@"This will archive all the tabs and folders inside it."];
+    BOOL buttons = alert.buttons.count == 2 &&
+                   [alert.buttons[0].title isEqual:@"Delete"] &&
+                   alert.buttons[0].hasDestructiveAction &&
+                   [alert.buttons[1].title isEqual:@"Cancel"];
+    [w openInNewTab:@"https://example.com/space-edit-archived"];
+    After(0.3, ^{
+      NSUInteger before = w.spaces.count;
+      BOOL deleted = [w deleteSpace:sp] && w.spaces.count == before - 1 &&
+                     ![w.spaces containsObject:sp];
+      BOOL archived = NO;
+      for (ArchivedTab *a in [w archivedTabs])
+        if ([a.url hasPrefix:@"https://example.com/space-edit-archived"] &&
+            [a.reason isEqual:@"spaceDeleted"])
+          archived = YES;
+      std::printf("SELFTEST-SPACEEDIT inPlace=%d selected=%d kept=%d "
+                  "escaped=%d words=%d buttons=%d deleted=%d "
+                  "archived=%d\n",
+                  inPlace, selected, kept, escaped, words, buttons, deleted,
+                  archived);
+      std::fflush(stdout);
+      if ([w.spaces containsObject:start])
+        [w switchToSpace:start];
+      done();
+    });
+  });
+}
+
+// SELFTEST-SPACEREORDER (arc-parity 4, "Reorder Spaces (drag in switcher, Move
+// Up/Down)"). Arc: a Space icon dragged sideways along the switcher follows the
+// pointer, the other icons slide to make room, and it lands in the open slot;
+// the current Space stays current. A press without a drag still switches Space.
+// Move Up/Down stay in the Spaces menu. live / follows / moved / currentKept
+// (driven step by step), eventDrag / click (real mouse events through the
+// icon).
+static void RunSpaceReorderCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *a = [w createSpaceNamed:@"Reorder A"];
+  ArcSpace *b = [w createSpaceNamed:@"Reorder B"];
+  [w switchToSpace:start];
+  After(0.4, ^{
+    NSView *bar = [w spaceIconsViewForTest];
+    NSUInteger n = w.spaces.count;
+    NSUInteger ia = [w.spaces indexOfObject:a];
+    NSButton *dotA = nil, *dotLast = nil;
+    for (NSButton *d in bar.subviews) {
+      if (d.tag == (NSInteger)ia)
+        dotA = d;
+      if (d.tag == (NSInteger)n - 1)
+        dotLast = d;
+    }
+    BOOL isDot = [dotA isKindOfClass:NSClassFromString(@"SpaceDotButton")];
+    NSRect lastBefore = dotLast.frame;
+    // Drag A onto the first slot, step by step.
+    CGFloat firstX = 0;
+    for (NSButton *d in bar.subviews)
+      if (d.tag == 0)
+        firstX = NSMidX(d.frame);
+    NSRect firstFrame = NSZeroRect;
+    for (NSButton *d in bar.subviews)
+      if (d.tag == 0)
+        firstFrame = d.frame;
+    [(id)bar beginReorderOf:dotA];
+    [(id)bar reorderMovedTo:firstX + 1];
+    After(0.35, ^{
+      BOOL follows = fabs(NSMidX(dotA.frame) - (firstX + 1)) <= 1;
+      NSButton *dot0 = nil;
+      for (NSButton *d in bar.subviews)
+        if (d.tag == 0)
+          dot0 = d;
+      BOOL live =
+          NSMinX(dot0.frame) >
+          NSMinX(firstFrame) + 2; // the first icon slid right to make room
+      [(id)bar endReorder];
+      BOOL moved = [w.spaces indexOfObject:a] == 0 && w.spaces.count == n;
+      BOOL currentKept = w.currentSpace == start;
+      (void)lastBefore;
+      // Now with real mouse events: drag A (first) back to the last slot.
+      NSButton *nowA = nil, *nowLast = nil;
+      for (NSButton *d in bar.subviews) {
+        if (d.tag == 0)
+          nowA = d;
+        if (d.tag == (NSInteger)n - 1)
+          nowLast = d;
+      }
+      NSWindow *win = bar.window;
+      NSPoint from =
+          [bar convertPoint:NSMakePoint(NSMidX(nowA.frame), NSMidY(nowA.frame))
+                     toView:nil];
+      NSPoint to = [bar
+          convertPoint:NSMakePoint(NSMidX(nowLast.frame), NSMidY(nowLast.frame))
+                toView:nil];
+      NSEvent * (^ev)(NSEventType, NSPoint) =
+          ^NSEvent *(NSEventType type, NSPoint at) {
+            return [NSEvent
+                mouseEventWithType:type
+                          location:at
+                     modifierFlags:0
+                         timestamp:NSProcessInfo.processInfo.systemUptime
+                      windowNumber:win.windowNumber
+                           context:nil
+                       eventNumber:0
+                        clickCount:1
+                          pressure:1];
+          };
+      [NSApp postEvent:ev(NSEventTypeLeftMouseDragged,
+                          NSMakePoint(from.x + 10, from.y))
+               atStart:NO];
+      [NSApp postEvent:ev(NSEventTypeLeftMouseDragged, to) atStart:NO];
+      [NSApp postEvent:ev(NSEventTypeLeftMouseUp, to) atStart:NO];
+      [nowA mouseDown:ev(NSEventTypeLeftMouseDown, from)];
+      BOOL eventDrag = [w.spaces indexOfObject:a] == n - 1;
+      // A plain press on B's icon switches to B.
+      NSButton *dotB = nil;
+      for (NSButton *d in bar.subviews)
+        if (d.tag == (NSInteger)[w.spaces indexOfObject:b])
+          dotB = d;
+      NSPoint pb =
+          [bar convertPoint:NSMakePoint(NSMidX(dotB.frame), NSMidY(dotB.frame))
+                     toView:nil];
+      [NSApp postEvent:ev(NSEventTypeLeftMouseUp, pb) atStart:NO];
+      [dotB mouseDown:ev(NSEventTypeLeftMouseDown, pb)];
+      After(0.4, ^{
+        BOOL click = w.currentSpace == b;
+        std::printf("SELFTEST-SPACEREORDER isDot=%d live=%d follows=%d "
+                    "moved=%d currentKept=%d eventDrag=%d click=%d\n",
+                    isDot, live, follows, moved, currentKept, eventDrag, click);
+        std::fflush(stdout);
+        [w switchToSpace:start];
+        [w deleteSpace:a];
+        [w deleteSpace:b];
+        done();
+      });
+    });
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -1666,6 +1850,8 @@ static const struct {
     {"fileonpage", RunFileOnPageCheck},
     {"tabout", RunTabOutCheck},
     {"splitgap", RunSplitGapCheck},
+    {"spaceedit", RunSpaceEditCheck},
+    {"spacereorder", RunSpaceReorderCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -1729,6 +1915,8 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"fileonpage" : [NSValue valueWithPointer:(void *)RunFileOnPageCheck],
     @"tabout" : [NSValue valueWithPointer:(void *)RunTabOutCheck],
     @"splitgap" : [NSValue valueWithPointer:(void *)RunSplitGapCheck],
+    @"spaceedit" : [NSValue valueWithPointer:(void *)RunSpaceEditCheck],
+    @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.

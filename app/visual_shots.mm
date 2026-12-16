@@ -205,6 +205,29 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"newspace"]) {
       ArcSpace* s = [c createSpaceNamed:arg.length ? arg : @"Empty"];
       if (s) [c switchToSpace:s];
+    } else if ([cmd isEqual:@"space-rename"]) {  // the Space title as a field, name selected (arc-parity 4)
+      [c renameCurrentSpace:nil];
+    } else if ([cmd isEqual:@"space-reorder-hold"] && args.count >= 2) {  // <from> <slot>: an icon held mid-drag
+      NSView* bar = [c spaceIconsViewForTest];
+      NSButton *dot = nil, *slot = nil;
+      for (NSButton* b in bar.subviews) {
+        if (b.tag == args[0].integerValue) dot = b;
+        if (b.tag == args[1].integerValue) slot = b;
+      }
+      if (dot && slot) {
+        CGFloat x = NSMidX(slot.frame) + 4;
+        NSInvocation* begin = [NSInvocation
+            invocationWithMethodSignature:[bar methodSignatureForSelector:NSSelectorFromString(@"beginReorderOf:")]];
+        begin.selector = NSSelectorFromString(@"beginReorderOf:");
+        [begin setArgument:&dot atIndex:2];
+        [begin invokeWithTarget:bar];
+        NSMethodSignature* sig = [bar methodSignatureForSelector:NSSelectorFromString(@"reorderMovedTo:")];
+        NSInvocation* inv = [NSInvocation invocationWithMethodSignature:sig];
+        inv.selector = NSSelectorFromString(@"reorderMovedTo:");
+        [inv setArgument:&x atIndex:2];
+        [inv invokeWithTarget:bar];
+      }
+      std::printf("VISUAL space-reorder-hold %s\n", dot && slot ? "ok" : "failed");
     } else if ([cmd isEqual:@"tab-out"]) {  // tab-out: Today's first tab dropped outside every window (arc-parity 6)
       ArcItem* t = nil;
       for (ArcItem* it in c.currentSpace.unpinned.children)
