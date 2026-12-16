@@ -1555,10 +1555,12 @@ static void RunTabOutCheck(MainWindowController *w, void (^done)(void)) {
       BOOL showsIt = opened && [nw shownItem] == a;
       NSRect nf = nw.window.frame;
       BOOL sameSize = opened && NSEqualSizes(nf.size, wf.size);
-      BOOL cascaded =
-          opened &&
-          !NSEqualPoints(nf.origin, wf.origin); // offset from the first (the
-                                                // screen may limit how far)
+      // Offset from the first; a window that already fills the screen (CI's
+      // small one) can't move, as in Arc.
+      NSRect vis = (w.window.screen ?: NSScreen.mainScreen).visibleFrame;
+      BOOL fills =
+          NSWidth(wf) + 28 > NSWidth(vis) || NSHeight(wf) + 28 > NSHeight(vis);
+      BOOL cascaded = opened && (!NSEqualPoints(nf.origin, wf.origin) || fills);
       BOOL leftOld = [w shownItem] != a;
       BOOL stillListed =
           [sp.unpinned.children containsObject:a]; // one shared sidebar (#39)
