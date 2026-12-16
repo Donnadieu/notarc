@@ -1,0 +1,697 @@
+#import "app/parity_menus_selftests.h"
+
+#include <cstdio>
+
+#import "app/browser_client.h"
+#import "app/chrome_page.h"
+#import "app/main_window.h"
+#import "app/arc_import.h"
+#import "app/restore_data.h"
+#import "app/sidebar_store.h"
+#import "app/shortcuts.h"
+#import "app/space_manager.h"
+
+// Self-tests for the Arc parity of menus, shortcuts, context menus, Settings, Find and New Tab (checklist sections
+// 14-19). One at a time: NOTARC_SELFTEST_ONLY=exitcmd (and the others below); NOTARC_SELFTEST_ONLY=parity runs them
+// all after the other parity checks.
+
+// Polls every 50 ms (the parity part has a hard 120 s cap on CI, so no check waits longer than it must).
+static void MenusPoll(BOOL (^cond)(void), int ticks, void (^then)(void)) {
+  if (cond() || ticks <= 0) return then();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    MenusPoll(cond, ticks - 1, then);
+  });
+}
+// Waits up to tries x 0.5 s for the tab's title to start with prefix.
+static void MenusPollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSString*)) {
+  MenusPoll(^{ return (BOOL)[(t.liveTitle ?: @"") hasPrefix:prefix]; }, tries * 10, ^{ got(t.liveTitle ?: @""); });
+}
+// Waits up to tries x 0.25 s for cond.
+static void MenusWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) { MenusPoll(cond, tries * 5, then); }
+
+// NOTARC_SHOTS=<folder>: a check saves a picture of what it drew there (for the parity screenshots).
+static void MenusShot(NSView* v, NSString* name) {
+  const char* dir = getenv("NOTARC_SHOTS");
+  if (!dir || !v) return;
+  [v.window displayIfNeeded];
+  NSBitmapImageRep* page = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+  [v cacheDisplayInRect:v.bounds toBitmapImageRep:page];
+  // The window's own background under it (a view's picture leaves it out).
+  NSBitmapImageRep* rep = [page copy];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [(v.window.backgroundColor ?: NSColor.windowBackgroundColor) setFill];
+    NSRectFill(NSMakeRect(0, 0, rep.pixelsWide, rep.pixelsHigh));
+  }];
+  [page drawInRect:NSMakeRect(0, 0, rep.pixelsWide, rep.pixelsHigh) fromRect:NSZeroRect
+         operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  [NSGraphicsContext restoreGraphicsState];
+  NSString* path = [[NSString stringWithUTF8String:dir] stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+// A key press as AppKit handles it: the first live menu item with these keys (depth first, top to bottom; hidden
+// items only when their keys still work) gets it. Returns that item after sending its action to `w`, or nil.
+static NSString* MenusKeys(NSMenuItem* it) {
+  NSString* k = it.keyEquivalent;
+  if (!k.length) return @"";
+  NSEventModifierFlags m = it.keyEquivalentModifierMask;
+  unichar c0 = [k characterAtIndex:0];
+  if (c0 >= 'A' && c0 <= 'Z') m |= NSEventModifierFlagShift;
+  NSMutableString* s = [NSMutableString string];
+  if (m & NSEventModifierFlagControl) [s appendString:@"⌃"];
+  if (m & NSEventModifierFlagOption) [s appendString:@"⌥"];
+  if (m & NSEventModifierFlagShift) [s appendString:@"⇧"];
+  if (m & NSEventModifierFlagCommand) [s appendString:@"⌘"];
+  NSDictionary* names = @{ @(NSUpArrowFunctionKey) : @"↑", @(NSDownArrowFunctionKey) : @"↓",
+                           @(NSLeftArrowFunctionKey) : @"←", @(NSRightArrowFunctionKey) : @"→", @(0x1B) : @"⎋",
+                           @(0x09) : @"⇥", @(0x19) : @"⇥" };
+  [s appendString:names[@(c0)] ?: k.uppercaseString];
+  return s;
+}
+static NSMenuItem* MenusFirstWithKeys(NSMenu* menu, NSString* keys) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.isSeparatorItem) continue;
+    BOOL live = !it.isHidden;
+    if (@available(macOS 12.0, *)) live = live || it.allowsKeyEquivalentWhenHidden;
+    if (live && it.keyEquivalent.length && [MenusKeys(it) isEqualToString:keys]) return it;
+    if (it.submenu && ![it.title isEqualToString:@"Services"]) {
+      NSMenuItem* got = MenusFirstWithKeys(it.submenu, keys);
+      if (got) return got;
+    }
+  }
+  return nil;
+}
+static NSMenuItem* Press(MainWindowController* w, NSString* keys) {
+  NSMenuItem* it = MenusFirstWithKeys(NSApp.mainMenu, keys);
+  if (it && it.action) [NSApp sendAction:it.action to:w from:it];
+  return it;
+}
+
+static BOOL Enabled(id target, NSMenuItem* it) {
+  return [target respondsToSelector:it.action] &&
+         (![target respondsToSelector:@selector(validateMenuItem:)] || [target validateMenuItem:it]);
+}
+
+// SELFTEST-EXITCMD: View > Exit (Esc), as in Arc (exit:): Esc leaves the context the window is in, and only then; with
+// nothing to leave the item is off, so Esc goes to the page as in any browser. item: the item is there with Arc's key
+// (Esc, no modifier) on exit:; idle: with nothing to leave it's off; peek: with a Peek open it's on, and choosing it
+// closes the Peek; peekOwn: the Peek's own window takes it too (a Peek is key while it's open); focus: in focus mode
+// it's on and leaves focus mode; field: while the Command Bar's field is being typed in it's off (Esc closes the bar
+// there); page: while a page is in its own full screen it's on and the page leaves full screen.
+static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"View/Exit");
+  BOOL item = it && [it.keyEquivalent isEqualToString:@"\e"] &&
+              (it.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) == 0 &&
+              it.action == NSSelectorFromString(@"exit:");
+  if (!item) {
+    std::printf("SELFTEST-EXITCMD item=0 idle=0 peek=0 peekOwn=0 focus=0 field=0 page=0\n");
+    std::fflush(stdout);
+    return done();
+  }
+  BrowserClient::SetTestResponse("https://exit.example/",
+      "<html><head><title>ex</title><style>html,body{margin:0;height:100%}#b{position:fixed;left:0;top:0;width:200px;"
+      "height:200px}#v{background:#123;width:320px;height:180px;margin-top:220px}</style></head><body>"
+      "<button id=b onclick=\"document.getElementById('v').requestFullscreen()\">full</button><div id=v></div>"
+      "<script>document.addEventListener('fullscreenchange',()=>{document.title='ex|'+(document.fullscreenElement?1:0);});"
+      "addEventListener('load',()=>{document.title='ex|0';});</script></body></html>");
+  [w openInNewTab:@"https://exit.example/page"];
+  MenusPollTitle([w shownItem], @"ex|0", 16, ^(NSString*) {  // loaded: its button can be clicked
+    ArcItem* t = [w shownItem];
+    BOOL idle = !Enabled(w, it);
+    // Peek
+    [w openPeek:@"https://exit.example/peeked"];
+    BOOL peekOn = [w isPeeking] && Enabled(w, it);
+    id peekCtl = nil;
+    for (NSWindow* x in NSApp.windows)
+      if (x.parentWindow == w.window && [NSStringFromClass([x.delegate class]) isEqualToString:@"LittleWindowController"])
+        peekCtl = x.delegate;
+    BOOL peekOwn = peekCtl && Enabled(peekCtl, it);
+    if (peekOn) [NSApp sendAction:it.action to:w from:it];
+    MenusWaitUntil(^{ return (BOOL)![w isPeeking]; }, 12, ^{
+      BOOL peek = peekOn && ![w isPeeking] && !Enabled(w, it);
+      // Focus mode
+      if (!w.focusMode) [w toggleFocusMode:nil];
+      BOOL focusOn = w.focusMode && Enabled(w, it);
+      if (focusOn) [NSApp sendAction:it.action to:w from:it];
+      BOOL focus = focusOn && !w.focusMode;
+      if (w.focusMode) [w toggleFocusMode:nil];
+      // The Command Bar's field
+      [w openLocation:nil];
+      MenusWaitUntil(^{ return (BOOL)w.commandBarWindow.isVisible; }, 4, ^{
+        BOOL barShown = w.commandBarWindow.isVisible;
+        BOOL field = barShown && !Enabled(w, it);
+        if (barShown) [w openLocation:nil];  // toggles it closed
+        if (w.commandBarWindow.isVisible) [w.commandBarWindow orderOut:nil];
+        // A page in its own full screen
+        [w showItem:t];
+        // A click on the page's button asks for full screen; again if the first one came before it could take it.
+        __block int ticks = 0;
+        MenusPoll(^{
+          if ([t.liveTitle hasPrefix:@"ex|1"]) return YES;
+          if (ticks % 20 == 0 && ticks < 80) [w clickPageForTest:t x:60 y:60];  // every second, four times at most
+          ++ticks;
+          return NO;
+        }, 120, ^{
+          BOOL pageOn = w.pageFullscreen && Enabled(w, it);
+          if (pageOn) [NSApp sendAction:it.action to:w from:it];
+          MenusPollTitle(t, @"ex|0", 12, ^(NSString* after) {
+            BOOL page = pageOn && !w.pageFullscreen && [after hasPrefix:@"ex|0"];
+            std::printf("SELFTEST-EXITCMD item=%d idle=%d peek=%d peekOwn=%d focus=%d field=%d page=%d\n", item, idle, peek,
+                        peekOwn, focus, field, page);
+            if (!peek || !page || !field)
+              std::printf("SELFTEST-EXITCMD-DEBUG peekOn=%d barShown=%d pageOn=%d after=%s\n", peekOn, barShown, pageOn,
+                          after.UTF8String);
+            std::fflush(stdout);
+            if (w.pageFullscreen) [w browser:0 pageFullscreen:NO];
+            BrowserClient::SetTestResponse("https://exit.example/", "");
+            done();
+          });
+        });
+      });
+    });
+  });
+}
+
+// SELFTEST-RESTOREDATA: Help > Restore Data, as in Arc (presentRestoreDataFlow:): dated copies of the sidebar, a
+// window that lists them, and the chosen one back at the next launch. item: the item is there and reaches a handler;
+// backup: a copy is taken (and not again within the hour); list: the copies are listed newest first, with their Spaces
+// and tabs, and a damaged one can't be restored; window: the item opens the window with every copy, Restore off until
+// a good copy is picked; restore: Restore asks for a relaunch with the copy waiting; applied: at the next launch the
+// copy is the sidebar and the one it replaced is kept as a copy.
+static void RunRestoreDataCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Help/Restore Data");
+  BOOL item = it && it.action && [NSApp targetForAction:it.action to:it.target from:it] != nil;
+  NSString* store = w.storePath ?: SidebarStorePath(YES);
+  [w saveSidebarNow];
+  NSString* dir = store.stringByDeletingLastPathComponent;
+  NSString* stem = store.lastPathComponent.stringByDeletingPathExtension;
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSData* storeBefore = [NSData dataWithContentsOfFile:store];
+  NSUInteger spaces = w.spaces.count;
+  NSString* made = SidebarBackupTake(store, 0);
+  NSString* again = SidebarBackupTake(store, 3600);
+  BOOL backup = made && [fm fileExistsAtPath:made] && !again && [made.lastPathComponent hasPrefix:[stem stringByAppendingString:@"."]];
+  NSString* broken = [dir stringByAppendingPathComponent:[stem stringByAppendingString:@".2001-01-01-00-00-00-000.json"]];
+  [@"{not json" writeToFile:broken atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  NSArray<NSDictionary*>* list = SidebarBackupList(store);
+  BOOL listed = list.count >= 2 && [list.firstObject[@"path"] isEqual:made] && [list.firstObject[@"ok"] boolValue] &&
+                [list.firstObject[@"spaces"] unsignedIntegerValue] == spaces && [list.lastObject[@"path"] isEqual:broken] &&
+                ![list.lastObject[@"ok"] boolValue];
+  NSInteger relaunches = w.relaunchRequestsForTest;
+  if (item) [it.menu performActionForItemAtIndex:[it.menu indexOfItem:it]];
+  RestoreDataWindowController* rd = [RestoreDataWindowController shared];
+  BOOL shown = rd.window.isVisible && rd.rows.count == list.count;
+  BOOL offAtFirst = !rd.restoreButton.enabled;
+  [rd selectRow:(NSInteger)rd.rows.count - 1];
+  BOOL offBroken = !rd.restoreButton.enabled;
+  [rd selectRow:0];
+  MenusShot(rd.window.contentView, @"restore-data");
+  BOOL window = shown && offAtFirst && offBroken && rd.restoreButton.enabled;
+  [rd restoreWithoutAsking];
+  BOOL restore = w.relaunchRequestsForTest == relaunches + 1 && !rd.window.isVisible;
+  // The next launch: the sidebar was changed meanwhile; the waiting copy goes into place, the change is kept.
+  ArcSpace* other = [ArcSpace new];
+  other.title = @"Changed since";
+  other.spaceID = NSUUID.UUID.UUIDString;
+  SidebarStoreSave(@[ other ], other.spaceID, store, nil);
+  NSUInteger copiesBefore = SidebarBackupList(store).count;
+  BOOL put = SidebarRestoreApplyPending(store);
+  NSArray<ArcSpace*>* back = SidebarStoreLoad(store, nil, nil);
+  BOOL keptChange = NO;
+  for (NSDictionary* b in SidebarBackupList(store))
+    if ([SidebarStoreLoad(b[@"path"], nil, nil).firstObject.title isEqual:@"Changed since"]) keptChange = YES;
+  BOOL applied = put && back.count == spaces && SidebarBackupList(store).count == copiesBefore + 1 && keptChange &&
+                 !SidebarRestoreApplyPending(store);
+  std::printf("SELFTEST-RESTOREDATA item=%d backup=%d list=%d window=%d restore=%d applied=%d\n", item, backup, listed,
+              window, restore, applied);
+  if (!listed || !window || !applied)
+    std::printf("SELFTEST-RESTOREDATA-DEBUG copies=%lu rows=%lu shown=%d offAtFirst=%d offBroken=%d put=%d back=%lu spaces=%lu kept=%d\n",
+                (unsigned long)list.count, (unsigned long)rd.rows.count, shown, offAtFirst, offBroken, put,
+                (unsigned long)back.count, (unsigned long)spaces, keptChange);
+  std::fflush(stdout);
+  [rd.window orderOut:nil];
+  for (NSDictionary* b in SidebarBackupList(store)) [fm removeItemAtPath:b[@"path"] error:nil];
+  if (storeBefore) [storeBefore writeToFile:store atomically:YES];
+  done();
+}
+
+// SELFTEST-SPACEMANAGER: View > Spaces > Manage Spaces…, as in Arc (toggleSpaceManager:): every Space side by side
+// over the window. item: the item is there and reaches a handler; shown: choosing it puts the manager over the window
+// with one column per Space, in order, each with its Pinned and Today items; reorder: a Space's handle dropped one
+// column on moves the Space there (the Space list follows); move: a tab dropped into another Space's Pinned moves it
+// there (gone from the first, at the place it was dropped); same: a drop inside its own Space reorders it; choose: a
+// click on a Space's name goes there and closes the manager; toggle: the item again (and Esc) closes it.
+static void RunSpaceManagerCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"View/Spaces/Manage Spaces…");
+  if (!it) it = MenuItemAtPath(NSApp.mainMenu, @"Spaces/Manage Spaces…");
+  BOOL item = it && it.action == NSSelectorFromString(@"toggleSpaceManager:") && Enabled(w, it);
+  ArcSpace* start = [w currentSpace];
+  NSArray<ArcSpace*>* before = [w.spaces copy];
+  // Two Spaces with tabs, made for the test.
+  ArcSpace* a = [w createSpaceNamed:@"Mgr A"];
+  ArcSpace* b = [w createSpaceNamed:@"Mgr B"];
+  ArcItem* t1 = [ArcItem new];
+  t1.itemID = NSUUID.UUID.UUIDString;
+  t1.title = @"One";
+  t1.url = @"https://one.example/";
+  t1.children = [NSMutableArray array];
+  ArcItem* t2 = [ArcItem new];
+  t2.itemID = NSUUID.UUID.UUIDString;
+  t2.title = @"Two";
+  t2.url = @"https://two.example/";
+  t2.children = [NSMutableArray array];
+  [a.pinned.children addObject:t1];
+  [a.pinned.children addObject:t2];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  SpaceManagerView* m = w.spaceManager;
+  NSUInteger ia = [w.spaces indexOfObject:a], ib = [w.spaces indexOfObject:b];
+  BOOL shown = m && m.superview == w.window.contentView && m.columnCount == w.spaces.count &&
+               [m.columnTitles[ia] isEqual:@"Mgr A"] && [m rowsOfColumn:ia pinned:YES].count == 2 &&
+               [m rowsOfColumn:ib pinned:YES].count == 0;
+  // Reorder: A one column on (to where B is).
+  [m moveColumn:ia to:ib];
+  BOOL reorder = [w.spaces indexOfObject:a] == ib && [w.spaces indexOfObject:b] == ia && [m.columnTitles[ib] isEqual:@"Mgr A"];
+  ia = [w.spaces indexOfObject:a];
+  ib = [w.spaces indexOfObject:b];
+  // Move a tab into B's Pinned.
+  MenusShot(w.window.contentView, @"space-manager");
+  BOOL moved = [m dropItem:t2 onColumn:ib pinned:YES index:0];
+  BOOL move = moved && ![a.pinned.children containsObject:t2] && b.pinned.children.firstObject == t2 &&
+              [m rowsOfColumn:ib pinned:YES].count == 1;
+  // Within B: a second tab, then drop the first under it.
+  ArcItem* t3 = [ArcItem new];
+  t3.itemID = NSUUID.UUID.UUIDString;
+  t3.title = @"Three";
+  t3.url = @"https://three.example/";
+  t3.children = [NSMutableArray array];
+  [b.pinned.children addObject:t3];
+  [m reload];
+  BOOL same = [m dropItem:t2 onColumn:ib pinned:YES index:2] && b.pinned.children.lastObject == t2 &&
+              b.pinned.children.firstObject == t3;
+  // Today: drop into B's Today.
+  BOOL today = [m dropItem:t1 onColumn:ib pinned:NO index:0] && b.unpinned.children.firstObject == t1;
+  [w switchToSpace:a];
+  BOOL stillShown = w.spaceManager == m;
+  [m chooseColumn:[w.spaces indexOfObject:b]];
+  BOOL choose = m && [w currentSpace] == b && !w.spaceManager;
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  BOOL reopened = w.spaceManager != nil;
+  [w.spaceManager cancelOperation:nil];
+  BOOL toggle = reopened && !w.spaceManager;
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  toggle = toggle && !w.spaceManager;
+  std::printf("SELFTEST-SPACEMANAGER item=%d shown=%d reorder=%d move=%d same=%d today=%d choose=%d toggle=%d\n", item,
+              shown, reorder, move, same, today, choose, toggle);
+  if (!shown || !choose)
+    std::printf("SELFTEST-SPACEMANAGER-DEBUG m=%d cols=%lu spaces=%lu stillShown=%d\n", m != nil,
+                (unsigned long)m.columnCount, (unsigned long)w.spaces.count, stillShown);
+  std::fflush(stdout);
+  [w.spaceManager dismiss];
+  [w switchToSpace:start];
+  [w deleteSpace:a];
+  [w deleteSpace:b];
+  (void)before;
+  done();
+}
+
+// SELFTEST-NAVKEYS: Arc's page keys, pressed: Go Back (Cmd+[ and Cmd+Left), Go Forward (Cmd+] and Cmd+Right), Refresh
+// the Page (Cmd+R), Force Refresh (Shift+Cmd+R) and Stop Loading (Cmd+.). back/forward: each key takes the tab back or
+// forward a page; arrows: the hidden Cmd+Left/Right do the same; reload/force: the page loads again; stop: Cmd+. stops
+// a page that's loading.
+static void RunNavKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://nav.example/",
+      "<html><head><title>nav</title></head><body>nav<script>var n=+(sessionStorage.n||0)+1;sessionStorage.n=n;"
+      "document.title=location.pathname.slice(1)+'|'+n;</script></body></html>");
+  [w openInNewTab:@"https://nav.example/a"];
+  ArcItem* t = [w shownItem];
+  MenusPollTitle(t, @"a|", 16, ^(NSString*) {
+    [w navigateCurrentTab:@"https://nav.example/b"];
+    MenusPollTitle(t, @"b|", 16, ^(NSString* b1) {
+      NSMenuItem* k1 = Press(w, @"⌘[");
+      MenusPollTitle(t, @"a|", 12, ^(NSString* a2) {
+        NSMenuItem* k2 = Press(w, @"⌘]");
+        MenusPollTitle(t, @"b|", 12, ^(NSString* b2) {
+          BOOL back = k1 && [a2 hasPrefix:@"a|"] && k2 && [b2 hasPrefix:@"b|"];
+          NSMenuItem* k3 = Press(w, @"⌘←");
+          MenusPollTitle(t, @"a|", 12, ^(NSString* a3) {
+            NSMenuItem* k4 = Press(w, @"⌘→");
+            MenusPollTitle(t, @"b|", 12, ^(NSString* b3) {
+              BOOL arrows = k3 && [a3 hasPrefix:@"a|"] && k4 && [b3 hasPrefix:@"b|"];
+              int n0 = [[b3 componentsSeparatedByString:@"|"].lastObject intValue];
+              NSString* want1 = [NSString stringWithFormat:@"b|%d", n0 + 1];
+              NSMenuItem* k5 = Press(w, @"⌘R");
+              MenusPollTitle(t, want1, 12, ^(NSString* r1) {
+                BOOL reload = k5 && [r1 isEqualToString:want1];
+                NSString* want2 = [NSString stringWithFormat:@"b|%d", n0 + 2];
+                NSMenuItem* k6 = Press(w, @"⇧⌘R");
+                MenusPollTitle(t, want2, 12, ^(NSString* r2) {
+                  BOOL force = k6 && k6.action == NSSelectorFromString(@"hardReload:") && [r2 isEqualToString:want2];
+                  NSMenuItem* k7 = MenusFirstWithKeys(NSApp.mainMenu, @"⌘.");
+                  [w reloadPage:nil];
+                  Press(w, @"⌘.");
+                  MenusWaitUntil(^{ return (BOOL)![w isLoading]; }, 6, ^{
+                    BOOL stop = k7 && k7.action == NSSelectorFromString(@"stopLoadingPage:") && ![w isLoading];
+                    std::printf("SELFTEST-NAVKEYS back=%d arrows=%d reload=%d force=%d stop=%d\n", back, arrows, reload,
+                                force, stop);
+                    if (!back || !arrows || !reload || !force)
+                      std::printf("SELFTEST-NAVKEYS-DEBUG b1=%s a2=%s b2=%s a3=%s b3=%s r1=%s r2=%s\n", b1.UTF8String,
+                                  a2.UTF8String, b2.UTF8String, a3.UTF8String, b3.UTF8String, r1.UTF8String, r2.UTF8String);
+                    std::fflush(stdout);
+                    BrowserClient::SetTestResponse("https://nav.example/", "");
+                    done();
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+}
+
+// SELFTEST-TABKEYS: Arc's hidden tab keys. switcherBack: Tab Switcher (backward) is there, hidden, with Ctrl+Shift+Tab
+// as in Arc, and a quick press goes to the tab used longest ago (the switcher's last tile, as Arc's would); cycle:
+// Cycle Tab Backward (Ctrl+Cmd+Left) and Forward (Ctrl+Cmd+Right) walk back and forth through the tabs visited, like
+// Back and Forward for tabs; fresh: visiting a tab after going back drops the forward ones, as in a page's history.
+static void RunTabKeysCheck(MainWindowController* w, void (^done)(void)) {
+  NSMutableArray<ArcItem*>* made = [NSMutableArray array];
+  for (NSString* u in @[ @"https://keys.example/1", @"https://keys.example/2", @"https://keys.example/3" ]) {
+    [w openInNewTab:u];
+    [made addObject:[w shownItem]];
+  }
+  ArcItem *a = made[0], *b = made[1], *c = made[2];
+  // Visit order: a, b, c, then b again (so a is the one used longest ago of the three).
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (![made containsObject:t]) t.lastActiveAt = [NSDate dateWithTimeIntervalSinceNow:-86400 * 30];
+  [w showItem:a];
+  [w showItem:b];
+  [w showItem:c];
+  [w showItem:b];
+  NSMenuItem* sb = MenusFirstWithKeys(NSApp.mainMenu, @"⌃⇧⇥");
+  BOOL hiddenKeys = sb && sb.isHidden && [sb.title isEqualToString:@"Tab Switcher (backward)"];
+  ArcItem* oldest = nil;
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (t != b && t.lastActiveAt && (!oldest || [t.lastActiveAt compare:oldest.lastActiveAt] == NSOrderedAscending)) oldest = t;
+  Press(w, @"⌃⇧⇥");
+  BOOL switcherBack = hiddenKeys && oldest && [w shownItem] == oldest;
+  [w showItem:a];
+  [w showItem:b];
+  [w showItem:c];
+  NSMenuItem* cb = Press(w, @"⌃⌘←");
+  BOOL back1 = [w shownItem] == b;
+  Press(w, @"⌃⌘←");
+  BOOL back2 = [w shownItem] == a;
+  NSMenuItem* cf = Press(w, @"⌃⌘→");
+  BOOL fwd1 = [w shownItem] == b;
+  BOOL cycle = cb && cb.isHidden && [cb.title isEqualToString:@"Cycle Tab Backward"] && cf && cf.isHidden &&
+               [cf.title isEqualToString:@"Cycle Tab Forward"] && back1 && back2 && fwd1;
+  // Back to a, then a fresh visit to c: nothing ahead any more.
+  Press(w, @"⌃⌘←");
+  [w showItem:c];
+  Press(w, @"⌃⌘→");
+  BOOL fresh = [w shownItem] == c;
+  Press(w, @"⌃⌘←");
+  fresh = fresh && [w shownItem] == a;
+  // Duplicate and Rename Current Item: hidden as in Arc, right under New Folder…, so a key can be given to them.
+  NSMenuItem* nf = MenuItemAtPath(NSApp.mainMenu, @"Tabs/New Folder…");
+  NSMenu* tabsMenu = nf.menu;
+  NSInteger at = nf ? [tabsMenu indexOfItem:nf] : -1;
+  NSMenuItem* dup = at >= 0 && at + 2 < tabsMenu.numberOfItems ? [tabsMenu itemAtIndex:at + 1] : nil;
+  NSMenuItem* ren = at >= 0 && at + 2 < tabsMenu.numberOfItems ? [tabsMenu itemAtIndex:at + 2] : nil;
+  NSUInteger before = w.currentSpace.allTabs.count;
+  [w showItem:c];
+  if (dup.action) [NSApp sendAction:dup.action to:w from:dup];
+  BOOL duplicate = [dup.title isEqualToString:@"Duplicate"] && dup.isHidden && w.currentSpace.allTabs.count == before + 1;
+  BOOL rename = [ren.title isEqualToString:@"Rename Current Item"] && ren.isHidden && Enabled(w, ren);
+  for (ArcItem* t in w.currentSpace.allTabs)
+    if (![made containsObject:t] && [t.url isEqualToString:c.url]) [made addObject:t];
+  std::printf("SELFTEST-TABKEYS switcherBack=%d cycle=%d fresh=%d duplicate=%d rename=%d\n", switcherBack, cycle, fresh,
+              duplicate, rename);
+  if (!switcherBack || !cycle)
+    std::printf("SELFTEST-TABKEYS-DEBUG sb=%s cb=%s cf=%s back1=%d back2=%d fwd1=%d\n", sb.title.UTF8String,
+                cb.title.UTF8String, cf.title.UTF8String, back1, back2, fwd1);
+  std::fflush(stdout);
+  [w archiveItems:made];
+  done();
+}
+
+static NSMenuItem* MenusItemWithAction(NSMenu* menu, SEL action) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.action == action && !it.submenu) return it;
+    NSMenuItem* got = it.submenu ? MenusItemWithAction(it.submenu, action) : nil;
+    if (got) return got;
+  }
+  return nil;
+}
+
+// SELFTEST-KEYASSIGN: Arc's keyless commands in its Shortcuts list (Clear Cookies and Refresh, Reset all tabs in this
+// Space, and the hidden Duplicate and Rename Current Item) take a key given in Settings > Shortcuts, and that key then
+// does the command. listed: each is in the Shortcuts list (hidden ones too); duplicate: its new key copies the shown
+// tab; rename: its new key starts renaming the shown tab in its row; reset: its new key puts a pinned tab that went
+// elsewhere back on its pinned page; cookies: its new key clears this site's cookies (another site's stay) and reloads.
+// Counts the cookies named `name` every 100 ms until there are none (or tries run out), then says how many are left.
+static void MenusCookiesGone(MainWindowController* w, NSString* name, int tries, void (^then)(NSUInteger)) {
+  [w selfTestCountCookiesNamed:name done:^(NSUInteger n) {
+    if (n == 0 || tries <= 0) return then(n);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      MenusCookiesGone(w, name, tries - 1, then);
+    });
+  }];
+}
+
+static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenu* mm = NSApp.mainMenu;
+  NSMenuItem* dup = MenusItemWithAction(mm, NSSelectorFromString(@"duplicateCurrentItem:"));
+  NSMenuItem* ren = MenusItemWithAction(mm, NSSelectorFromString(@"renameCurrentItem:"));
+  NSMenuItem* rst = MenusItemWithAction(mm, NSSelectorFromString(@"resetAllPinnedTabs:"));
+  NSMenuItem* clr = MenusItemWithAction(mm, NSSelectorFromString(@"clearCookiesAndRefresh:"));
+  NSArray<NSMenuItem*>* all = dup && ren && rst && clr ? @[ dup, ren, rst, clr ] : @[];
+  BOOL listed = all.count == 4;
+  for (NSMenuItem* it in all) listed = listed && MenuItemAtPath(mm, ShortcutPath(it)) == it && !it.keyEquivalent.length;
+  if (!listed) {
+    std::printf("SELFTEST-KEYASSIGN listed=0 saved=0 duplicate=0 rename=0 reset=0 cookies=0\n");
+    std::fflush(stdout);
+    return done();
+  }
+  NSEventModifierFlags m = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+  NSArray<NSString*>* keys = @[ @"7", @"8", @"9", @"0" ];
+  for (NSUInteger i = 0; i < all.count; ++i) SetShortcut(mm, ShortcutPath(all[i]), keys[i], m);
+  // saved: a copy of the menu bar with these items keyless again, as a relaunch builds it, gets the keys back from
+  // the saved settings (main.mm applies them the same way at launch).
+  NSMenu* fresh = [mm copy];
+  for (NSMenuItem* it in all) {
+    NSMenuItem* again = MenuItemAtPath(fresh, ShortcutPath(it));
+    again.keyEquivalent = @"";
+    again.keyEquivalentModifierMask = 0;
+  }
+  ApplyShortcutOverrides(fresh);
+  BOOL saved = YES;
+  for (NSUInteger i = 0; i < all.count; ++i) {
+    NSMenuItem* again = MenuItemAtPath(fresh, ShortcutPath(all[i]));
+    saved = saved && again && [again.keyEquivalent isEqualToString:keys[i]] && (again.keyEquivalentModifierMask & m) == m;
+  }
+  // Pages served by the test itself: no network, so no waiting on one.
+  BrowserClient::SetTestResponse("https://example.com/", "<html><head><title>ka-home</title></head><body>home</body></html>");
+  BrowserClient::SetTestResponse("https://example.org/", "<html><head><title>ka-away</title></head><body>away</body></html>");
+  [w openInNewTab:@"https://example.com/keyassign-home"];
+  ArcItem* t = [w shownItem];
+  MenusPollTitle(t, @"ka-home", 16, ^(NSString*) {
+    NSUInteger before = w.currentSpace.allTabs.count;
+    NSMenuItem* k1 = Press(w, @"⌃⌥⌘7");
+    BOOL duplicate = k1 == dup && w.currentSpace.allTabs.count == before + 1;
+    NSMutableArray* extra = [NSMutableArray array];
+    for (ArcItem* x in w.currentSpace.allTabs)
+      if (x != t && [x.url isEqualToString:t.url]) [extra addObject:x];
+    [w showItem:t];
+    // Rename: the key reaches it (renaming itself, in the row, is SELFTEST-TABRENAME's).
+    NSMenuItem* k2 = MenusFirstWithKeys(NSApp.mainMenu, @"⌃⌥⌘8");
+    NSResponder* fr = w.window.firstResponder;
+    BOOL rename = k2 == ren && Enabled(w, ren);
+    // Reset: pin it, go elsewhere, press.
+    if (![w isPinnedItem:t]) [w togglePin:nil];
+    [w navigateCurrentTab:@"https://example.org/keyassign-away"];
+    MenusWaitUntil(^{ return (BOOL)([t.url hasPrefix:@"https://example.org/"] && ![w isLoading]); }, 40, ^{
+      BOOL away = [t.url hasPrefix:@"https://example.org/"];
+      NSMenuItem* k3 = Press(w, @"⌃⌥⌘9");
+      MenusWaitUntil(^{ return (BOOL)([t.url hasPrefix:@"https://example.com/"] && ![w isLoading]); }, 40, ^{
+      BOOL reset = away && k3 == rst && [t.url isEqualToString:t.pinnedURL] && [t.pinnedURL hasPrefix:@"https://example.com/"];
+      [w showItem:t];
+      [w selfTestSetCookie:@"https://example.com/" name:@"ka_site" done:^{
+        [w selfTestSetCookie:@"https://example.org/" name:@"ka_other" done:^{
+          NSMenuItem* k4 = Press(w, @"⌃⌥⌘0");
+          MenusCookiesGone(w, @"ka_site", 40, ^(NSUInteger site) {
+            {
+              [w selfTestCountCookiesNamed:@"ka_other" done:^(NSUInteger other) {
+                BOOL cookies = k4 == clr && site == 0 && other == 1;
+                std::printf("SELFTEST-KEYASSIGN listed=%d saved=%d duplicate=%d rename=%d reset=%d cookies=%d\n", listed,
+                            saved, duplicate, rename, reset, cookies);
+                if (!saved || !duplicate || !rename || !reset || !cookies)
+                  std::printf("SELFTEST-KEYASSIGN-DEBUG k1=%s k2=%s k3=%s k4=%s fr=%s away=%d url=%s pin=%s site=%lu other=%lu\n",
+                              k1.title.UTF8String, k2.title.UTF8String, k3.title.UTF8String, k4.title.UTF8String,
+                              NSStringFromClass(fr.class).UTF8String, away, t.url.UTF8String, t.pinnedURL.UTF8String,
+                              (unsigned long)site, (unsigned long)other);
+                std::fflush(stdout);
+                for (NSMenuItem* it in all) SetShortcut(mm, ShortcutPath(it), nil, 0);
+                if ([w isPinnedItem:t]) {
+                  [w showItem:t];
+                  [w togglePin:nil];
+                }
+                [extra addObject:t];
+                [w archiveItems:extra];
+                BrowserClient::SetTestResponse("https://example.com/", "");
+                BrowserClient::SetTestResponse("https://example.org/", "");
+                done();
+              }];
+            }
+          });
+        }];
+      }];
+      });
+    });
+  });
+}
+
+// The find bar's panel over w (Arc's floating bar at the page card's top right), its field and its "N of M" label.
+static NSPanel* MenusFindBar(MainWindowController* w, NSSearchField** field, NSTextField** label) {
+  for (NSWindow* c in w.window.childWindows) {
+    if (![c isKindOfClass:NSPanel.class]) continue;
+    NSSearchField* f = nil;
+    NSTextField* l = nil;
+    for (NSView* v in c.contentView.subviews) {
+      if ([v isKindOfClass:NSSearchField.class]) f = (NSSearchField*)v;
+      else if ([v isKindOfClass:NSTextField.class] && !((NSTextField*)v).editable) l = (NSTextField*)v;
+    }
+    if (f && [f.placeholderString isEqualToString:@"Find in page"]) {
+      if (field) *field = f;
+      if (label) *label = l;
+      return (NSPanel*)c;
+    }
+  }
+  return nil;
+}
+
+// Presses keys[i..] one at a time, each time waiting for the find label to change, and collects what it reads.
+static void FindSteps(MainWindowController* w, NSTextField* label, NSArray<NSString*>* keys, NSUInteger i,
+                      NSMutableArray<NSString*>* seen, void (^then)(void)) {
+  if (i == keys.count) return then();
+  NSString* before = label.stringValue ?: @"";
+  Press(w, keys[i]);
+  MenusWaitUntil(^{ return (BOOL)(![label.stringValue isEqualToString:before]); }, 30, ^{
+    [seen addObject:label.stringValue ?: @"(nil)"];
+    FindSteps(w, label, keys, i + 1, seen, then);
+  });
+}
+
+// SELFTEST-FINDKEYS: find in page by Arc's keys. open: Cmd+F opens the bar; count: three matches read "1 of 3";
+// next: Cmd+G steps to "2 of 3", "3 of 3", then wraps to "1 of 3"; previous: Shift+Cmd+G steps back to "3 of 3";
+// none: a word that isn't there reads "No matches"; escape: Esc in the field closes the bar; noCmdE: Use Selection
+// to Find has no key, as in Arc (Cmd+E isn't Arc's).
+static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://find.example/",
+      "<html><head><title>find</title></head><body><p>apple pie</p><p>an apple</p><p>apple tree</p></body></html>");
+  [w openInNewTab:@"https://find.example/page"];
+  ArcItem* t = [w shownItem];
+  MenusPollTitle(t, @"find", 16, ^(NSString*) {
+    NSMenuItem* kf = Press(w, @"⌘F");
+    NSSearchField* field = nil;
+    NSTextField* label = nil;
+    NSPanel* bar = MenusFindBar(w, &field, &label);
+    BOOL open = kf && bar.isVisible && field && label;
+    field.stringValue = @"apple";
+    label.stringValue = @"";
+    NSMutableArray<NSString*>* seen = [NSMutableArray array];
+    FindSteps(w, label, @[ @"⌘G", @"⌘G", @"⌘G", @"⌘G", @"⇧⌘G" ], 0, seen, ^{
+      NSArray* want = @[ @"1 of 3", @"2 of 3", @"3 of 3", @"1 of 3", @"3 of 3" ];
+      BOOL count = seen.count > 0 && [seen[0] isEqual:want[0]];
+      BOOL next = seen.count >= 4 && [[seen subarrayWithRange:NSMakeRange(1, 3)] isEqual:[want subarrayWithRange:NSMakeRange(1, 3)]];
+      BOOL previous = seen.count >= 5 && [seen[4] isEqual:want[4]];
+      field.stringValue = @"zebra";
+      Press(w, @"⌘G");
+      MenusWaitUntil(^{ return (BOOL)[label.stringValue isEqualToString:@"No matches"]; }, 30, ^{
+        BOOL none = [label.stringValue isEqualToString:@"No matches"];
+        NSTextView* editor = (NSTextView*)[bar fieldEditor:YES forObject:field];
+        [(id<NSControlTextEditingDelegate>)w control:field textView:editor doCommandBySelector:@selector(cancelOperation:)];
+        BOOL escape = !bar.isVisible && !MenusFindBar(w, nil, nil);
+        NSMenuItem* use = MenusItemWithAction(NSApp.mainMenu, NSSelectorFromString(@"useSelectionToFind:"));
+        BOOL noCmdE = use && use.keyEquivalent.length == 0 && !MenusFirstWithKeys(NSApp.mainMenu, @"⌘E");
+        std::printf("SELFTEST-FINDKEYS open=%d count=%d next=%d previous=%d none=%d escape=%d noCmdE=%d\n", open, count,
+                    next, previous, none, escape, noCmdE);
+        if (!open || !count || !next || !previous || !none || !escape)
+          std::printf("SELFTEST-FINDKEYS-DEBUG seen=%s label=%s\n", [seen componentsJoinedByString:@","].UTF8String,
+                      label.stringValue.UTF8String);
+        std::fflush(stdout);
+        BrowserClient::SetTestResponse("https://find.example/", "");
+        [w archiveItems:@[ t ]];
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-NEWTABKEYS: Arc's Cmd+T. bar: Cmd+T brings up the big command bar over the page that's showing (dimmed
+// behind); noBlank: no tab is made while it's up, and the page stays the shown one; escape: Esc closes it and leaves no
+// tab behind; opens: an address and Return make exactly one new tab, at the top of Today, showing that address.
+static void RunNewTabKeysCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://newtab.example/",
+      "<html><head><title>newtab</title></head><body>new</body></html>");
+  [w openInNewTab:@"https://newtab.example/before"];
+  ArcItem* page = [w shownItem];
+  MenusPollTitle(page, @"newtab", 16, ^(NSString*) {
+    NSUInteger n0 = w.currentSpace.allTabs.count;
+    NSMenuItem* kt = Press(w, @"⌘T");
+    NSWindow* bar = w.commandBarWindow;
+    NSString* geo = w.commandBarGeometry;
+    BOOL barUp = kt && kt.action == @selector(newTab:) && bar.isVisible && [geo hasPrefix:@"compact=0 "] &&
+                 [geo containsString:@" scrim=1"];
+    BOOL noBlank = w.currentSpace.allTabs.count == n0 && [w shownItem] == page;
+    [w commandBarHandleSelectorForTest:@selector(cancelOperation:)];
+    BOOL escape = !bar.isVisible && w.currentSpace.allTabs.count == n0 && [w shownItem] == page;
+    Press(w, @"⌘T");
+    NSTextField* field = [w valueForKey:@"_commandField"];
+    field.stringValue = @"https://newtab.example/after";
+    [NSNotificationCenter.defaultCenter postNotificationName:NSControlTextDidChangeNotification object:field];
+    [w commandBarHandleSelectorForTest:@selector(insertNewline:)];
+    ArcItem* made = [w shownItem];
+    MenusPollTitle(made, @"newtab", 16, ^(NSString*) {
+      BOOL opens = made != page && w.currentSpace.allTabs.count == n0 + 1 &&
+                   [made.url isEqualToString:@"https://newtab.example/after"] &&
+                   w.currentSpace.unpinned.children.firstObject == made && !w.commandBarWindow.isVisible;
+      std::printf("SELFTEST-NEWTABKEYS bar=%d noBlank=%d escape=%d opens=%d\n", barUp, noBlank, escape, opens);
+      if (!barUp || !noBlank || !escape || !opens)
+        std::printf("SELFTEST-NEWTABKEYS-DEBUG geo=%s n0=%lu n=%lu made=%s\n", geo.UTF8String, (unsigned long)n0,
+                    (unsigned long)w.currentSpace.allTabs.count, made.url.UTF8String);
+      std::fflush(stdout);
+      BrowserClient::SetTestResponse("https://newtab.example/", "");
+      NSMutableArray* gone = [NSMutableArray arrayWithObject:page];
+      if (made != page) [gone addObject:made];
+      [w archiveItems:gone];
+      done();
+    });
+  });
+}
+
+void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, done); }); }); }); }); }); }); });
+}
+
+BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
+  void (*run)(MainWindowController*, void (^)(void)) = nullptr;
+  if ([only isEqualToString:@"exitcmd"]) run = RunExitCommandCheck;
+  if ([only isEqualToString:@"restoredata"]) run = RunRestoreDataCheck;
+  if ([only isEqualToString:@"spacemanager"]) run = RunSpaceManagerCheck;
+  if ([only isEqualToString:@"navkeys"]) run = RunNavKeysCheck;
+  if ([only isEqualToString:@"tabkeys"]) run = RunTabKeysCheck;
+  if ([only isEqualToString:@"keyassign"]) run = RunKeyAssignCheck;
+  if ([only isEqualToString:@"findkeys"]) run = RunFindKeysCheck;
+  if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
+  if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
+  if (!run) return NO;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    run(w, done);
+  });
+  return YES;
+}

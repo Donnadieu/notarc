@@ -36,6 +36,13 @@ set(APP_SRCS
   app/app_strings.h
   app/notarc_dark_mark.h
   app/app_strings.mm
+  app/parity_menus_selftests.h
+  app/parity_menus_selftests.mm
+  app/restore_data.h
+  app/restore_data.mm
+  app/space_manager.h
+  app/space_manager.mm
+  app/tab_cycle.mm
   app/library_panel.h
   app/library_panel.mm
   app/tab_thumbnails.h

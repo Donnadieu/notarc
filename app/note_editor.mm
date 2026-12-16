@@ -606,6 +606,9 @@ NSString* NoteMarkdown(NSAttributedString* a) {
   _textView.allowsUndo = YES;
   _textView.usesFontPanel = YES;
   _textView.usesRuler = NO;
+  // Edit > Find > Find and Replace (Opt+Cmd+F), as in Arc's notes: the find bar, with its replace field.
+  _textView.usesFindBar = YES;
+  _textView.incrementalSearchingEnabled = YES;
   _textView.importsGraphics = YES;
   _textView.automaticLinkDetectionEnabled = YES;
   _textView.defaultParagraphStyle = BodyStyle();

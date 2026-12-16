@@ -4,6 +4,27 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), in
+  its own CI job (Arc parity), so it stays under its 120 s stop and parts 1-4 keep their 3-core CI Macs to themselves; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
+- New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is
+  chosen; Esc leaves none behind; Return makes one, at the top of Today).
+- New checks: FINDKEYS (find in page by Arc's keys: Cmd+F, the match count, Cmd+G and Shift+Cmd+G stepping and
+  wrapping, No matches, Esc closes; Use Selection to Find has no key, as in Arc) and KEYASSIGN's saved step (a key
+  given in Settings > Shortcuts comes back after a relaunch).
+- A key given in Settings > Shortcuts to Arc's keyless commands (Clear Cookies and Refresh, Reset all tabs in this
+  Space, Duplicate, Rename Current Item) now does that command; checked by the new KEYASSIGN check.
+- Arc's hidden tab keys: Ctrl+Shift+Tab opens the tab switcher from its far end, Ctrl+Cmd+Left / Right cycle back
+  and forth through the tabs visited, and Tabs has Arc's hidden Duplicate and Rename Current Item (give them a key in
+  Settings > Shortcuts). New checks: TABKEYS, NAVKEYS (Back, Forward, Refresh, Force Refresh, Stop by their keys).
+- Spaces > Manage Spaces…, as in Arc's Space Manager: every Space side by side over the window with its Pinned and
+  Today tabs and folders. Drag a Space's handle to reorder Spaces, drag a tab or folder into another Space or another
+  place, click a Space's name to go there. Every one of Arc's 123 menu commands is now built. New check: SPACEMANAGER.
+- Help > Restore Data, as in Arc: NotArc keeps a dated copy of the sidebar each day (the newest 20, like Arc's
+  StorableSidebar copies) and lists them with their Spaces and tabs. Restore puts the chosen one back at a relaunch;
+  the sidebar it replaces is kept as a copy. 122 of Arc's 123 menu commands. New check: RESTOREDATA.
+- View > Exit (Esc), as in Arc: Esc closes a Peek, takes a page out of its own full screen, or leaves focus mode.
+  With none of them, or while typing in a field, Esc goes to the page as before. The Services menu is back in the
+  NotArc menu (it was dropped while empty at launch). 121 of Arc's 123 menu commands. New check: EXITCMD.
 - History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
   history") beside NotArc's mark instead of Chromium's logo, and Arc's own addresses work: arc://history (and any
   arc:// page) opens Chromium's page underneath. Delete browsing data opens in a NotArc tab; it opened a bare Chromium

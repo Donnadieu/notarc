@@ -60,6 +60,7 @@
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
+#import "app/restore_data.h"
 #import "app/archive_store.h"
 #import "app/arc_cookies.h"
 #import "app/tab_thumbnails.h"
@@ -202,7 +203,7 @@ static void WaitUntil(BOOL (^cond)(void), double timeoutSec, void (^then)(void))
 @synthesize draggingFormation, animatesToDestination, numberOfValidItemsForDrop;
 + (instancetype)infoForItem:(ArcItem*)item window:(NSWindow*)window {
   SelfTestDragInfo* d = [SelfTestDragInfo new];
-  d.pasteboard = [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest.drag"];
+  d.pasteboard = [NSPasteboard pasteboardWithName:[SelfTestPasteboard().name stringByAppendingString:@".drag"]];
   [d.pasteboard clearContents];
   [d.pasteboard setString:item.itemID ?: @"" forType:@"io.github.donnadieu.notarc.sidebar-item"];
   d.window = window;
@@ -647,6 +648,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
   NSError* error = nil;
   NSString* focused = nil;
   // Our own store wins; Arc's files are only imported when we have none yet.
+  // Help > Restore Data: a backup chosen last time goes into place first; then today's copy (Arc keeps dated copies).
+  if (SidebarRestoreApplyPending(storePath)) std::fprintf(stderr, "restored the sidebar from a backup\n");
+  if (!self.selfTest) SidebarBackupTake(storePath, 20 * 3600);
   NSArray<ArcSpace*>* spaces = SidebarStoreLoad(storePath, &focused, &error);
   self.freshInstall = spaces == nil && ![NSFileManager.defaultManager fileExistsAtPath:storePath];  // V56: first launch ever
   if (spaces) {
@@ -871,7 +875,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                             NSInteger soundsBefore = SoundEffectsPlayedForTest();
                             NSString* path = [w deliverCapture:area];
                             BOOL shutter = SoundEffectsPlayedForTest() == soundsBefore + 1;
-                            NSPasteboard* pb = [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"];
+                            NSPasteboard* pb = SelfTestPasteboard();
                             BOOL saved = path && [path hasPrefix:dir] && [[NSData dataWithContentsOfFile:path] isEqual:area];
                             BOOL copied = [[pb dataForType:NSPasteboardTypePNG] isEqual:area];
                             (void)sc;
@@ -1133,7 +1137,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
         if (!markdown) std::printf("SELFTEST-MAX-DEBUG md=[%s]\n", [md stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String ?: "nil");
         NSInteger general = NSPasteboard.generalPasteboard.changeCount;
         [w copyMarkdownOfItem:t done:^(NSString* md2) {
-          NSPasteboard* pb = [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"];
+          NSPasteboard* pb = SelfTestPasteboard();
           BOOL copied = md2.length && [[pb stringForType:NSPasteboardTypeString] isEqualToString:md2];
           BOOL generalUntouched = NSPasteboard.generalPasteboard.changeCount == general;
           [pb releaseGlobally];
@@ -3766,7 +3770,7 @@ static int StartLoopbackPongServer(void) {
     for (ArcItem* f in sp.favorites.children) [hosts addObject:[NSURL URLWithString:f.url ?: @""].host ?: @"-"];
     std::printf("SELFTEST-FAVORDER-DEBUG saved=%s:%s\n", sp.spaceID.UTF8String, [hosts componentsJoinedByString:@","].UTF8String);
     [w saveSidebarNow];
-    [[NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest.drag"] releaseGlobally];
+    [[NSPasteboard pasteboardWithName:[SelfTestPasteboard().name stringByAppendingString:@".drag"]] releaseGlobally];
     if (sp != start) [w switchToSpace:start];
     std::printf("SELFTEST-FAVDRAG click=%d noEarlyDrag=%d lifted=%d entered=%d spot=%d slides=%d animating=%d settled=%d "
                 "dropped=%d order=%d noClickAfterDrop=%d keptHome=%d persisted=%d sameProfileShared=%d otherProfileKept=%d "
@@ -4880,7 +4884,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         BOOL prevWrap = panes.count == 3 && w.shownItem == panes[(i0 + 2) % 3];
         [w focusNextPane:nil];
         [w shareSplitView:nil];
-        NSString* copied = [[NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"] stringForType:NSPasteboardTypeString];
+        NSString* copied = [SelfTestPasteboard() stringForType:NSPasteboardTypeString];
         NSArray* lines = [copied componentsSeparatedByString:@"\n"];
         BOOL share = lines.count == 3 && [copied containsString:@"https://example.com"] && [copied containsString:@"https://example.org"];
         BOOL general = ![[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqualToString:copied];
@@ -6218,7 +6222,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                    AuthCodeInText(@"Meeting at 10:30 on 2026") == nil && [AuthCodeInText(@"Code ABC-123") isEqualToString:@"ABC-123"];
       BOOL stale = EmailPeekMatch(entries, @"stale.net", NSDate.date, 30 * 60) == nil;
       NSString* copied = [w finishPeekEmail:@"www.example.com" status:200 body:atom];
-      NSString* pb = [[NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"] stringForType:NSPasteboardTypeString];
+      NSString* pb = [SelfTestPasteboard() stringForType:NSPasteboardTypeString];
       BOOL code = [copied isEqualToString:@"code:482913"] && [pb isEqualToString:@"482913"] &&
                   ![[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqualToString:@"482913"];
       NSString* peeked = [w finishPeekEmail:@"other.org" status:200 body:atom];
@@ -6248,7 +6252,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                    [linkImg containsObject:@"Open Link in Peek"] && [sel.firstObject hasPrefix:@"Search for \u201Ca long piece"] &&
                    titles(false, false, true, true).count == 0;
       ArcItem* t = w.shownItem;
-      NSPasteboard* pb = [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"];
+      NSPasteboard* pb = SelfTestPasteboard();
       [w handleLinkCommand:BrowserClient::kImageCopyAddress url:@"https://example.com/pic.png" text:nil fromBrowser:t.browserId];
       BOOL address = [[pb stringForType:NSPasteboardTypeString] isEqualToString:@"https://example.com/pic.png"];
       [w handleLinkCommand:BrowserClient::kPageCopyMarkdown url:@"https://example.org/p" text:nil fromBrowser:t.browserId];
@@ -7394,7 +7398,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showSiteSettings:nil];  // toggles closed (animated)
         [w resetSitePermissions:nil];
         BOOL cleared = [w sitePermissionsForOrigin:@"https://example.org"].count == 0;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // The popover closes animated; a busy CI Mac can take longer than a second to finish it (closed=0 there).
+        WaitUntil(^{ return (BOOL)!w.siteSettingsShown; }, 4, ^{
           std::printf("SELFTEST-SITESETTINGS shown=%d rows=%d stored=%d backToAsk=%d closed=%d reset=%d\n", shown, rowsOK, stored,
                       backToAsk, !w.siteSettingsShown, cleared);
         });
@@ -8113,6 +8118,17 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   if (mi.action == @selector(webAppearanceLabel:)) return NO;
   if (mi.action == @selector(setWebAppearance:)) mi.state = mi.tag == WebAppearanceMode() ? NSControlStateValueOn : NSControlStateValueOff;
   return YES;
+}
+// Help > Getting Started (Arc: showWelcomeToArc:): the welcome again, over the front window.
+- (IBAction)showGettingStarted:(id)sender {
+  [self.window showWelcome];
+}
+// Help > Restore Data (Arc: presentRestoreDataFlow:): the sidebar's dated copies, and the chosen one back.
+- (IBAction)restoreData:(id)sender {
+  RestoreDataWindowController* rd = [RestoreDataWindowController shared];
+  rd.testMode = self.selfTest;
+  __weak MainWindowController* w = self.window;
+  [rd showForStore:self.window.storePath ?: SidebarStorePath(self.selfTest) relaunch:^{ [w relaunchToApplyExtensions:nil]; }];
 }
 - (IBAction)showReleaseNotes:(id)sender {
   [self.window openInNewTab:@"https://github.com/Donnadieu/notarc/blob/main/CHANGELOG.md"];

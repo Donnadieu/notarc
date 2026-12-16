@@ -12,6 +12,7 @@ NSString* CleanLinkURL(NSString* url);
 
 NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a page title (V3)
 @class Boost;
+@class SpaceManagerView;
 @class LinkRouting;
 @class FaviconColors;
 @class BoostColorWheel;
@@ -42,6 +43,9 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 2 Dark
 NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
+
+// Self-tests: the stand-in clipboard, one per process (main_window.mm).
+NSPasteboard* SelfTestPasteboard(void);
 
 @interface MainWindowController : NSWindowController <NSWindowDelegate>
 - (instancetype)initWithSpaces:(NSArray<ArcSpace*>*)spaces focusedSpaceID:(NSString*)focusedID;
@@ -243,6 +247,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 // same command (Cmd+Opt+Shift+F) leaves it; full screen is the standard macOS one (Ctrl+Cmd+F).
 @property(nonatomic, readonly) BOOL focusMode;
 - (IBAction)toggleFocusMode:(id)sender;
+- (IBAction)exit:(id)sender;  // View > Exit (Esc): leaves a Peek, a page's full screen, focus mode
 // Space themes (Arc: Edit Theme Color, Change Space Icon). nil/empty colours = no theme.
 - (void)setTheme:(NSArray<NSString*>*)colors intensity:(double)intensity forSpace:(ArcSpace*)space;
 - (void)setIcon:(NSString*)emoji forSpace:(ArcSpace*)space;
@@ -258,6 +263,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (IBAction)newIncognitoWindow:(id)sender;
 // Multiple windows (#39): one shared sidebar; each window has its own Space and tab.
 - (IBAction)newWindow:(id)sender;
+- (IBAction)newBlankWindow:(id)sender;  // File > Blank Window: a new window without the Command Bar
 - (MainWindowController*)openNewWindowShowing:(ArcItem*)item;  // nil = the current Space's last tab
 - (void)moveItemToMainWindow:(ArcItem*)item;
 + (NSUInteger)openWindowCount;
@@ -287,6 +293,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (BOOL)removeExtensionWithID:(NSString*)extensionID;
 - (BOOL)extensionPickerButtonShown;  // tests
 - (NSInteger)relaunchRequestsForTest;
+- (IBAction)relaunchToApplyExtensions:(id)sender;  // quits and reopens NotArc (asks first if downloads are running)
 // The extension's action popup in a bubble under the picker button (Chrome-style pages; see extension_popup.h).
 - (ExtensionPopup*)showPopupOfExtension:(NotArcExtension*)extension;
 @property(nonatomic, readonly) ExtensionPopup* extensionPopup;  // the open bubble, or nil
@@ -490,6 +497,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 // Tests (PAGELOCK): the shown tab's Chrome-style page (nil with plain pages), and a Chrome-style page made over the
 // card like a tab's, so the check covers Chrome-style pages in either page mode. Close it with -close.
 - (ChromePageHost*)chromePageOfShownForTest;
+- (NSString*)devToolsSelectedPanelForTest;  // the panel Developer Tools opens on (its saved setting), or nil
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url;
 - (NSString*)sidebarAddressText;   // tests: the site shown in the sidebar address pill
 // Developer Mode (#68, per site): View > Turn On/Off Developer Mode for This Site, Site Settings, and the reset.
@@ -699,6 +707,11 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 // mode: 0 = other tabs, 1 = tabs above, 2 = tabs below (Today only). Returns how many were archived.
 - (NSUInteger)archiveTodayTabsRelativeTo:(ArcItem*)item mode:(int)mode;
 - (BOOL)moveItem:(ArcItem*)item toSpace:(ArcSpace*)space pinned:(BOOL)pinned;
+// The Space Manager's drag: from any Space into any Space's Pinned or Today, at `index` (-1 = the end).
+- (BOOL)moveItem:(ArcItem*)item fromSpace:(ArcSpace*)from toSpace:(ArcSpace*)to pinned:(BOOL)pinned index:(NSInteger)index;
+- (NSImage*)iconImageForItem:(ArcItem*)item;  // the site's icon, or a globe
+- (IBAction)toggleSpaceManager:(id)sender;    // View > Spaces > Manage Spaces… (Arc's Space Manager)
+- (SpaceManagerView*)spaceManager;            // nil while it's closed
 
 // Archive (Arc: auto-archive of Today tabs + Cmd+Shift+T style reopen).
 @property(nonatomic, copy) NSString* archivePath;
@@ -757,6 +770,16 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (void)applyWindowActive;
 - (void)applyWebAppearanceToAll;
 - (BOOL)sidebarDimmedForMain:(NSWindow*)main key:(NSWindow*)key appActive:(BOOL)appActive;  // tests
+// Window drags, as in Arc: a press on the window's own chrome (sidebar top and empty sidebar space, the margin round
+// the page card) moves the window; a press on a control, a row, the page or the sidebar's right edge doesn't.
+- (BOOL)windowDragsFromPoint:(NSPoint)p;  // p in window coordinates
+- (BOOL)pressIsOnPage:(NSPoint)p;          // the page card's: never a window drag
+// Tests: points (window coordinates) for each kind of place a press can land, named sidebarTop, sidebarEmpty,
+// cardTop, cardRight, cardBottom, cardLeft (the sidebar's right edge), page, pageTop (just inside the card's top),
+// button (the reload button), pill (the address pill). Window drags are counted, not run, while counting is on.
+- (NSDictionary<NSString*, NSValue*>*)windowDragPointsForTest;
+- (void)setCountsWindowDragsForTest:(BOOL)on;
+- (NSInteger)windowDragsForTest;
 - (BOOL)toolbarShown;
 - (NSUInteger)nativeFullScreenTogglesForTest;
 // Closing a Today tab registers an undo (Edit > Undo Close Tab, Cmd+Z when the page isn't handling it):
@@ -772,3 +795,13 @@ extern NSString* const kArcImportCompletedKey;  // NSDate: the import ran
 extern NSString* const kArcImportDeclinedKey;   // BOOL: "Not Now" on the launch offer
 BOOL ArcImportOfferDue(NSDictionary* prefs, BOOL arcDataExists);
 NSString* ArcImportSummary(NSDictionary* counts, NSDictionary* cookieReport);
+
+// Arc's hidden tab keys (app/tab_cycle.mm): Ctrl+Shift+Tab, Ctrl+Cmd+Left / Right, Duplicate, Rename Current Item.
+@interface MainWindowController (TabCycle)
+- (void)noteTabVisit:(ArcItem*)item;
+- (IBAction)switchToRecentTabBackward:(id)sender;
+- (IBAction)cycleTabBackward:(id)sender;
+- (IBAction)cycleTabForward:(id)sender;
+- (IBAction)duplicateCurrentItem:(id)sender;
+- (IBAction)renameCurrentItem:(id)sender;
+@end

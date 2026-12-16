@@ -11,6 +11,7 @@
 //   "+sel:#tag" / "+@Title"  a NotArc-only command (or submenu) kept as it is, next to the Arc commands it goes with
 //   "+Title | sel | keys"    the same, with a new title or keys (a key Arc gives to another command)
 //   "~..."                   hidden, its keys still work (Arc hides these too)
+// Keys: ⇤ is Shift+Tab's own character (Arc's Tab Switcher (backward) is ⌃⇧ and it).
 //   "@..."                   an alternate (shown while the extra modifier is held)
 //   "!Title | keys"          an Arc command NotArc doesn't have yet (the MENUBAR check lists these)
 //   "=Services"              macOS's Services submenu
@@ -42,7 +43,7 @@ Quit NotArc | terminate: | ⌘Q
 # File
 New Tab… | newTab: | ⌘T
 New Window | newWindow: | ⌘N
-!Blank Window | ⌃⌘N
+Blank Window | newBlankWindow: | ⌃⌘N
 New Incognito Window | newIncognitoWindow: | ⇧⌘N
 New Little Window | newLittleWindow: | ⌥⌘N
 Restore Last Closed Tab | reopenLastArchived: | ⇧⌘T
@@ -98,7 +99,7 @@ Select All | selectAll: | ⌘A
 ---
 > Find
 Find… | findInPage: | ⌘F
-!Find and Replace | ⌥⌘F
+Find and Replace | performFindPanelAction:#12 | ⌥⌘F
 Find Next | findNext: | ⌘G
 Find Previous | findPrevious: | ⇧⌘G
 Use Selection to Find | useSelectionToFind:
@@ -199,7 +200,7 @@ View Source | viewPageSource: | ⌥⌘U
 Developer Tools | toggleDevTools: | ⌥⌘I
 Inspect Elements | inspectElements: | ⌥⌘C
 JavaScript Console | showJavaScriptConsole: | ⌥⌘J
-!Network Inspector
+Network Inspector | networkInspector:
 Allow JavaScript from Apple Events | toggleJavaScriptFromAppleEvents:
 Toggle Developer Mode | toggleDeveloperMode: | ⌃D
 +resetDeveloperModeSites:
@@ -207,7 +208,7 @@ Toggle Developer Mode | toggleDeveloperMode: | ⌃D
 ---
 Enter/Exit Full Screen | toggleFullScreen: | ⌃⌘F
 +toggleFocusMode:
-!Exit | ⎋
+Exit | exit: | ⎋
 ---
 +translatePage:
 +toggleCalendar:
@@ -244,17 +245,22 @@ Previous Space | previousSpace: | ⌥⌘←
 +selectSpaceFromMenu:#7
 +selectSpaceFromMenu:#8
 ---
-!Manage Spaces…
+Manage Spaces… | toggleSpaceManager:
 # Tabs
 New Tab… | newTab: | ⌘T
 Pin/Unpin Tab | togglePin: | ⌘D
 +toggleFavorite:
 Open Little Window or Peek in… | openInMainWindow: | ⌘O
 New Folder… | newFolder:
+~Duplicate | duplicateCurrentItem:
+~Rename Current Item | renameCurrentItem:
 ---
 Next Tab | nextTab: | ⌥⌘↓
 Previous Tab | previousTab: | ⌥⌘↑
 ~Tab Switcher (forward) | switchToRecentTab: | ⌃⇥
+~Tab Switcher (backward) | switchToRecentTabBackward: | ⌃⇧⇤
+~Cycle Tab Forward | cycleTabForward: | ⌃⌘→
+~Cycle Tab Backward | cycleTabBackward: | ⌃⌘←
 ~+selectTabFromMenu:#0
 ~+selectTabFromMenu:#1
 ~+selectTabFromMenu:#2
@@ -300,10 +306,10 @@ View Boosts | showBoostsLibrary:
 ---
 Bring All to Front | arrangeInFront:
 # Help
-!Getting Started
+Getting Started | showGettingStarted:
 Essential Keyboard Shortcuts | showKeyboardShortcuts:
 Release Notes | showReleaseNotes:
-!Restore Data
+Restore Data | restoreData:
 Export Notes | exportAllNotes:
 ---
 > Troubleshooting
@@ -343,7 +349,7 @@ static void ParseKeys(NSString* keys, BOOL alternate, NSString** key, NSEventMod
   }
   NSString* rest = [keys substringFromIndex:i];
   NSDictionary* names = @{@"←" : @(NSLeftArrowFunctionKey), @"→" : @(NSRightArrowFunctionKey),
-                          @"↑" : @(NSUpArrowFunctionKey), @"↓" : @(NSDownArrowFunctionKey), @"⇥" : @('\t'),
+                          @"↑" : @(NSUpArrowFunctionKey), @"↓" : @(NSDownArrowFunctionKey), @"⇥" : @('\t'), @"⇤" : @(0x19),
                           @"↩" : @('\r'), @"⌫" : @(0x08), @"⎋" : @(0x1b)};
   NSString* k = rest.lowercaseString;
   if (names[rest]) {
@@ -366,7 +372,8 @@ static void TidySeparators(NSMenu* menu) {
     else if (!i.isHidden) lastWasSeparator = i.isSeparatorItem;
     if (i.submenu) {
       TidySeparators(i.submenu);
-      if (!i.submenu.numberOfItems && i.menu) [menu removeItem:i];  // every command in it is still to be built
+      // A submenu whose every command is still to be built goes; macOS's Services menu is empty until macOS fills it.
+      if (!i.submenu.numberOfItems && i.menu && i.submenu != NSApp.servicesMenu) [menu removeItem:i];
     }
   }
   while (menu.itemArray.lastObject.isSeparatorItem) [menu removeItem:menu.itemArray.lastObject];

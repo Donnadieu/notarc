@@ -1,6 +1,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "app/main_window.h"
 #include "app/app_strings.h"
+#import "app/space_manager.h"
 #import "app/arc_alert.h"
 #import "app/theme_picker.h"
 #import "app/floating_video.h"
@@ -1223,9 +1224,37 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 // The buttons ask the window's (private) -hasKeyAppearance; claiming it keeps the system buttons themselves in colour in
 // active and inactive windows alike. NotArc's own views don't follow it (the sidebar dims through applyWindowActive).
 @interface NotArcBrowserWindow : NSWindow
+@property(nonatomic) BOOL countsWindowDrags;  // tests: count window drags instead of running them
+@property(nonatomic) NSInteger windowDrags;
 @end
 @implementation NotArcBrowserWindow
 - (BOOL)hasKeyAppearance { return YES; }
+// Window drags, as in Arc: a press on the window's own chrome moves it, wherever that is (AppKit alone only moves a
+// window from its title bar strip), and a press on the page never does (AppKit moved it from the page's top 20 pt).
+- (void)sendEvent:(NSEvent*)e {
+  MainWindowController* owner = [self.delegate isKindOfClass:MainWindowController.class] ? (MainWindowController*)self.delegate : nil;
+  if (e.type == NSEventTypeLeftMouseDown && owner) {
+    NSPoint p = e.locationInWindow;
+    if (e.clickCount == 1 && [owner windowDragsFromPoint:p]) {
+      [self performWindowDragWithEvent:e];
+      return;
+    }
+    if ([owner pressIsOnPage:p] && self.movable) {
+      self.movable = NO;  // the title bar strip over the page's top: the press is the page's, not a window drag
+      [super sendEvent:e];
+      self.movable = YES;
+      return;
+    }
+  }
+  [super sendEvent:e];
+}
+- (void)performWindowDragWithEvent:(NSEvent*)e {
+  if (self.countsWindowDrags) {  // a hidden test window: a real drag loop would follow the real pointer
+    self.windowDrags++;
+    return;
+  }
+  [super performWindowDragWithEvent:e];
+}
 @end
 
 @interface PageDropView : NSView
@@ -3610,6 +3639,7 @@ static NSString* const kPiPExitJS =
   [self selectSidebarRowFor:item];
   [self updateToolbarAddress];
   if (![self isMainWindowController]) [MainWindowController saveWindowState];
+  if (switched) [self noteTabVisit:item];  // Cycle Tab Backward / Forward (tab_cycle.mm)
   if (switched) {  // tab thumbnails (#65): only (re)arms a timer here; the copy itself is never on the switch path
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     _showGeneration++;
@@ -7757,7 +7787,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   if (!png) { NSBeep(); return nil; }
   _lastCapture = png;
   _lastCaptureLink = [self itemCurrentURL:_shown];
-  NSPasteboard* pb = _captureDirectory ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  NSPasteboard* pb = _captureDirectory ? SelfTestPasteboard()
                                        : NSPasteboard.generalPasteboard;
   [pb clearContents];
   [pb setData:png forType:NSPasteboardTypePNG];
@@ -7835,7 +7865,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 }
 - (IBAction)copyLastCapture:(id)sender {
   if (!_lastCapture) return;
-  NSPasteboard* pb = _captureDirectory ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  NSPasteboard* pb = _captureDirectory ? SelfTestPasteboard()
                                        : NSPasteboard.generalPasteboard;
   [pb clearContents];
   [pb setData:_lastCapture forType:NSPasteboardTypePNG];
@@ -8444,8 +8474,17 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 
 // Arc: "Share Split View" copied an arc.net link to the whole split. Arc's link service is gone, so NotArc copies
 // every pane's address (one per line as text, plus a Markdown list) so the split can be shared and reopened.
+// The self-test's stand-in for the clipboard: one per process, so parts running side by side (and the parity part)
+// never read each other's copies (Dec 15 2026: CONTEXTMENU.copyImage read 0 when the parity part copied meanwhile).
+// Looked up by name on every call, never cached: checks call releaseGlobally when done, and a released pasteboard
+// object must not be used again (a cached one is the suspected cause of MAX.generalUntouched=0 on CI, Dec 15 2026).
+NSPasteboard* SelfTestPasteboard(void) {
+  return [NSPasteboard
+      pasteboardWithName:[NSString stringWithFormat:@"io.github.donnadieu.notarc.selftest.%d", NSProcessInfo.processInfo.processIdentifier]];
+}
+
 - (NSPasteboard*)copyPasteboard {
-  return self.selfTestProfiles ? [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.selftest"]
+  return self.selfTestProfiles ? SelfTestPasteboard()
                                : NSPasteboard.generalPasteboard;
 }
 
@@ -10985,6 +11024,13 @@ static NSArray<NSString*>* NewSpaceSwatches() {
                                     NSStringFromRect(want), host.pageWindow.contentView.layer.cornerRadius,
                                     _content.layer.cornerRadius];
 }
+- (NSString*)devToolsSelectedPanelForTest {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
+  CefRefPtr<CefValue> v = ctx ? ctx->GetPreference("devtools.preferences") : nullptr;
+  CefRefPtr<CefDictionaryValue> d = v && v->GetType() == VTYPE_DICTIONARY ? v->GetDictionary() : nullptr;
+  if (!d || !d->HasKey("panel-selected-tab")) return nil;
+  return [NSString stringWithUTF8String:d->GetString("panel-selected-tab").ToString().c_str()];
+}
 - (ChromePageHost*)chromePageOfShownForTest { return _shown ? _chromePages[@(_shown.browserId)] : nil; }
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url {
   if (!_client || !_content) return nil;
@@ -11057,6 +11103,32 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   }
   [self layoutContentArea];
   [self positionWindowButtons];  // the window buttons: hidden in focus mode and with the sidebar
+}
+// View > Exit (Esc), as in Arc (exit:): leaves the context the window is in, the innermost first: a Peek, a page in
+// its own full screen, focus mode, the sidebar peeking in. With none of them, or while a field is being typed in
+// (the Command Bar, Find, a rename), the item is off, so Esc goes to the page or the field as usual.
+- (NSString*)exitContext {
+  if (_peek) return @"peek";
+  NSResponder* fr = self.window.firstResponder;
+  if (self.commandBarWindow.isVisible || ([fr isKindOfClass:NSTextView.class] && ((NSTextView*)fr).isFieldEditor)) return nil;
+  if (_pageFullscreen) return @"page";
+  if (_focusMode) return @"focus";
+  if (_sidebarPeeking) return @"sidebarPeek";
+  return nil;
+}
+- (IBAction)exit:(id)sender {
+  NSString* c = [self exitContext];
+  if ([c isEqualToString:@"peek"]) {
+    [_peek.window close];
+  } else if ([c isEqualToString:@"page"]) {
+    auto it = _browsers.find(_pageFullscreenBrowser);
+    if (it != _browsers.end()) it->second->GetHost()->ExitFullscreen(true);
+    else [self browser:_pageFullscreenBrowser pageFullscreen:NO];
+  } else if ([c isEqualToString:@"focus"]) {
+    [self toggleFocusMode:nil];
+  } else if ([c isEqualToString:@"sidebarPeek"]) {
+    [self endSidebarPeek];
+  }
 }
 - (ArcItem*)shownItem { return _shown; }
 
@@ -11525,6 +11597,65 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
   [self applyWindowActive];
   BOOL dimmed = _sidebarScroll.alphaValue < 0.9 && _addressPill.alphaValue < 0.9 && _spaceBar.alphaValue < 0.9;
   return dimmed;
+}
+
+- (BOOL)windowDragsFromPoint:(NSPoint)p {
+  if ([self inNativeFullScreen] || _pageFullscreen) return NO;  // a full-screen window doesn't move
+  NSView* frame = self.window.contentView.superview;
+  NSView* hit = [frame hitTest:p];
+  if (!hit) return NO;
+  // The window's own backdrop and the bare parts of the sidebar: the sidebar top, the empty list below the last tab,
+  // and the margin round the page card (Arc moves the window from all of these).
+  if (hit == frame || hit == self.window.contentView || hit == _themeView || hit == _sidebar || hit == _sidebarNav ||
+      hit == _edgeStrip || hit == _sidebarScroll || hit == _sidebarScroll.contentView ||
+      ([hit isKindOfClass:NSVisualEffectView.class] && hit.superview == self.window.contentView))
+    return YES;
+  if (hit == _outline) return [_outline rowAtPoint:[_outline convertPoint:p fromView:nil]] < 0;
+  return NO;
+}
+
+// Whether a press at `p` lands on the page card (the page's own: never a window drag, also in the title bar strip).
+- (BOOL)pressIsOnPage:(NSPoint)p {
+  NSView* hit = [self.window.contentView.superview hitTest:p];
+  return hit && (hit == _content || [hit isDescendantOf:_content]);
+}
+
+- (NSDictionary<NSString*, NSValue*>*)windowDragPointsForTest {
+  NSView* root = self.window.contentView;
+  NSRect b = root.bounds, card = _content.frame;
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  auto put = ^(NSString* name, CGFloat x, CGFloat y) { d[name] = [NSValue valueWithPoint:[root convertPoint:NSMakePoint(x, y) toView:nil]]; };
+  if (!_sidebar.hidden) {
+    // Between the window buttons' line and the address pill, clear of the nav buttons.
+    put(@"sidebarTop", 130, NSMaxY(b) - 4);
+    // Below the last row of the tab list.
+    NSRect last = _outline.numberOfRows ? [_outline rectOfRow:_outline.numberOfRows - 1] : NSZeroRect;
+    NSRect lastIn = [root convertRect:last fromView:_outline];
+    NSRect list = [root convertRect:_sidebarScroll.bounds fromView:_sidebarScroll];
+    // Only when the list has room below its last tab (a full list has no empty space to press).
+    CGFloat y = _outline.numberOfRows ? NSMinY(lastIn) - 20 : NSMidY(list);
+    if (y > NSMinY(list) + 6) put(@"sidebarEmpty", NSMidX(list), MIN(y, NSMaxY(list) - 6));
+    put(@"cardLeft", NSMinX(card) - 1, NSMidY(card));
+    NSRect reload = [root convertRect:_sidebarNav.subviews.lastObject.frame fromView:_sidebarNav];
+    put(@"button", NSMidX(reload), NSMidY(reload));
+    NSRect pill = [root convertRect:_addressPill.bounds fromView:_addressPill];
+    put(@"pill", NSMidX(pill) - 30, NSMidY(pill));
+  } else {
+    put(@"cardLeft", NSMinX(card) / 2 + 3.5, NSMidY(card));  // the margin, clear of the 6 pt peek strip
+  }
+  put(@"cardTop", NSMidX(card), (NSMaxY(card) + NSMaxY(b)) / 2);
+  put(@"cardRight", (NSMaxX(card) + NSMaxX(b)) / 2, NSMidY(card));
+  put(@"cardBottom", NSMidX(card), NSMinY(card) / 2);
+  put(@"page", NSMidX(card), NSMidY(card));
+  put(@"pageTop", NSMidX(card), NSMaxY(card) - 6);
+  return d;
+}
+
+- (void)setCountsWindowDragsForTest:(BOOL)on {
+  ((NotArcBrowserWindow*)self.window).countsWindowDrags = on;
+}
+- (NSInteger)windowDragsForTest {
+  return [self.window isKindOfClass:NotArcBrowserWindow.class] ? ((NotArcBrowserWindow*)self.window).windowDrags : -1;
 }
 
 #pragma mark Context menus
@@ -12176,6 +12307,68 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     else [self layoutPanes];
   }
   return YES;
+}
+
+// The Space Manager's drag (Arc: SpaceManagementView): a tab or folder from any Space into any Space's Pinned or
+// Today, at a place in it. The open Space's sidebar follows; a tab leaving the open Space closes its page.
+- (BOOL)moveItem:(ArcItem*)item fromSpace:(ArcSpace*)from toSpace:(ArcSpace*)to pinned:(BOOL)pinned index:(NSInteger)index {
+  if (!item || !from || !to || item.isSection) return NO;
+  ArcItem* target = pinned ? to.pinned : to.unpinned;
+  if (!target || item == target || Contains(item, target)) return NO;
+  if (from == _space) {
+    ArcItem* parent = [self parentOfItem:item];
+    if (parent.isSplit) [self detachFromSplit:item keep:YES];
+  }
+  BOOL removed = NO;
+  NSInteger oldIndex = NSNotFound;
+  for (ArcItem* section in [self sectionsOfSpace:from]) {
+    if (section == target) oldIndex = [target.children indexOfObject:item];
+    removed = removed || RemoveItem(section, item);
+  }
+  if (!removed) return NO;
+  if (from != to) {
+    NSMutableArray<ArcItem*>* stack = [NSMutableArray arrayWithObject:item];
+    while (stack.count) {
+      ArcItem* t = stack.lastObject;
+      [stack removeLastObject];
+      if (t == _shown) _shown = nil;
+      [self unloadItem:t];
+      [stack addObjectsFromArray:t.children];
+    }
+  }
+  if (oldIndex != NSNotFound && index > oldIndex) index--;
+  if (index < 0 || index > (NSInteger)target.children.count) index = target.children.count;
+  [target.children insertObject:item atIndex:index];
+  if (from == _space || to == _space) {
+    [_outline reloadData];
+    for (ArcItem* section in [self sectionsOfSpace:_space]) [_outline expandItem:section];
+  }
+  [self scheduleSave];
+  if (from == _space && !_shown) {
+    ArcItem* first = _space.allTabs.firstObject;
+    if (first) [self showItem:first];
+    else [self layoutPanes];
+  }
+  return YES;
+}
+
+// View > Spaces > Manage Spaces… (Arc: toggleSpaceManager:).
+- (IBAction)toggleSpaceManager:(id)sender {
+  SpaceManagerView* m = [self spaceManager];
+  if (m) {
+    [m dismiss];
+    return;
+  }
+  m = [[SpaceManagerView alloc] initWithWindow:self];
+  m.frame = self.window.contentView.bounds;
+  m.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self.window.contentView addSubview:m positioned:NSWindowAbove relativeTo:nil];
+  [self.window makeFirstResponder:m];
+}
+- (SpaceManagerView*)spaceManager {
+  for (NSView* v in self.window.contentView.subviews)
+    if ([v isKindOfClass:SpaceManagerView.class]) return (SpaceManagerView*)v;
+  return nil;
 }
 
 #pragma mark Command bar and tab actions
@@ -13928,6 +14121,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (mi.action == @selector(exportNoteAsMarkdown:) || mi.action == @selector(copyNoteAsMarkdown:))
     return [self noteForExport] != nil;
   if (mi.action == @selector(newNoteInSplitView:)) return _space != nil && _splitItems.count < 4;
+  if (mi.action == @selector(exit:)) return [self exitContext] != nil;
   if (mi.action == @selector(clearArchive:)) return [self archive].count > 0;
   if (mi.action == @selector(stopLoadingPage:)) return [self isLoading];
   if (mi.action == @selector(viewPageSource:) || mi.action == @selector(clearCacheAndRefresh:))
@@ -14280,6 +14474,25 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
 - (IBAction)showJavaScriptConsole:(id)sender {
   if (![self runChromeCommand:"IDC_DEV_TOOLS_CONSOLE"] && [self currentBrowser] && ![self currentBrowser]->GetHost()->HasDevTools())
     [self toggleDevTools:sender];
+}
+// View > Developer > Network Inspector, as in Arc (networkInspector:): Developer Tools on the Network panel. The panel
+// Developer Tools opens on is its own saved setting (devtools.preferences, a JSON string), set before it opens.
+- (IBAction)networkInspector:(id)sender {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
+  if (ctx) {
+    CefRefPtr<CefValue> v = ctx->GetPreference("devtools.preferences");
+    CefRefPtr<CefDictionaryValue> d = v && v->GetType() == VTYPE_DICTIONARY ? v->GetDictionary()->Copy(false)
+                                                                             : CefDictionaryValue::Create();
+    d->SetString("panel-selected-tab", "\"network\"");
+    CefRefPtr<CefValue> nv = CefValue::Create();
+    nv->SetDictionary(d);
+    CefString error;
+    ctx->SetPreference("devtools.preferences", nv, error);
+  }
+  if (self.selfTestProfiles) return;  // test runs check the setting; no Developer Tools window on screen
+  auto b = [self currentBrowser];
+  if (b && b->GetHost()->HasDevTools()) b->GetHost()->CloseDevTools();
+  [self toggleDevTools:sender];
 }
 - (IBAction)openTaskManager:(id)sender { [self runChromeCommand:"IDC_TASK_MANAGER"]; }
 - (IBAction)castPage:(id)sender { [self runChromeCommand:"IDC_ROUTE_MEDIA"]; }
@@ -14846,6 +15059,11 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 - (IBAction)newWindow:(id)sender {
   MainWindowController* w = [self openNewWindowShowing:nil];
   if (!self.selfTestProfiles) [w showCommandBarForNewTab:YES];
+}
+
+// File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window, without the Command Bar New Window opens with.
+- (IBAction)newBlankWindow:(id)sender {
+  [self openNewWindowShowing:nil];
 }
 
 - (void)menuMoveToNewWindow:(NSMenuItem*)sender {

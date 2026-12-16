@@ -12,6 +12,10 @@
 #import "app/split_parity_selftests.h"
 #import "app/main_window.h"
 #import "app/settings.h"
+#import "app/shortcuts.h"
+#import "app/welcome.h"
+#import "app/note_editor.h"
+#import "app/parity_menus_selftests.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -215,7 +219,10 @@ static void FlattenMenu(NSMenu* menu, NSString* path, NSMutableArray<NSArray*>* 
   [menu update];  // validation can retitle items (AppKit does for full screen); read what a person would see
   for (NSMenuItem* it in menu.itemArray) {
     if (it.isHidden || it.isAlternate) continue;
-    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : it.title];
+    // AppKit retitles the full-screen item Enter or Exit Full Screen once it has been shown or validated (Arc's
+    // too); the list names it as Arc's menu file does.
+    NSString* t = it.action == @selector(toggleFullScreen:) ? @"Enter/Exit Full Screen" : it.title;
+    NSString* p = [path stringByAppendingFormat:@"/%@", it.isSeparatorItem ? @"---" : t];
     [out addObject:@[ p, MenuKeys(it) ]];
     if (it.submenu && ![it.title isEqualToString:@"Services"]) FlattenMenu(it.submenu, p, out);
   }
@@ -399,7 +406,9 @@ static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSStr
 // has real glyphs (not the missing-glyph box); color: an emoji drawn on a canvas is in colour (Apple Color Emoji);
 // anim: a CSS-animated reaction bubble moves; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
 // loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
-// normal Chrome one. webp and lottie need the network.
+// normal Chrome one; brand: the page's client hints name Google Chrome (navigator.userAgentData.brands and the
+// hints: Sec-CH-UA header on the page's request), as Arc's do (Arc sends Chrome's brand list; plain CEF says only "Chromium", and Google's own
+// sites serve a Chromium-only browser a reduced app). webp and lottie need the network.
 static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://meet.google.com/", "<html><head><title>emoji</title><style>body{font:64px -apple-system;margin:0}\n"
 "@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-200px)}}\n"
@@ -436,16 +445,22 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
 @" const g = document.createElement('canvas').getContext('webgl2'); r.webgl = g ? 1 : 0;\n"
 @" let ren = '-'; if (g) { const x = g.getExtension('WEBGL_debug_renderer_info'); ren = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }\n"
 @" r.ua = /Chrome\\/\\d+/.test(navigator.userAgent) && !/HeadlessChrome/.test(navigator.userAgent) ? 1 : 0;\n"
-@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-');\n"
+@" const br = navigator.userAgentData ? navigator.userAgentData.brands.map(b => b.brand + ' ' + b.version).join(', ') : '-';\n"
+@" r.brand = navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Google Chrome') ? 1 : 0;\n"
+@" document.title = 'em|' + [r.glyph, r.color, r.anim, r.webp, r.lottie, r.webgl, r.ua, r.decoder, r.offscreen, r.noto, r.brand].join('|') + '|' + ren.replace(/\\|/g, '/') + '|' + navigator.userAgent + '|' + (r.err || '-') + '|' + br.replace(/\\|/g, '/');\n"
 @"})()\n" inItem:t];
     PollTitle(t, @"em|", 20, ^(NSString* title) {
       NSArray* f = [title componentsSeparatedByString:@"|"];
-      int v[10] = {0};
-      for (int i = 0; i < 10 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
+      std::string hints = BrowserClient::LastTestClientHints();
+      int v[11] = {0};
+      for (int i = 0; i < 11 && (NSUInteger)i + 1 < f.count; ++i) v[i] = [f[i + 1] intValue];
       std::printf("SELFTEST-EMOJI chromePages=%d glyph=%d color=%d anim=%d webp=%d lottie=%d webgl=%d ua=%d decoder=%d "
-                  "offscreen=%d noto=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
-      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s\n", f.count > 11 ? [f[11] UTF8String] : "-",
-                  f.count > 12 ? [f[12] UTF8String] : "-", f.count > 13 ? [f[13] UTF8String] : "-");
+                  "offscreen=%d noto=%d brand=%d hints=%d\n", ChromePagesEnabled(), v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+                  v[7], v[8], v[9], v[10], hints.find("\"Google Chrome\"") != std::string::npos);
+      std::printf("SELFTEST-EMOJI-DEBUG hints=%s\n", hints.c_str());
+      std::printf("SELFTEST-EMOJI-DEBUG renderer=%s ua=%s err=%s brands=%s\n", f.count > 12 ? [f[12] UTF8String] : "-",
+                  f.count > 13 ? [f[13] UTF8String] : "-", f.count > 14 ? [f[14] UTF8String] : "-",
+                  f.count > 15 ? [f[15] UTF8String] : "-");
       std::fflush(stdout);
       BrowserClient::SetTestResponse("https://meet.google.com/", "");
       done();
@@ -521,6 +536,185 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
       });
     });
   });
+}
+
+// SELFTEST-WINDOWDRAG: which presses move the window, as in Arc (Omar, Dec 15: "In Arc, if I click either on the web
+// view or the browser window, everything moves together"). A press is sent to the window like a real one (a mouse
+// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). Moves the window:
+// sidebarTop, sidebarEmpty (below the last tab), cardTop/cardRight/cardBottom (the margin round the page card), and
+// with the sidebar hidden hiddenTop/hiddenLeft/hiddenRight/hiddenBottom. Doesn't: cardLeft (the sidebar's right edge
+// resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card: the page's own).
+// stayed: the page is still on the card afterwards (PR #242), window: the window didn't really move.
+static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  BrowserClient::SetTestResponse("https://windowdrag.example/",
+      "<!doctype html><title>wd</title><body style='margin:0;font:20px sans-serif'><p>Some text to select</p>"
+      "<a href='https://example.com/'>a link</a></body>");
+  [w openInNewTab:@"https://windowdrag.example/"];
+  ArcItem* t = w.shownItem;
+  NSRect start = win.frame;
+  [w setCountsWindowDragsForTest:YES];
+  NSMutableArray<NSString*>* debug = [NSMutableArray array];
+  // Presses at every named point; returns name -> 1 when the press started a window drag.
+  NSDictionary* (^pressAll)(NSString*) = ^NSDictionary*(NSString* prefix) {
+    NSMutableDictionary* got = [NSMutableDictionary dictionary];
+    NSDictionary<NSString*, NSValue*>* pts = [w windowDragPointsForTest];
+    for (NSString* name in [pts.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+      NSPoint p = pts[name].pointValue;
+      NSView* hit = [win.contentView.superview hitTest:p];
+      auto ev = ^(NSEventType type) {
+        return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:1
+                                  pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+      };
+      NSInteger before = [w windowDragsForTest];
+      [NSApp postEvent:ev(NSEventTypeLeftMouseUp) atStart:NO];  // ends any tracking loop the press starts
+      [win sendEvent:ev(NSEventTypeLeftMouseDown)];
+      while (NSEvent* left = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:nil inMode:NSDefaultRunLoopMode
+                                                  dequeue:YES])
+        (void)left;
+      NSString* key = prefix.length ? [prefix stringByAppendingString:[[name substringToIndex:1].uppercaseString
+                                                                          stringByAppendingString:[name substringFromIndex:1]]]
+                                    : name;
+      key = [key stringByReplacingOccurrencesOfString:@"hiddenCard" withString:@"hidden"];
+      got[key] = @([w windowDragsForTest] > before ? 1 : 0);
+      [debug addObject:[NSString stringWithFormat:@"%@=%@@%@", key, got[key], NSStringFromClass(hit.class)]];
+    }
+    return got;
+  };
+  PollTitle(t, @"wd", 30, ^(NSString*) {
+    NSMutableDictionary* got = [pressAll(@"") mutableCopy];
+    BOOL wasHidden = [w sidebarHidden];
+    if (!wasHidden) [w toggleSidebar:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      NSDictionary* hidden = pressAll(@"hidden");
+      for (NSString* k in @[ @"hiddenTop", @"hiddenLeft", @"hiddenRight", @"hiddenBottom", @"hiddenPage" ])
+        got[k] = hidden[k] ?: @(-1);
+      if (!wasHidden) [w toggleSidebar:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        ChromePageHost* host = [w chromePageOfShownForTest];
+        NSWindow* page = host.pageWindow;
+        BOOL stayed = !ChromePagesEnabled() || (page && page.parentWindow == win);
+        BOOL window = NSEqualPoints(win.frame.origin, start.origin);
+        [w setCountsWindowDragsForTest:NO];
+        auto yes = ^int(NSString* k) { return [got[k] intValue] == 1; };
+        auto no = ^int(NSString* k) { return [got[k] intValue] == 0; };
+        std::printf("SELFTEST-WINDOWDRAG sidebarTop=%d sidebarEmpty=%d cardTop=%d cardRight=%d cardBottom=%d cardLeft=%d "
+                    "button=%d pill=%d page=%d pageTop=%d hiddenTop=%d hiddenLeft=%d hiddenRight=%d hiddenBottom=%d "
+                    "hiddenPage=%d stayed=%d window=%d\n",
+                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), yes(@"cardRight"), yes(@"cardBottom"),
+                    no(@"cardLeft"), no(@"button"), no(@"pill"), no(@"page"), no(@"pageTop"), yes(@"hiddenTop"),
+                    yes(@"hiddenLeft"), yes(@"hiddenRight"), yes(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
+        std::printf("SELFTEST-WINDOWDRAG-DEBUG %s\n", [debug componentsJoinedByString:@" "].UTF8String);
+        std::fflush(stdout);
+        if (t && w.shownItem == t) [w closeCurrentTab];
+        BrowserClient::SetTestResponse("https://windowdrag.example/", "");
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-NETWORKINSPECTOR: View > Developer > Network Inspector, as in Arc (networkInspector:): Developer Tools
+// open on the Network panel. item: the item is there under Developer and the window takes it; panel: choosing it
+// sets Developer Tools' own saved panel to Network (the test run doesn't open the Developer Tools window itself).
+static void RunNetworkInspectorCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"View/Developer/Network Inspector");
+  BOOL item = it && it.action && [w respondsToSelector:it.action];
+  if (item) [NSApp sendAction:it.action to:w from:it];
+  NSString* panel = w.devToolsSelectedPanelForTest;
+  std::printf("SELFTEST-NETWORKINSPECTOR item=%d panel=%d\n", item, [panel isEqualToString:@"\"network\""]);
+  if (![panel isEqualToString:@"\"network\""]) std::printf("NETWORKINSPECTOR-DEBUG panel=%s\n", panel.UTF8String ?: "-");
+  std::fflush(stdout);
+  done();
+}
+
+// SELFTEST-FINDREPLACE: Edit > Find > Find and Replace (Opt+Cmd+F), as in Arc (arc_performFindPanelAction:), in a
+// note: the find bar opens with its replace field. item: the item is there with Arc's keys and asks for the replace
+// interface; enabled: a note's page takes it; bar: choosing it shows the find bar over the note.
+static void RunFindReplaceCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Edit/Find/Find and Replace");
+  BOOL keys = [it.keyEquivalent isEqualToString:@"f"] &&
+              (it.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+                  (NSEventModifierFlagOption | NSEventModifierFlagCommand);
+  BOOL item = it && keys && it.action == @selector(performFindPanelAction:) &&
+              it.tag == NSTextFinderActionShowReplaceInterface;
+  NSWindow* scratch = [[NSWindow alloc] initWithContentRect:NSMakeRect(-3000, -3000, 600, 400)
+                                                  styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+  scratch.releasedWhenClosed = NO;
+  scratch.alphaValue = 0.01;
+  NoteEditorView* ed = [[NoteEditorView alloc] initWithFrame:scratch.contentView.bounds];
+  ed.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [scratch.contentView addSubview:ed];
+  [scratch orderBack:nil];
+  NoteTextView* tv = ed.textView;
+  [tv.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:@"Groceries\ncat food, cat toy, cat bed"]];
+  [scratch makeFirstResponder:tv];
+  BOOL enabled = item && [tv validateUserInterfaceItem:it];
+  if (item) [tv performFindPanelAction:it];
+  NSScrollView* sv = tv.enclosingScrollView;
+  BOOL bar = sv.isFindBarVisible;
+  [scratch orderOut:nil];
+  [ed removeFromSuperview];
+  [scratch close];
+  std::printf("SELFTEST-FINDREPLACE item=%d enabled=%d bar=%d\n", item, enabled, bar);
+  std::fflush(stdout);
+  done();
+}
+
+// SELFTEST-BLANKWINDOW: File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window without the Command Bar
+// (File > New Window opens one with it). item: the item is there with Arc's keys and can be chosen; opened: it opens
+// one more window; noBar: that window shows no Command Bar; closed: closing it leaves the windows as they were.
+static void RunBlankWindowCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"File/Blank Window");
+  BOOL keys = [it.keyEquivalent isEqualToString:@"n"] &&
+              (it.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+                  (NSEventModifierFlagControl | NSEventModifierFlagCommand);
+  // The window's own command (a test window is never key, so it's sent to the window as the key one would be).
+  BOOL item = it && keys && it.action && [w respondsToSelector:it.action];
+  NSUInteger before = [MainWindowController openWindowCount];
+  NSWindow* front = nil;
+  if (item) {
+    NSSet* had = [NSSet setWithArray:NSApp.windows];
+    [NSApp sendAction:it.action to:w from:it];
+    for (NSWindow* x in NSApp.windows)
+      if (![had containsObject:x] && [x.delegate isKindOfClass:MainWindowController.class]) front = x;
+  }
+  MainWindowController* nw = (MainWindowController*)front.delegate;
+  BOOL opened = [MainWindowController openWindowCount] == before + 1 && nw;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    BOOL noBar = opened && !nw.commandBarWindow.isVisible;
+    [front close];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      BOOL closed = [MainWindowController openWindowCount] == before;
+      std::printf("SELFTEST-BLANKWINDOW item=%d opened=%d noBar=%d closed=%d\n", item, opened, noBar, closed);
+      std::fflush(stdout);
+      done();
+    });
+  });
+}
+
+// SELFTEST-GETTINGSTARTED: Help > Getting Started shows the welcome again, as Arc's does (its action is
+// showWelcomeToArc:). item: the menu item is there and can be chosen; shown: choosing it puts the welcome over the
+// window; closes: going through the welcome takes it away again; kept: the window's tabs are still there.
+static void RunGettingStartedCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"Help/Getting Started");
+  NSUInteger tabs = w.currentSpace.unpinned.children.count;
+  BOOL item = it && it.action && [NSApp targetForAction:it.action to:it.target from:it] != nil;
+  if (item) [it.menu performActionForItemAtIndex:[it.menu indexOfItem:it]];
+  WelcomeView* wv = w.welcomeViewForTest;
+  BOOL shown = wv && wv.superview == w.window.contentView;
+  for (int i = 0; i < 12 && w.welcomeViewForTest; ++i) {
+    if ([wv.page isEqual:@"import"]) [wv skipImport];
+    else [wv next];
+  }
+  BOOL closes = shown && w.welcomeViewForTest == nil;
+  BOOL kept = w.currentSpace.unpinned.children.count == tabs;
+  std::printf("SELFTEST-GETTINGSTARTED item=%d shown=%d closes=%d kept=%d\n", item, shown, closes, kept);
+  std::fflush(stdout);
+  done();
 }
 
 // SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
@@ -824,25 +1018,66 @@ static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
 }
 
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if (RunMenusParitySelfTest(window, only, done)) return YES;  // sections 14-19 (app/parity_menus_selftests.mm)
   if (RunHistoryParitySelfTest(window, only, done)) return YES;  // History (section 8): app/history_parity_selftests.mm
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
   if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
-  if ([only isEqualToString:@"parity"]) {  // the History, command bar and split view checks run after the rest
-    void (^rest)(void) = done;
-    done = ^{ RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, ^{ RunDownloadsParityChecks(window, rest); }); }); }); };
-  }
-  // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
-  if ([only isEqualToString:@"parity"]) {
+  // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as two runs side by side, parity1
+  // and parity2, each about half (45 s here): as one run it reached its 120 s stop on CI
+  // (Dec 16 2026). "parity" runs both chains one after the other, for a local run.
+  BOOL all = [only isEqualToString:@"parity"], first = all || [only isEqualToString:@"parity1"],
+       second = all || [only isEqualToString:@"parity2"];
+  if (first || second) {
+    // Second: three slow page checks, then History, command bar, split view, menus and keys (app/parity_menus_selftests.mm).
+    void (^runSecond)(void (^)(void)) = ^(void (^then)(void)) {
+      RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{
+        RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, ^{
+          RunMenusParityChecks(window, then); }); }); }); }); }); });
+    };
+    void (^last)(void) = done;
+    if (all) last = ^{ runSecond(done); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
-      RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, done); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }
   if ([only isEqualToString:@"pagefullscreen"]) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       RunPageFullscreenCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"networkinspector"]) {
+    [window openInNewTab:@"https://example.com/network-inspector"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunNetworkInspectorCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"findreplace"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunFindReplaceCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"blankwindow"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunBlankWindowCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"gettingstarted"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunGettingStartedCheck(window, done);
+    });
+    return YES;
+  }
+  if ([only isEqualToString:@"windowdrag"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      RunWindowDragCheck(window, done);
     });
     return YES;
   }
