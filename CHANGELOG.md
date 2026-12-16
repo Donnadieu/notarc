@@ -11,6 +11,22 @@ or later. From 0.5.0 on, NotArc updates itself.
   HISTORYSELECT (select and delete rows, Delete browsing data), HISTORYLOGO.
 - Command bar parity checks: CMDBARURL (Cmd+L opens the bar on the pill with the tab's address, all selected, as
   in Arc) and CMDACTIONS (every menu bar command, 222 of them, comes up by name in the bar).
+- History's tab reads as Arc's: the sidebar pill says arc://history/ (it said "history") and the tab has History's
+  blue clock (it had a grey globe). The command bar shows arc:// addresses for Chromium's pages. New check: HISTORYLOOK.
+- In dark mode, Chromium's pages (History) show NotArc's marigold mark in the header, as Arc shows its own (it was
+  Chromium's white logo). HISTORYLOGO checks it.
+- Downloads have Arc's right-click menu, in Arc's order and words: Open <file>, Copy <file>, Show in Finder, then
+  Hide from NotArc and Move to Trash (Cancel Download while it downloads), in Library > Downloads, the downloads
+  tray and the Downloads window. A finished download drags out of the Library as its file. New check: DOWNLOADMENU.
+- Close this Split Pane (^Shift-) closes the focused page, as in Arc ("Closes the Split View page that's currently in
+  focus"): a Today page goes to the Archive, a pinned one unloads. It used to keep the page as its own tab, which is
+  what Separate Page from Split View does. New check: SPLITCLOSE.
+- Command bar parity: CMDBARURL also checks that the bar has no copy button, as in Arc, and that Cmd+C there copies the
+  selected URL.
+- Split view parity check: SPLITDIVIDER (the gap between panes is the divider, with Arc's left-right or up-down
+  resize cursor, and a drag moves the boundary, side by side and stacked).
+- Split view parity check: SPLITADD (Add Split View is ^Shift= and opens the command bar; the page opens as a pane to
+  the right, or below for the horizontal command, and is shown; four panes at most, as in Arc).
 - Split view parity check: SPLITFOCUS (Focus Split View Pane 1-4 count panes left to right on screen, pane 4 with
   three panes does nothing, next and previous follow the same order).
 

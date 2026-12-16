@@ -21,6 +21,8 @@ NSString* ArchiveGroupTitle(NSDate* when, NSDate* now, NSCalendar* calendar);
 @property(nonatomic, copy) NSString* searchText;
 @property(nonatomic) BOOL card;               // a download card (icon, name, status, progress)
 @property(nonatomic) double progress;         // 0-1 while downloading; < 0 = none
+@property(nonatomic, copy) NSMenu* (^menu)(void);  // its right-click menu (Arc's download context menu), or nil
+@property(nonatomic, copy) NSString* dragPath;     // a finished download's file: dragging the card drags it out
 + (instancetype)entry:(NSString*)title detail:(NSString*)detail icon:(NSImage*)icon open:(void (^)(void))open;
 @end
 
@@ -30,6 +32,7 @@ NSString* ArchiveGroupTitle(NSDate* when, NSDate* now, NSCalendar* calendar);
 @interface DownloadCardView : NSView
 - (instancetype)initWithFrame:(NSRect)frame solid:(BOOL)solid;
 - (void)showEntry:(LibraryEntry*)entry textColor:(NSColor*)textColor;
+@property(nonatomic, readonly) NSString* dragPath;   // tests: the file a drag of this card carries, or nil
 @property(nonatomic, readonly) BOOL hasProgressBar;  // tests
 @end
 

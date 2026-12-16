@@ -1791,10 +1791,10 @@ NSInteger PageDropSide(NSPoint p, NSSize s) { return [PageDropView sideForPoint:
 @end
 
 @implementation SplitDividerView
-- (void)resetCursorRects {
-  [self addCursorRect:self.bounds
-               cursor:self.horizontal ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor];
-}
+// Arc's dragger handles use AppKit's own resize cursors: left-right between side-by-side panes, up-down between
+// stacked ones (SplitViewDraggerHandleView / SplitViewBottomDraggerHandleView).
+- (NSCursor*)cursor { return self.horizontal ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:self.cursor]; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
 - (void)mouseDown:(NSEvent*)event {}
 - (void)mouseDragged:(NSEvent*)event {
@@ -4089,6 +4089,7 @@ static NSString* OriginKey(NSString* origin);
 - (NSImage*)iconImageForItem:(ArcItem*)item {
   NSString* url = item.url.length ? item.url : item.pinnedURL;
   if (item.isSplit) url = item.children.firstObject.url;
+  if (NSImage* page = NotArcChromePageIcon(url)) return page;  // Arc: History's blue clock, Chromium's own favicon
   ArcSpace* space = [self spaceOwningItem:item] ?: _space;
   __weak MainWindowController* weakSelf = self;
   NSImage* img = [[FaviconStore shared] iconForURL:url databases:[self faviconDatabasesForSpace:space]
@@ -8403,15 +8404,18 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   [self scheduleSave];
 }
 
-// Removes the focused pane from the split; its tab stays in the sidebar.
+// Arc's Close this Split Pane: "Closes the Split View page that's currently in focus". The page closes like any tab
+// (a Today page goes to the Archive, a pinned one unloads and stays pinned) and the pane next to it is shown.
+// Separate Page from Split View is the one that keeps the page as its own tab.
 - (IBAction)closeSplitPane:(id)sender {
   if (![_splitItems containsObject:_shown]) return;
-  NSUInteger index = [_splitItems indexOfObject:_shown];
+  ArcItem* page = _shown;
+  NSUInteger index = [_splitItems indexOfObject:page];
   NSArray<ArcItem*>* rest = [_splitItems filteredArrayUsingPredicate:
-      [NSPredicate predicateWithBlock:^BOOL(ArcItem* t, NSDictionary*) { return t != self->_shown; }]];
+      [NSPredicate predicateWithBlock:^BOOL(ArcItem* t, NSDictionary*) { return t != page; }]];
   ArcItem* next = rest[MIN(index, rest.count - 1)];
-  [self detachFromSplit:_shown keep:YES];
-  [self showItem:next];
+  [self showItem:next];  // first, so closing the page doesn't pick some other tab to show
+  [self closeSidebarTab:page];
 }
 
 - (IBAction)focusNextPane:(id)sender {
@@ -12255,7 +12259,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     [_commandBar.contentView addSubview:_suggestionScroll];
   }
   _commandField.placeholderString = @"Search or Enter URL...";
-  _commandField.stringValue = (!newTab && _shown.url) ? _shown.url : @"";
+  _commandField.stringValue = (!newTab && _shown.url) ? NotArcDisplayURL(_shown.url) : @"";  // arc://history/ as in Arc
   // Clicking the pill (or Cmd+L) with the sidebar showing opens Arc's compact dropdown over the pill; a new tab gets
   // the big centred bar (Omar, Nov 11, from his Arc 1.169 screenshot).
   _commandCompact = !newTab && ![self sidebarCollapsed] && _addressPill && !_addressPill.isHiddenOrHasHiddenAncestor;
@@ -14406,6 +14410,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
                                        }];
       e.searchText = d.url;
       e.card = !media;  // Arc: downloads are cards with a progress bar
+      e.menu = ^NSMenu* { return DownloadContextMenu(d); };  // Arc's download context menu
+      if (d.state == DownloadComplete) e.dragPath = path;
       e.progress = d.state == DownloadInProgress ? (d.total > 0 ? (double)d.received / d.total : 0) : -1;
       if (path) [seen addObject:path];
       [out addObject:e];

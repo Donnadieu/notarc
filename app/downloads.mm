@@ -134,6 +134,20 @@ NSString* const DownloadsChangedNotification = @"NotArcDownloadsChanged";
   [self changed];
 }
 
+- (void)hide:(DownloadEntry*)entry {
+  if (!entry) return;
+  [_entries removeObject:entry];
+  [self changed];
+}
+
+- (BOOL)moveToTrash:(DownloadEntry*)entry {
+  if (!entry.path.length) return NO;
+  NSURL* file = [NSURL fileURLWithPath:entry.path];
+  BOOL ok = self.trashOverride ? self.trashOverride(file) : [NSFileManager.defaultManager trashItemAtURL:file resultingItemURL:nil error:nil];
+  if (ok) [self hide:entry];
+  return ok;
+}
+
 - (NSArray<DownloadEntry*>*)entriesMatching:(NSString*)query {
   if (!query.length) return _entries;
   return [_entries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(DownloadEntry* e, NSDictionary*) {
@@ -239,30 +253,13 @@ void DownloadsUpdated(CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItem
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
   [menu removeAllItems];
-  DownloadEntry* e = [self clickedEntry];
-  if (!e) return;
-  if (e.state == DownloadComplete) {
-    [menu addItemWithTitle:@"Open" action:@selector(openClicked:) keyEquivalent:@""].target = self;
-    [menu addItemWithTitle:@"Show in Finder" action:@selector(reveal:) keyEquivalent:@""].target = self;
-    [menu addItemWithTitle:@"Copy" action:@selector(copyFile:) keyEquivalent:@""].target = self;
+  // Arc's download context menu, the same one the Library's download cards show.
+  for (NSMenuItem* mi in [DownloadContextMenu([self clickedEntry]).itemArray copy]) {
+    [mi.menu removeItem:mi];
+    [menu addItem:mi];
   }
-  [menu addItemWithTitle:@"Copy Download Link" action:@selector(copyLink:) keyEquivalent:@""].target = self;
-  if (e.state == DownloadInProgress)
-    [menu addItemWithTitle:@"Cancel" action:@selector(cancelDownload:) keyEquivalent:@""].target = self;
 }
 
-- (void)reveal:(id)sender {
-  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:[self clickedEntry].path] ]];
-}
-- (void)copyFile:(id)sender {
-  [NSPasteboard.generalPasteboard clearContents];
-  [NSPasteboard.generalPasteboard writeObjects:@[ [NSURL fileURLWithPath:[self clickedEntry].path] ]];
-}
-- (void)copyLink:(id)sender {
-  [NSPasteboard.generalPasteboard clearContents];
-  [NSPasteboard.generalPasteboard setString:[self clickedEntry].url forType:NSPasteboardTypeString];
-}
-- (void)cancelDownload:(id)sender { [[DownloadManager shared] cancel:[self clickedEntry]]; }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tv { return _rows.count; }
 
@@ -291,3 +288,59 @@ void DownloadsUpdated(CefRefPtr<CefDownloadItem> item, CefRefPtr<CefDownloadItem
   return f;
 }
 @end
+
+// The target of every download context menu item; the item's representedObject is its DownloadEntry.
+@interface DownloadMenuTarget : NSObject
+@end
+@implementation DownloadMenuTarget
++ (instancetype)shared {
+  static DownloadMenuTarget* t;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ t = [DownloadMenuTarget new]; });
+  return t;
+}
+- (void)openDownload:(NSMenuItem*)sender {
+  DownloadEntry* e = sender.representedObject;
+  if (e.path.length) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:e.path]];
+}
+- (void)copyDownload:(NSMenuItem*)sender {
+  DownloadEntry* e = sender.representedObject;
+  if (!e.path.length) return;
+  NSPasteboard* pb = DownloadManager.shared.pasteboardOverride ?: NSPasteboard.generalPasteboard;
+  [pb clearContents];
+  [pb writeObjects:@[ [NSURL fileURLWithPath:e.path] ]];
+}
+- (void)revealDownload:(NSMenuItem*)sender {
+  DownloadEntry* e = sender.representedObject;
+  if (e.path.length) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:e.path] ]];
+}
+- (void)cancelDownload:(NSMenuItem*)sender { [DownloadManager.shared cancel:sender.representedObject]; }
+- (void)hideDownload:(NSMenuItem*)sender { [DownloadManager.shared hide:sender.representedObject]; }
+- (void)trashDownload:(NSMenuItem*)sender { [DownloadManager.shared moveToTrash:sender.representedObject]; }
+@end
+
+NSMenu* DownloadContextMenu(DownloadEntry* e) {
+  if (!e) return nil;
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Download"];
+  menu.autoenablesItems = NO;
+  DownloadMenuTarget* t = DownloadMenuTarget.shared;
+  void (^add)(NSString*, SEL) = ^(NSString* title, SEL action) {
+    NSMenuItem* mi = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+    mi.target = t;
+    mi.representedObject = e;
+  };
+  BOOL done = e.state == DownloadComplete && e.path.length && [NSFileManager.defaultManager fileExistsAtPath:e.path];
+  if (done) {
+    add([NSString stringWithFormat:@"Open %@", e.fileName], @selector(openDownload:));
+    add([NSString stringWithFormat:@"Copy %@", e.fileName], @selector(copyDownload:));
+    add(@"Show in Finder", @selector(revealDownload:));
+    [menu addItem:NSMenuItem.separatorItem];
+  }
+  if (e.state == DownloadInProgress) {
+    add(@"Cancel Download", @selector(cancelDownload:));
+    [menu addItem:NSMenuItem.separatorItem];
+  }
+  add(@"Hide from NotArc", @selector(hideDownload:));
+  if (done) add(@"Move to Trash", @selector(trashDownload:));
+  return menu;
+}

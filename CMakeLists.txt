@@ -31,7 +31,10 @@ set(APP_SRCS
   app/cmdbar_parity_selftests.mm
   app/split_parity_selftests.h
   app/split_parity_selftests.mm
+  app/downloads_parity_selftests.h
+  app/downloads_parity_selftests.mm
   app/app_strings.h
+  app/notarc_dark_mark.h
   app/app_strings.mm
   app/library_panel.h
   app/library_panel.mm
@@ -201,6 +204,7 @@ foreach(_suffix_list ${CEF_HELPER_APP_SUFFIXES})
   add_executable(${_helper_target} MACOSX_BUNDLE app/process_helper.cc)
   SET_EXECUTABLE_TARGET_PROPERTIES(${_helper_target})
   add_dependencies(${_helper_target} libcef_dll_wrapper)
+  target_include_directories(${_helper_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${_helper_target} libcef_dll_wrapper ${CEF_STANDARD_LIBS})
   set_target_properties(${_helper_target} PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${_helper_info_plist}
