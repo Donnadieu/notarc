@@ -56,6 +56,7 @@
 #import "app/arc_menu_bar.h"
 #include "include/cef_version.h"
 #import "app/parity_selftests.h"
+#include "app/app_strings.h"
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
@@ -8380,7 +8381,8 @@ int main(int argc, char* argv[]) {
     // Live easel clips (#49) refresh in a hidden off-screen browser; tabs stay windowed.
     settings.windowless_rendering_enabled = true;
 
-    if (!CefInitialize(main_args, settings, nullptr, nullptr)) return CefGetExitCode();
+    // NotArcBrowserApp: Chromium's own pages name NotArc where Arc's name Arc (app/app_strings.mm).
+    if (!CefInitialize(main_args, settings, NotArcBrowserApp(), nullptr)) return CefGetExitCode();
     SettingsRegisterDefaults();
     if (selfTest) SettingsUseMemoryOnly();
     PasswordStoreConfigure(selfTest);  // tests: throwaway in-memory key, never the Keychain

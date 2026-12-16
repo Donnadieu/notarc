@@ -3,6 +3,17 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## Unreleased
+- History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
+  history") beside NotArc's mark instead of Chromium's logo, and Arc's own addresses work: arc://history (and any
+  arc:// page) opens Chromium's page underneath. Delete browsing data opens in a NotArc tab; it opened a bare Chromium
+  window. New checks: HISTORYARC (search, Cmd-click and middle-click to a new tab, click, Remove from history),
+  HISTORYSELECT (select and delete rows, Delete browsing data), HISTORYLOGO.
+- Command bar parity checks: CMDBARURL (Cmd+L opens the bar on the pill with the tab's address, all selected, as
+  in Arc) and CMDACTIONS (every menu bar command, 222 of them, comes up by name in the bar).
+- Split view parity check: SPLITFOCUS (Focus Split View Pane 1-4 count panes left to right on screen, pane 4 with
+  three panes does nothing, next and previous follow the same order).
+
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
   of the page again. With Chrome-style pages, the next tab's page covered its right side. New check: FLOATABOVE.

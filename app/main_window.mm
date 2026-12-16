@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import "app/main_window.h"
+#include "app/app_strings.h"
 #import "app/arc_alert.h"
 #import "app/theme_picker.h"
 #import "app/floating_video.h"
@@ -137,6 +138,8 @@ cef_cookie_same_site_t SameSiteFromChromiumDB(int v) {
 NSString* ResolveCommandBarInput(NSString* input) {
   NSString* text = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (!text.length) return nil;
+  // Arc's own pages are arc://<page> (arc://history, arc://extensions...): Chromium's chrome://<page> underneath.
+  if ([text.lowercaseString hasPrefix:@"arc://"]) return [@"chrome://" stringByAppendingString:[text substringFromIndex:6]];
   BOOL hasScheme = [text rangeOfString:@"://"].location != NSNotFound || [text hasPrefix:@"about:"];
   BOOL looksLikeHost = [text rangeOfString:@" "].location == NSNotFound &&
                        ([text containsString:@"."] || [text hasPrefix:@"localhost"]);
@@ -3286,6 +3289,7 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
   _client->set_load_end_callback([weakSelf](int browserId, const std::string& url) {
     [OwnerOf(browserId, weakSelf) updateNavButtons];
     [OwnerOf(browserId, weakSelf) applyBoostToBrowser:browserId url:[NSString stringWithUTF8String:url.c_str()]];
+    [OwnerOf(browserId, weakSelf) runChromePageScriptInBrowser:browserId url:url];
     [OwnerOf(browserId, weakSelf) applyAdBlockCosmeticsToBrowser:browserId url:[NSString stringWithUTF8String:url.c_str()]];
     [OwnerOf(browserId, weakSelf) installCallHookInBrowser:browserId];
     [OwnerOf(browserId, weakSelf) detectLanguageInBrowser:browserId url:[NSString stringWithUTF8String:url.c_str()]];
@@ -6042,14 +6046,20 @@ static NSString* AdBlockSiteKey(NSString* host) {
 }
 
 - (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y {
+  [self clickPageForTest:item x:x y:y middle:NO command:NO];
+}
+
+- (void)clickPageForTest:(ArcItem*)item x:(int)x y:(int)y middle:(BOOL)middle command:(BOOL)command {
   auto it = _browsers.find(item.browserId);
   if (it == _browsers.end()) return;
   CefMouseEvent m;
   m.x = x;
   m.y = y;
+  m.modifiers = (command ? EVENTFLAG_COMMAND_DOWN : 0) | (middle ? EVENTFLAG_MIDDLE_MOUSE_BUTTON : 0);
+  cef_mouse_button_type_t b = middle ? MBT_MIDDLE : MBT_LEFT;
   it->second->GetHost()->SendMouseMoveEvent(m, false);
-  it->second->GetHost()->SendMouseClickEvent(m, MBT_LEFT, false, 1);
-  it->second->GetHost()->SendMouseClickEvent(m, MBT_LEFT, true, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, b, false, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, b, true, 1);
 }
 
 - (ArcItem*)hungItem { return _hungItem; }
@@ -8775,7 +8785,10 @@ BOOL OpensLittleWindowForClick(NSEventModifierFlags mods, BOOL gesture) {
 }
 
 - (BOOL)handleOpenURL:(NSString*)url fromBrowser:(int)browserId disposition:(int)disposition userGesture:(BOOL)gesture {
-  if (![url hasPrefix:@"http://"] && ![url hasPrefix:@"https://"]) return NO;
+  // Chromium's own pages (History, Settings) open others of theirs, e.g. History > Delete browsing data: a NotArc tab,
+  // as Arc opens its arc:// pages in its own tabs.
+  BOOL chromePage = ChromePagesEnabled() && [url hasPrefix:@"chrome://"];
+  if (![url hasPrefix:@"http://"] && ![url hasPrefix:@"https://"] && !chromePage) return NO;
   if (![self itemForBrowser:browserId]) return NO;  // e.g. from a Peek or Little Window: let CEF handle it
   __weak MainWindowController* weakSelf = self;
   NSEventModifierFlags mods = self.testClickModifiers ?: NSEvent.modifierFlags;
@@ -9573,6 +9586,14 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   if (b) [boosted addObject:@(browserId)]; else [boosted removeObject:@(browserId)];
   CefRefPtr<CefFrame> f = it->second->GetMainFrame();
   f->ExecuteJavaScript(BoostApplyScript(b).UTF8String, f->GetURL(), 0);
+}
+// Chromium's own pages: NotArc's fixes so they act as Arc's do (app/app_strings.mm).
+- (void)runChromePageScriptInBrowser:(int)browserId url:(const std::string&)url {
+  std::string js = NotArcChromePageScript(url);
+  auto it = _browsers.find(browserId);
+  if (js.empty() || it == _browsers.end()) return;
+  CefRefPtr<CefFrame> f = it->second->GetMainFrame();
+  f->ExecuteJavaScript(js, f->GetURL(), 0);
 }
 - (void)applyBoostsEverywhere {
   for (auto& kv : _browsers) [self applyBoostToBrowser:kv.first url:[NSString stringWithUTF8String:MainFrameURL(kv.second).c_str()]];
