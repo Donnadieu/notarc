@@ -5652,7 +5652,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-ROWMOTION grow=%d closeShrinks=%d\n", grew, shrank);
         NSString* metrics = w.layoutMetricsForTest;  // V63/V64: Arc's type and measurements, read from the live layout
         NSString* want = @"sidebar=273 inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
-                         @"tab=14-medium space=13-semibold address=13-regular command=20";
+                         @"tab=14-medium space=13-semibold address=13-regular command=18";
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
         NSString* drag = w.dragLookForTest;  // V21: gap opens, lifted pill, folder lights up, page drop splits
@@ -6552,12 +6552,12 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showCommandBarForNewTab:YES];
         NSString* style = w.commandBarStyle;
         [w hideCommandBar];
-        BOOL styled = [style containsString:@"sel=292EC1"] && [style containsString:@"rowClass=CommandRowView"] &&
+        BOOL styled = ([style containsString:@"sel=8F94FF"] || [style containsString:@"sel=4148D7"]) && [style containsString:@"rowClass=CommandRowView"] &&
                       [style containsString:@"divider=1"] && [style containsString:@"placeholder=Search or Enter URL..."] &&
                       [style containsString:@"cell=NSTableCellView"];
         if (!styled) std::printf("SELFTEST-CMDSTYLE-DEBUG %s\n", style.UTF8String);
         {  // Visual parity V5: Arc's big centred bar: opaque card, 20 pt input, 40 pt rows, Return's action on the pill.
-          BOOL card = [style containsString:@"card=CommandBarCardView"] && [style containsString:@"font=20"] &&
+          BOOL card = [style containsString:@"card=CommandBarCardView"] && [style containsString:@"font=18"] &&
                       [style containsString:@"row=50"] && [style containsString:@"scrim=1"];
           BOOL centred = [style hasSuffix:@"centred=1"];
           BOOL hint = ![style containsString:@"hint=-"];
@@ -6609,8 +6609,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           std::printf("SELFTEST-ADDRBAR compact=%d pageFirst=%d insideKeeps=%d outsideCloses=%d escCloses=%d focusCloses=%d bigForNewTab=%d\n",
                       compact, pageFirst, insideKeeps, outsideCloses, escCloses, focusCloses, bigForNewTab);
           if (!compact || !bigForNewTab) std::printf("SELFTEST-ADDRBAR-DEBUG compact: %s | big: %s\n", geo.UTF8String, big.UTF8String);
-          // Omar, Nov 11 (V71): Arc's command bar card is see-through (the Space's colour shows through) with 10 pt corners.
-          BOOL radius = [big containsString:@" radius=10 "], seeThrough = [big containsString:@" translucent=1"];
+          // Omar, Nov 11 (V71): Arc's command bar card is see-through (the Space's colour shows through); Arc 1.177's
+          // corners are 12 pt (SELFTEST-CMDLOOK).
+          BOOL radius = [big containsString:@" radius=12 "], seeThrough = [big containsString:@" translucent=1"];
           std::printf("SELFTEST-NEWTABLOOK radius=%d translucent=%d\n", radius, seeThrough);
         }
         {  // Visual parity V30/V31: empty bar shows recent tabs and actions; a site's name + Tab starts Site Search

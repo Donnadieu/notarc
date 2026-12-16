@@ -416,6 +416,7 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
       if ([cmd isEqual:@"cmdbar"] && arg.length) {
         NSTextField* f = [c valueForKey:@"_commandField"];
         f.stringValue = arg;
+        f.currentEditor.selectedRange = NSMakeRange(arg.length, 0);  // the caret after what's typed, as typing leaves it
         [(id<NSTextFieldDelegate>)c controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
                                                                                        object:f]];
       }
