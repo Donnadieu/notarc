@@ -6398,6 +6398,13 @@ static NSString* RelativeAgo(NSDate* d) {
 - (IBAction)reloadPage:(id)sender { if (auto b = [self currentBrowser]) b->Reload(); }
 - (IBAction)hardReload:(id)sender { if (auto b = [self currentBrowser]) b->ReloadIgnoreCache(); }
 - (BOOL)hasLiveBrowser { return [self currentBrowser] != nullptr; }
+- (void)startDownload:(NSString*)url {
+  auto b = [self currentBrowser];
+  if (b) b->GetHost()->StartDownload(url.UTF8String);
+}
+
+// Self-test (declared in main.mm, not main_window.h): downloads url from item's web view. NO (nothing started) while
+// that tab has no page yet: Chromium drops a download asked of a web view that hasn't committed its first page.
 - (BOOL)startDownload:(NSString*)url inItem:(ArcItem*)item {
   auto it = _browsers.find(item.browserId);
   CefRefPtr<CefBrowser> b = it == _browsers.end() ? nullptr : it->second;

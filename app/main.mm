@@ -71,6 +71,11 @@
 #include "include/cef_command_line.h"
 #include "include/wrapper/cef_library_loader.h"
 
+// Declared here, not in main_window.h, so the test doesn't make every file that includes that header rebuild.
+@interface MainWindowController (SelfTestDownloads)
+- (BOOL)startDownload:(NSString*)url inItem:(ArcItem*)item;  // NO while that tab has no page yet
+@end
+
 // CEF requires the NSApplication subclass to implement CefAppProtocol.
 @interface NotArcApplication : NSApplication <CefAppProtocol> {
   BOOL _handlingSendEvent;
@@ -8116,12 +8121,22 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                             disposition:CEF_WOD_NEW_BACKGROUND_TAB userGesture:YES];
       BOOL unknownIgnored = ![w handleOpenURL:@"https://example.net/x" fromBrowser:-1 disposition:CEF_WOD_NEW_WINDOW
                                   userGesture:YES];
+      // Still shown: the page stays in front once the links are opened, and the Cmd-click's tab never comes to the
+      // front over the next 0.5 s (read every 20 ms). Not "the same tab is shown 0.5 s later": other checks show their
+      // own tabs meanwhile (CI, 2 of 60 runs, and once on a Mac: stillShown=0 at PINNED's start).
+      __block BOOL stayedBehind = w.shownItem.browserId == shown;
+      __block NSString* cameForward = stayedBehind ? nil : w.shownItem.url;
+      NSTimer* watch = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer*) {
+        if ([w.shownItem.url hasPrefix:@"https://example.net/cmd"]) stayedBehind = NO, cameForward = w.shownItem.url;
+      }];
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        [watch invalidate];
+        if ([w.shownItem.url hasPrefix:@"https://example.net/cmd"]) stayedBehind = NO, cameForward = w.shownItem.url;
+        if (!stayedBehind) std::printf("SELFTEST-OPEN-DEBUG shown=%s\n", cameForward.UTF8String ?: "-");
         std::printf("SELFTEST-SPLIT2 leftInsertedBefore=%d topStacked=%d flipped=%d\n", leftIdxOK, stacked, flipped);
         std::printf("SELFTEST-OPEN shiftPeek=%d peeking=%d cmdBackground=%d todayDelta=%ld stillShown=%d unknownIgnored=%d\n",
                     peekHandled, [w isPeeking], bgHandled,
-                    (long)(w.currentSpace.unpinned.children.count - todayBefore), w.shownItem.browserId == shown,
-                    unknownIgnored);
+                    (long)(w.currentSpace.unpinned.children.count - todayBefore), stayedBehind, unknownIgnored);
         [w closePeek];
       });
     });
