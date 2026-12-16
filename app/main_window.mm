@@ -1735,8 +1735,14 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 }
 @end
 
+// Arc's Space title row (shots/arc/4/space-header-hover-*): at rest only the name, at the row's start; on hover the
+// row tints (rounded 8), a chevron fades in at its start, the name slides right past it and "…" shows at the end.
 @interface SpaceHeaderView : NSView
 @property(nonatomic, weak) NSView* reveal;
+@property(nonatomic, weak) NSButton* chevron;
+@property(nonatomic, weak) NSView* title;
+@property(nonatomic, readonly) CALayer* tintLayer;
+@property(nonatomic) CGFloat restX, hoverX;
 @property(nonatomic, copy) NSMenu* (^menuProvider)(void);
 @end
 @implementation SpaceHeaderView
@@ -1748,8 +1754,53 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
                                                              NSTrackingInVisibleRect
                                                        owner:self userInfo:nil]];
 }
-- (void)mouseEntered:(NSEvent*)e { self.reveal.alphaValue = 1; }
-- (void)mouseExited:(NSEvent*)e { self.reveal.alphaValue = 0; }
+- (CALayer*)tintLayer {
+  if (!self.layer) self.wantsLayer = YES;
+  CALayer* t = self.layer.sublayers.firstObject;
+  if (![t.name isEqual:@"spaceHeaderTint"]) {
+    t = [CALayer layer];
+    t.name = @"spaceHeaderTint";
+    t.cornerRadius = 8;
+    t.opacity = 0;
+    [self.layer insertSublayer:t atIndex:0];
+  }
+  return t;
+}
+- (void)layout {
+  [super layout];
+  self.tintLayer.frame = NSInsetRect(self.bounds, 0, 1);
+}
+- (void)updateLayer {
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  self.tintLayer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.10 : 0.05].CGColor;
+}
+- (BOOL)wantsUpdateLayer { return YES; }
+- (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
+- (void)setHovered:(BOOL)on {
+  if (self.window && [self.window.firstResponder isKindOfClass:NSTextView.class] &&
+      [(NSView*)self.window.firstResponder isDescendantOf:self])
+    on = NO;  // renaming in place: Arc's own tint and Done, no hover look
+  [self updateLayer];
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15];
+  self.tintLayer.opacity = on ? 1 : 0;
+  [CATransaction commit];
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* c) {
+    c.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15;
+    self.reveal.animator.alphaValue = on ? 1 : 0;
+    self.chevron.animator.alphaValue = on ? 1 : 0;
+    if (self.title) {
+      NSRect f = self.title.frame;
+      CGFloat right = NSMaxX(f);
+      f.origin.x = on ? self.hoverX : self.restX;
+      f.size.width = right - f.origin.x;
+      self.title.animator.frame = f;
+    }
+  }];
+}
+- (void)mouseEntered:(NSEvent*)e { [self setHovered:YES]; }
+- (void)mouseExited:(NSEvent*)e { [self setHovered:NO]; }
 - (NSMenu*)menuForEvent:(NSEvent*)e { return self.menuProvider ? self.menuProvider() : nil; }
 @end
 
@@ -2979,7 +3030,7 @@ static char kSpaceIconFillerKey;
     return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
   }];
   _spaceHeaderTitle.lineBreakMode = NSLineBreakByTruncatingTail;
-  _spaceHeaderTitle.frame = NSMakeRect(7, 8, _spaceHeader.bounds.size.width - 44, 18);
+  _spaceHeaderTitle.frame = NSMakeRect(9, 8, _spaceHeader.bounds.size.width - 44, 18);
   [_spaceHeader addSubview:_spaceHeaderTitle];
   NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"Space menu"]
                                       target:self action:@selector(showSpaceMenu:)];
@@ -2990,6 +3041,19 @@ static char kSpaceIconFillerKey;
   more.alphaValue = 0;
   [_spaceHeader addSubview:more];
   header.reveal = more;
+  // Arc: chevron centred 17 pt in, the name at 37 pt on hover (9 pt at rest), "…" centred 14 pt from the end.
+  NSButton* chev = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil]
+                                      target:self action:@selector(togglePinnedSection:)];
+  chev.bordered = NO;
+  chev.contentTintColor = NSColor.secondaryLabelColor;
+  chev.frame = NSMakeRect(17 - 9, 8, 18, 18);
+  chev.alphaValue = 0;
+  [_spaceHeader addSubview:chev];
+  header.chevron = chev;
+  header.title = _spaceHeaderTitle;
+  header.restX = NSMinX(_spaceHeaderTitle.frame);
+  header.hoverX = 37;
+  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 14 - 13, 4, 26, 26);
   header.menuProvider = ^NSMenu*{ return [weakOwner spaceMenu]; };
   NSClickGestureRecognizer* rename = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(renameCurrentSpace:)];
   rename.numberOfClicksRequired = 2;  // double-click the name to rename, as in Arc
@@ -3354,8 +3418,10 @@ static char kSpaceIconFillerKey;
   [_outline reloadData];
   [self updateFavoritesGrid];
   if (!_space) return;
-  [_outline expandItem:_space.pinned];
+  if (_space.pinnedCollapsed) [_outline collapseItem:_space.pinned];
+  else [_outline expandItem:_space.pinned];
   [_outline expandItem:_space.unpinned];
+  [self updateSpaceHeaderChevron];
 }
 
 - (void)spaceChanged:(id)sender {
@@ -12389,6 +12455,50 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self applySpaceHeader:show];
 }
 - (BOOL)spaceHeaderShown { return !_spaceHeader.hidden; }
+// arc-parity 4 test hooks: the Space header's look.
+- (NSDictionary*)spaceHeaderStateForTest {
+  NSView* chev = [_spaceHeader respondsToSelector:NSSelectorFromString(@"chevron")] ? [_spaceHeader valueForKey:@"chevron"] : nil;
+  NSView* more = ((SpaceHeaderView*)_spaceHeader).reveal;
+  CALayer* tint = [_spaceHeader respondsToSelector:NSSelectorFromString(@"tintLayer")] ? [_spaceHeader valueForKey:@"tintLayer"] : nil;
+  return @{
+    @"tint" : @(tint != nil && !tint.hidden && tint.opacity > 0.5),
+    @"tintRadius" : @(tint.cornerRadius),
+    @"chevronAlpha" : @(chev ? chev.alphaValue : 0),
+    @"chevronMidX" : @(chev ? NSMidX(chev.frame) : 0),
+    @"chevronDown" : @(!_space.pinnedCollapsed),
+    @"moreAlpha" : @(more.alphaValue),
+    @"nameX" : @(NSMinX(_spaceHeaderTitle.frame)),
+  };
+}
+- (void)setSpaceHeaderHoveredForTest:(BOOL)hovered {
+  if (hovered) [_spaceHeader mouseEntered:[NSEvent new]];
+  else [_spaceHeader mouseExited:[NSEvent new]];
+}
+- (void)clickSpaceHeaderChevronForTest {
+  NSButton* chev = [_spaceHeader respondsToSelector:NSSelectorFromString(@"chevron")] ? [_spaceHeader valueForKey:@"chevron"] : nil;
+  [chev performClick:nil];
+}
+// Arc's View > Collapse / Expand Pinned Section and the Space header's chevron: hide or show the Space's pinned tabs.
+// Each Space remembers it.
+- (void)setPinnedCollapsed:(BOOL)collapsed {
+  if (!_space || _space.pinnedCollapsed == collapsed) return;
+  _space.pinnedCollapsed = collapsed;
+  if (collapsed) [_outline collapseItem:_space.pinned];
+  else [_outline expandItem:_space.pinned];
+  [self updateSpaceHeaderChevron];
+  [self scheduleSave];
+}
+- (IBAction)collapsePinnedSection:(id)sender { [self setPinnedCollapsed:YES]; }
+- (IBAction)expandPinnedSection:(id)sender { [self setPinnedCollapsed:NO]; }
+- (IBAction)togglePinnedSection:(id)sender { [self setPinnedCollapsed:!_space.pinnedCollapsed]; }
+- (void)updateSpaceHeaderChevron {
+  NSButton* chev = ((SpaceHeaderView*)_spaceHeader).chevron;
+  chev.image = [[NSImage imageWithSystemSymbolName:_space.pinnedCollapsed ? @"chevron.right" : @"chevron.down"
+                            accessibilityDescription:_space.pinnedCollapsed ? @"Expand Pinned Section" : @"Collapse Pinned Section"]
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightBold]];
+  chev.toolTip = _space.pinnedCollapsed ? @"Expand Pinned Section" : @"Collapse Pinned Section";
+}
+
 - (void)applySpaceHeader:(BOOL)show {
   if (_spaceHeader.hidden == !show) return;
   _spaceHeader.hidden = !show;

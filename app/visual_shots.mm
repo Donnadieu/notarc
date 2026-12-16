@@ -537,6 +537,8 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       [c pollMediaNow];
     } else if ([cmd isEqual:@"load"]) {
       [c openTabsForSelfTest:(NSUInteger)arg.integerValue];
+    } else if ([cmd isEqual:@"space-header-hover"]) {  // space-header-hover 1|0: Arc's hover look on the Space title
+      [c setSpaceHeaderHoveredForTest:arg.boolValue];
     } else if ([cmd isEqual:@"do"]) {
       SEL s = NSSelectorFromString(arg);
       if ([c respondsToSelector:s]) [NSApp sendAction:s to:c from:nil];

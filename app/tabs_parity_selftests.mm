@@ -2261,6 +2261,94 @@ static void RunProfileSetsCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACEHEADER (arc-parity 4, "Space header show/hide"). Arc
+// (shots/arc/4/space-header-hover-*, new-space-created-*): at rest the Space's
+// name sits alone at the row's start; on hover the row tints (rounded), a
+// chevron fades in at its start, the name moves right past it and "…" shows at
+// the end. The chevron (and View > Collapse / Expand Pinned Section) hides and
+// shows the Space's pinned tabs; each Space remembers it. View > Hide Space
+// Header hides the row.
+static NSMenuItem *SpaceHeaderMenuItem(NSMenu *menu, SEL action) {
+  for (NSMenuItem *it in menu.itemArray) {
+    if (it.action == action)
+      return it;
+    NSMenuItem *got =
+        it.submenu ? SpaceHeaderMenuItem(it.submenu, action) : nil;
+    if (got)
+      return got;
+  }
+  return nil;
+}
+static void RunSpaceHeaderCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *sp = [w createSpaceNamed:@"Header Space"];
+  [w switchToSpace:sp];
+  [w openInNewTab:@"https://example.com/pinned-header"];
+  ArcItem *pin = [w shownItem];
+  [w togglePin:nil];
+  After(0.5, ^{
+    NSDictionary *rest = [w spaceHeaderStateForTest];
+    [w setSpaceHeaderHoveredForTest:YES];
+    After(0.4, ^{
+      NSDictionary *hov = [w spaceHeaderStateForTest];
+      BOOL restLook = ![rest[@"tint"] boolValue] &&
+                      [rest[@"chevronAlpha"] doubleValue] < 0.05 &&
+                      [rest[@"moreAlpha"] doubleValue] < 0.05 &&
+                      [rest[@"nameX"] doubleValue] <= 10;
+      BOOL hoverLook =
+          [hov[@"tint"] boolValue] && [hov[@"tintRadius"] doubleValue] == 8 &&
+          [hov[@"chevronAlpha"] doubleValue] > 0.95 &&
+          [hov[@"moreAlpha"] doubleValue] > 0.95 &&
+          [hov[@"nameX"] doubleValue] >= [rest[@"nameX"] doubleValue] + 24 &&
+          [hov[@"chevronMidX"] doubleValue] < [hov[@"nameX"] doubleValue] &&
+          [hov[@"chevronMidX"] doubleValue] > 10;
+      NSOutlineView *ov = [w valueForKey:@"outline"];
+      BOOL shownBefore = [ov rowForItem:pin] >= 0;
+      [w clickSpaceHeaderChevronForTest];
+      BOOL collapsed =
+          sp.pinnedCollapsed && [ov rowForItem:pin] < 0 &&
+          [[w spaceHeaderStateForTest][@"chevronDown"] boolValue] == NO;
+      // Another Space keeps its own; coming back keeps this one collapsed.
+      [w switchToSpace:start];
+      BOOL otherOpen = !start.pinnedCollapsed;
+      [w switchToSpace:sp];
+      BOOL remembered = [ov rowForItem:pin] < 0;
+      NSMenuItem *expand =
+          SpaceHeaderMenuItem(NSApp.mainMenu, @selector(expandPinnedSection:));
+      [NSApp sendAction:@selector(expandPinnedSection:) to:w from:nil];
+      BOOL expanded = !sp.pinnedCollapsed && [ov rowForItem:pin] >= 0 &&
+                      [[w spaceHeaderStateForTest][@"chevronDown"] boolValue];
+      [NSApp sendAction:@selector(collapsePinnedSection:) to:w from:nil];
+      BOOL menuCollapse = sp.pinnedCollapsed && [ov rowForItem:pin] < 0;
+      [NSApp sendAction:@selector(expandPinnedSection:) to:w from:nil];
+      BOOL menu = expand != nil &&
+                  SpaceHeaderMenuItem(NSApp.mainMenu,
+                                      @selector(collapsePinnedSection:)) != nil;
+      [w setSpaceHeaderHoveredForTest:NO];
+      BOOL wasShown = [w spaceHeaderShown];
+      [NSApp sendAction:@selector(toggleSpaceHeader:) to:w from:nil];
+      BOOL hides = wasShown && ![w spaceHeaderShown];
+      [NSApp sendAction:@selector(toggleSpaceHeader:) to:w from:nil];
+      BOOL shows = [w spaceHeaderShown];
+      std::printf("SELFTEST-SPACEHEADER rest=%d hover=%d shown=%d collapsed=%d "
+                  "otherOpen=%d remembered=%d expanded=%d "
+                  "menuCollapse=%d menu=%d hides=%d shows=%d\n",
+                  restLook, hoverLook, shownBefore, collapsed, otherOpen,
+                  remembered, expanded, menuCollapse, menu, hides, shows);
+      if (!(restLook && hoverLook))
+        std::printf("SELFTEST-SPACEHEADER-DEBUG rest=%s hover=%s\n",
+                    rest.description.UTF8String, hov.description.UTF8String);
+      std::fflush(stdout);
+      [w showItem:pin];
+      [w togglePin:nil];
+      [w deleteSpace:sp];
+      if ([w.spaces containsObject:start])
+        [w switchToSpace:start];
+      done();
+    });
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2295,6 +2383,7 @@ static const struct {
     {"spaceicon", RunSpaceIconCheck},
     {"themeeditor", RunThemeEditorCheck},
     {"profilesets", RunProfileSetsCheck},
+    {"spaceheader", RunSpaceHeaderCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -2365,6 +2454,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"spaceicon" : [NSValue valueWithPointer:(void *)RunSpaceIconCheck],
     @"themeeditor" : [NSValue valueWithPointer:(void *)RunThemeEditorCheck],
     @"profilesets" : [NSValue valueWithPointer:(void *)RunProfileSetsCheck],
+    @"spaceheader" : [NSValue valueWithPointer:(void *)RunSpaceHeaderCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.

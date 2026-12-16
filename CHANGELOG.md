@@ -12,6 +12,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
   Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
   Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
+- The Space title row behaves as Arc's: at rest only the name; on hover the row tints, a chevron fades in at its start,
+  the name slides right and "…" shows. The chevron (and Arc's hidden View > Expand / Collapse Pinned Section) hides
+  and shows the Space's pinned tabs, remembered per Space. Check: SPACEHEADER.
 - The Space menu's profile item is Arc's "Set Profile": each profile with the Space's own ticked, a line, then New
   Profile… (profiles are renamed in Settings > Profiles, as in Arc). Check PROFILESETS also proves each profile keeps
   its own sign-ins.

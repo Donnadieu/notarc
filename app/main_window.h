@@ -261,6 +261,13 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)setIcon:(NSString*)emoji forSpace:(ArcSpace*)space;
 - (void)setIconSymbol:(NSString*)symbol forSpace:(ArcSpace*)space;  // Arc's Icon tab (nil: no icon)
 - (NSPopover*)spaceIconPickerForTest;
+// arc-parity 4: the Space header's look (tint, chevron, name, "…") and its chevron.
+- (NSDictionary*)spaceHeaderStateForTest;
+- (void)setSpaceHeaderHoveredForTest:(BOOL)hovered;
+- (void)clickSpaceHeaderChevronForTest;
+- (IBAction)collapsePinnedSection:(id)sender;
+- (IBAction)expandPinnedSection:(id)sender;
+- (IBAction)togglePinnedSection:(id)sender;
 - (NSMenuItem*)profileMenuItem;
 // arc-parity 4: each profile keeps its own sign-ins. Sets / reads a cookie in one Space's profile.
 - (void)testSetCookie:(NSString*)name forURL:(NSString*)url inSpace:(ArcSpace*)space done:(void (^)(BOOL ok))done;
