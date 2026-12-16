@@ -268,6 +268,11 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSPopover*)spaceIconPickerForTest;
 // arc-parity 4: the Space header's look (tint, chevron, name, "…") and its chevron.
 - (NSDictionary*)spaceHeaderStateForTest;
+// Tests (SPACETITLE): the Space title row as drawn, in the sidebar's top-left coordinates: "row" ("x,y,w,h"), "icon"
+// (the Space's icon "x,y" middle and alpha, or "none"), "chevron" / "more" ("x,y alpha ink"), "nameX" (where the text
+// starts), "nameFont", "nameInk", "capTop", "gridBottom", "firstPinnedMid".
+- (NSDictionary*)spaceTitleStateForTest;
+- (BOOL)spaceHeaderShowsIconForTest;  // the Space's icon shows beside its name
 - (void)setSpaceHeaderHoveredForTest:(BOOL)hovered;
 - (void)clickSpaceHeaderChevronForTest;
 - (IBAction)collapsePinnedSection:(id)sender;

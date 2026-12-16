@@ -777,7 +777,7 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
 
 // SELFTEST-TABROW: Arc 1.177's tab rows (shots/arc/3/tab-row-hover-*, tab-row-close-hover-*) at a 228 pt sidebar:
 // rows 41 pt apart, the pill 212 x 36 at x 8 with radius 8; the favicon 16 x 16 at x 18 (sidebar-whole-*'s real
-// icons), centred on the pill; the title 14 pt regular from x 45 (rendered and diffed against Arc's pixels: 14 regular
+// icons), centred on the pill; the title 14 pt regular, its text from x 44 (rendered and diffed against Arc's pixels: 14 regular
 // differs by 1,081, 13 semibold by 74,570); under the pointer a cross (10 pt) whose 22 x 22 hover square is centred at
 // x 201.5 on the pill's middle.
 // Pinned rows are drawn as Today's.
@@ -808,7 +808,8 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
                   [A[@"radius"] doubleValue] == 8;
     BOOL favicon = fav.count == 4 && fabs([fav[0] doubleValue] - 18) <= 0.5 && fabs([fav[2] doubleValue] - 16) <= 0.5 &&
                    fabs([fav[3] doubleValue] - 16) <= 0.5 && fabs([fav[1] doubleValue] + 8 - pillMid) <= 0.5;
-    BOOL title = fabs([A[@"titleX"] doubleValue] - 45) <= 0.5 && [A[@"titleFont"] isEqual:@"14 regular"];
+    // Arc's text starts at 44: "httpbin" ink from x 45, less "h"'s 1.18 side bearing.
+    BOOL title = fabs([A[@"titleX"] doubleValue] - 44) < 0.25 && [A[@"titleFont"] isEqual:@"14 regular"];
     BOOL close = cl.count == 4 && fabs([cl[0] doubleValue] + [cl[2] doubleValue] / 2 - 201.5) < 0.25 && [cl[2] doubleValue] == 22 &&
                  [cl[3] doubleValue] == 22 && fabs([cl[1] doubleValue] + 11 - pillMid) <= 0.5;
     BOOL cross = [A[@"cross"] isEqual:@"13 bold 0.57"];
@@ -869,8 +870,84 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACETITLE: Arc 1.177's Space title row (shots/arc/3/space-title-hover-*, sidebar-whole-*; shots/arc/4/
+// new-space-created-*), at a 228 pt sidebar: a 212 x 36 row at x 8, 11-12 pt under the Favorites, the first pinned row
+// one row (41 pt) under its middle. The name 13 pt semibold at 50%, its cap top 13 pt down; with no icon its text starts
+// at x 15.5 ("Work" ink at 16), and under the pointer at x 44.3 ("Space 1" ink at 45, less S's 0.7 side bearing). A
+// Space's icon sits centred at x 26 on the row's middle with the name at 44.3 beside it; under the pointer the chevron
+// takes the icon's place (centred x 26) and "..." shows centred at x 202, both black / white 57%.
+// Fields: row, spacing, name, rest, hover, icon, iconHover.
+static void RunSpaceTitleCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat startWidth = w.sidebarWidth;
+  ArcSpace* start = w.currentSpace;
+  [w setSidebarWidth:228];
+  ArcSpace* sp = [w createSpaceNamed:@"Title Space"];
+  [w switchToSpace:sp];
+  [w openInNewTab:@"about:blank" background:NO];
+  ArcItem* pin = sp.unpinned.children.firstObject;
+  [w showItem:pin];
+  [w togglePin:nil];
+  After(1.0, ^{
+    NSDictionary* R = [w spaceTitleStateForTest];
+    [w setSpaceHeaderHoveredForTest:YES];
+    After(0.5, ^{
+      NSDictionary* H = [w spaceTitleStateForTest];
+      [w setSpaceHeaderHoveredForTest:NO];
+      [w setIconSymbol:@"star.fill" forSpace:sp];
+      After(0.5, ^{
+        NSDictionary* I = [w spaceTitleStateForTest];
+        [w setSpaceHeaderHoveredForTest:YES];
+        After(0.5, ^{
+          NSDictionary* IH = [w spaceTitleStateForTest];
+          [w setSpaceHeaderHoveredForTest:NO];
+          auto nums = ^NSArray*(NSString* s) {
+            return [[s componentsSeparatedByString:@" "].firstObject componentsSeparatedByString:@","];
+          };
+          auto word = ^double(NSString* s, NSUInteger i) {
+            NSArray* p = [s componentsSeparatedByString:@" "];
+            return p.count > i ? [p[i] doubleValue] : -1;
+          };
+          NSArray* row = nums(R[@"row"]);
+          CGFloat rowTop = row.count == 4 ? [row[1] doubleValue] : -100, rowMid = rowTop + 18;
+          auto at = ^BOOL(NSString* s, CGFloat x) {
+            NSArray* p = nums(s);
+            return p.count == 2 && fabs([p[0] doubleValue] - x) <= 0.5 && fabs([p[1] doubleValue] - rowMid) <= 0.5;
+          };
+          BOOL rowOK = row.count == 4 && [row[0] doubleValue] == 8 && [row[2] doubleValue] == 212 && [row[3] doubleValue] == 36;
+          CGFloat grid = [R[@"gridBottom"] doubleValue];
+          BOOL spacing = fabs(rowTop - grid - 11.5) <= 1 && fabs([R[@"firstPinnedMid"] doubleValue] - rowMid - 41) <= 0.5;
+          BOOL name = [R[@"nameFont"] isEqual:@"13 semibold"] && [R[@"nameInk"] isEqual:@"0.50"] &&
+                      fabs([R[@"capTop"] doubleValue] - (rowTop + 13)) <= 0.5;
+          BOOL rest = [R[@"icon"] isEqual:@"none"] && fabs([R[@"nameX"] doubleValue] - 15.5) <= 0.5 &&
+                      word(R[@"chevron"], 1) < 0.05 && word(R[@"more"], 1) < 0.05;
+          BOOL hover = fabs([H[@"nameX"] doubleValue] - 44.3) <= 0.5 && at(H[@"chevron"], 26) && word(H[@"chevron"], 1) > 0.95 &&
+                       word(H[@"chevron"], 2) == 0.57 && at(H[@"more"], 202) && word(H[@"more"], 1) > 0.95 &&
+                       word(H[@"more"], 2) == 0.57;
+          BOOL icon = at(I[@"icon"], 26) && word(I[@"icon"], 1) > 0.95 && fabs([I[@"nameX"] doubleValue] - 44.3) <= 0.5 &&
+                      word(I[@"chevron"], 1) < 0.05;
+          BOOL iconHover = word(IH[@"icon"], 1) < 0.05 && word(IH[@"chevron"], 1) > 0.95 &&
+                           fabs([IH[@"nameX"] doubleValue] - 44.3) <= 0.5;
+          std::printf("SELFTEST-SPACETITLE row=%d spacing=%d name=%d rest=%d hover=%d icon=%d iconHover=%d\n", rowOK, spacing,
+                      name, rest, hover, icon, iconHover);
+          if (!(rowOK && spacing && name && rest && hover && icon && iconHover))
+            std::printf("SELFTEST-SPACETITLE-DEBUG R=%s H=%s I=%s IH=%s\n",
+                        [[R description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                        [[H description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                        [[I description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                        [[IH description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+          std::fflush(stdout);
+          [w switchToSpace:start];
+          [w deleteSpace:sp];
+          [w setSidebarWidth:startWidth];
+          After(0.5, done);
+        });
+      });
+    });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -880,6 +957,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"spacetitle"]) {
+    After(3, ^{ RunSpaceTitleCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"tabrow"]) {

@@ -1902,11 +1902,21 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 }
 @end
 
+// Arc 1.177's Space title row, measured (SELFTEST-SPACETITLE): the name's text from 7.5 pt in alone, 36.3 beside the
+// icon or chevron (the label's frame is 2 pt left of its text); the chevron and "..." black / white 57%.
+static const CGFloat kSpaceTitleRestX = 7.5 - 2, kSpaceTitleBesideX = 36.3 - 2;
+static NSColor* SpaceTitleGlyphColor(void) {
+  return [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
+    BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
+    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.57];
+  }];
+}
 // Arc's Space title row (shots/arc/4/space-header-hover-*): at rest only the name, at the row's start; on hover the
 // row tints (rounded 8), a chevron fades in at its start, the name slides right past it and "…" shows at the end.
 @interface SpaceHeaderView : NSView
 @property(nonatomic, weak) NSView* reveal;
 @property(nonatomic, weak) NSButton* chevron;
+@property(nonatomic, weak) NSImageView* icon;  // the Space's icon, in the chevron's place until hovered (Arc 1.177)
 @property(nonatomic, weak) NSView* title;
 @property(nonatomic, readonly) CALayer* tintLayer;
 @property(nonatomic) CGFloat restX, hoverX;
@@ -1935,7 +1945,7 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 }
 - (void)layout {
   [super layout];
-  self.tintLayer.frame = NSInsetRect(self.bounds, 0, 1);
+  self.tintLayer.frame = self.bounds;  // Arc: the hover pill is the whole 212 x 36 row
 }
 - (void)updateLayer {
   BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
@@ -1957,6 +1967,7 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
     c.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15;
     self.reveal.animator.alphaValue = on ? 1 : 0;
     self.chevron.animator.alphaValue = on ? 1 : 0;
+    self.icon.animator.alphaValue = on ? 0 : 1;
     if (self.title) {
       NSRect f = self.title.frame;
       CGFloat right = NSMaxX(f);
@@ -3218,40 +3229,55 @@ static char kSpaceIconFillerKey;
   _spacePicker.action = @selector(spaceChanged:);
   // The pop-up stays as the Space list model; Arc shows a plain title row instead of a drop-down.
   // Arc's Space title: the name in dim semibold text; "..." shows on hover; right-click opens the Space menu.
-  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 16, 34)];
+  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 16, 36)];
   header.autoresizingMask = NSViewMinYMargin;
   _spaceHeader = header;
   _spaceHeaderTitle = [NSTextField labelWithString:@""];
   _spaceHeaderTitle.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
   _spaceHeaderTitle.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
     BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.50];  // Arc 1.177 measured (SPACETITLE)
   }];
   _spaceHeaderTitle.lineBreakMode = NSLineBreakByTruncatingTail;
-  _spaceHeaderTitle.frame = NSMakeRect(9, 8, _spaceHeader.bounds.size.width - 44, 18);
+  // Arc 1.177 (SPACETITLE): the name's cap top 13 pt down the 36 pt row; its text from x 7.5 in the row (15.5 in the
+  // sidebar), or 36.3 (44.3) beside the icon or chevron; the label draws its text 2 pt in.
+  {
+    NSFont* f = _spaceHeaderTitle.font;
+    _spaceHeaderTitle.frame = NSMakeRect(kSpaceTitleRestX, 36 - 18 - (13 - (f.ascender - f.capHeight)),
+                                         _spaceHeader.bounds.size.width - 35 - kSpaceTitleRestX, 18);
+  }
   [_spaceHeader addSubview:_spaceHeaderTitle];
   NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"Space menu"]
                                       target:self action:@selector(showSpaceMenu:)];
   more.bordered = NO;
   more.toolTip = @"Space options";
-  more.contentTintColor = NSColor.secondaryLabelColor;
+  more.contentTintColor = SpaceTitleGlyphColor();
   more.frame = NSMakeRect(_spaceHeader.bounds.size.width - 30, 4, 26, 26);
   more.alphaValue = 0;
   [_spaceHeader addSubview:more];
   header.reveal = more;
-  // Arc: chevron centred 17 pt in, the name at 37 pt on hover (9 pt at rest), "…" centred 14 pt from the end.
+  // Arc 1.177 (shots/arc/3/space-title-hover-*, measured): the chevron centred 18 pt in, on the row's middle, "..."
+  // centred 18 pt from the end, both black / white 57%; the Space's icon in the chevron's place until hovered.
   NSButton* chev = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil]
                                       target:self action:@selector(togglePinnedSection:)];
   chev.bordered = NO;
-  chev.contentTintColor = NSColor.secondaryLabelColor;
-  chev.frame = NSMakeRect(17 - 9, 8, 18, 18);
+  chev.contentTintColor = SpaceTitleGlyphColor();
+  chev.frame = NSMakeRect(18 - 9, 18 - 9, 18, 18);
   chev.alphaValue = 0;
   [_spaceHeader addSubview:chev];
   header.chevron = chev;
+  NSImageView* icon = [NSImageView imageViewWithImage:[NSImage new]];
+  icon.frame = NSMakeRect(18 - 9, 18 - 9, 18, 18);
+  icon.imageScaling = NSImageScaleProportionallyDown;
+  icon.contentTintColor = _spaceHeaderTitle.textColor;
+  icon.hidden = YES;
+  [_spaceHeader addSubview:icon];
+  header.icon = icon;
   header.title = _spaceHeaderTitle;
-  header.restX = NSMinX(_spaceHeaderTitle.frame);
-  header.hoverX = 37;
-  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 14 - 13, 4, 26, 26);
+  header.restX = kSpaceTitleRestX;
+  header.hoverX = kSpaceTitleBesideX;
+  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 18 - 13, 18 - 13, 26, 26);
+  more.autoresizingMask = NSViewMinXMargin;
   header.menuProvider = ^NSMenu*{ return [weakOwner spaceMenu]; };
   NSClickGestureRecognizer* rename = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(renameCurrentSpace:)];
   rename.numberOfClicksRequired = 2;  // double-click the name to rename, as in Arc
@@ -3541,8 +3567,10 @@ static char kSpaceIconFillerKey;
   _favGrid.hidden = gridH == 0;
   _favGrid.frame = NSMakeRect(8, H - 90 - gridH, w, gridH);
   CGFloat below = gridH ? 90 + gridH : 82;
-  _spaceHeader.frame = NSMakeRect(8, H - below - 42, w, 34);
-  CGFloat top = _spaceHeader.hidden ? below + 8 : below + 42;
+  // Arc 1.177 (sidebar-whole-*): the title row 11 pt under the Favorites, 36 tall; the first row's middle one row (41 pt)
+  // under its middle (the list's first pill sits 26.5 pt down the list).
+  _spaceHeader.frame = NSMakeRect(8, H - below - 11 - 36, w, 36);
+  CGFloat top = _spaceHeader.hidden ? below + 8 : below + 11 + 18 + 41 - 26.5;
   // The mini player's full height: under the pointer it grows to two rows, and the list ends above it. (The list
   // sits above the card, so a row of the card under the list's frame lost its clicks: reopen and X did nothing.)
   CGFloat bottom = _mediaBar.hidden ? 48 : 52 + MAX(kMediaCardHeight, NSHeight(_mediaBar.frame)) + 4;  // above Arc's bottom row
@@ -5001,7 +5029,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     cell.imageView = icon;
     NSTextField* label = [NSTextField labelWithString:@""];
     label.lineBreakMode = NSLineBreakByTruncatingTail;  // Arc 1.169 ends long titles in "..." (Omar's screenshot)
-    label.frame = NSMakeRect(37, 11.5, col.width - 45, 18);
+    label.frame = NSMakeRect(34, 11.5, col.width - 42, 18);
     label.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [cell addSubview:label];
     cell.textField = label;
@@ -5087,7 +5115,9 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   pslash.hidden = !away;
   cell.imageView.toolTip = away ? @"Back to Pinned URL" : nil;
   NSRect lf = cell.textField.frame;
-  lf.origin.x = newTab ? 35 : away ? 44 : 37;  // Arc: "New Tab" text from x 45 (the label draws 2 pt in)
+  // Arc 1.177: titles' text starts at x 44 (its "httpbin" ink at 45, less "h"'s 1.18 side bearing; the label draws 2 pt
+  // in), on a whole point so the cell's autoresizing can't round it; "New Tab" from x 45; past the pinned slash, 7 more.
+  lf.origin.x = newTab ? 35 : away ? 41 : 34;
   lf.origin.y = 11.5;
   lf.size.width = cell.bounds.size.width - lf.origin.x - 8 - (countWidth ? countWidth + 26 : 0);
   cell.textField.frame = lf;
@@ -10792,20 +10822,31 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 
 - (void)updateSpaceHeader {
   NSString* name = _space.title ?: @"Space";
-  _spaceHeaderTitle.stringValue = _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, name] : name;
+  _spaceHeaderTitle.stringValue = name;
+  // Arc 1.177 (sidebar-whole-*): the Space's icon (an emoji or one of Arc's icons, in the name's grey) sits where the
+  // chevron shows under the pointer, centred 18 pt in, and the name beside it at the chevron's spacing.
   NSImage* sym = _space.iconSymbol.length ? [NSImage imageWithSystemSymbolName:_space.iconSymbol accessibilityDescription:nil] : nil;
-  if (sym) {  // Arc's Icon: the glyph in the title's colour, then the name
-    NSImageSymbolConfiguration* cfg = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightSemibold];
-    NSTextAttachment* att = [NSTextAttachment new];
-    att.image = [sym imageWithSymbolConfiguration:cfg];
-    NSMutableAttributedString* s = [[NSAttributedString attributedStringWithAttachment:att] mutableCopy];
-    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:name]]];
-    [s addAttributes:@{NSFontAttributeName : _spaceHeaderTitle.font, NSForegroundColorAttributeName : _spaceHeaderTitle.textColor}
-               range:NSMakeRange(0, s.length)];
-    _spaceHeaderTitle.attributedStringValue = s;
+  if (sym)
+    sym = [sym imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold]];
+  NSImage* img = sym ?: (_space.iconEmoji.length ? EmojiImage(_space.iconEmoji, 16) : nil);
+  SpaceHeaderView* h = (SpaceHeaderView*)_spaceHeader;
+  h.icon.image = img ?: [NSImage new];
+  h.icon.hidden = img == nil;
+  h.restX = img ? kSpaceTitleBesideX : kSpaceTitleRestX;
+  if (h.chevron.alphaValue < 0.5) {  // not hovered: the name at its resting place
+    NSRect f = _spaceHeaderTitle.frame;
+    CGFloat right = NSMaxX(f);
+    f.origin.x = h.restX;
+    f.size.width = right - f.origin.x;
+    _spaceHeaderTitle.frame = f;
   }
 }
-- (NSString*)spaceHeaderText { return _spaceHeaderTitle.stringValue; }  // tests
+// Tests: the title as read, the Space's emoji first as Arc's row shows it.
+- (NSString*)spaceHeaderText {
+  return _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, _spaceHeaderTitle.stringValue]
+                                 : _spaceHeaderTitle.stringValue;
+}
+- (BOOL)spaceHeaderShowsIconForTest { return !((SpaceHeaderView*)_spaceHeader).icon.hidden; }
 // Arc 1.177's Space menu, from the Space's title and from its icon in the switcher (shots/arc/16/ctx-space-title-*,
 // ctx-space-icon-*): Change Space Icon…, Rename Space…, Edit Theme Color…, Set Profile ▸ | New Folder, Live Folders ▸ |
 // Share Space…, Export "<Space>" into Folder ▸ | Manage Spaces… | Delete Space. No icons. NotArc's Appearance submenu
@@ -12859,6 +12900,48 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     @"nameX" : @(NSMinX(_spaceHeaderTitle.frame)),
   };
 }
+- (NSDictionary*)spaceTitleStateForTest {
+  SpaceHeaderView* h = (SpaceHeaderView*)_spaceHeader;
+  NSView* sb = _spaceHeader.superview;
+  CGFloat SH = NSHeight(sb.bounds);
+  [sb layoutSubtreeIfNeeded];
+  auto mid = ^NSString*(NSView* v) {
+    NSRect r = [v.superview convertRect:v.frame toView:sb];
+    return [NSString stringWithFormat:@"%g,%g", NSMidX(r), SH - NSMidY(r)];
+  };
+  auto ink = ^NSString*(NSColor* c) {
+    NSColor* g = [c colorUsingColorSpace:NSColorSpace.genericGrayColorSpace];
+    return g ? [NSString stringWithFormat:@"%.2f", g.alphaComponent] : @"-";
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  NSRect hr = [h.superview convertRect:h.frame toView:sb];
+  d[@"row"] = [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(hr), SH - NSMaxY(hr), NSWidth(hr), NSHeight(hr)];
+  NSView* icon = [h respondsToSelector:NSSelectorFromString(@"icon")] ? [h valueForKey:@"icon"] : nil;
+  BOOL hasIcon = icon && !icon.hidden && [(NSImageView*)icon image];
+  d[@"icon"] = hasIcon ? [NSString stringWithFormat:@"%@ %.2f", mid(icon), icon.alphaValue] : @"none";
+  NSButton* chev = h.chevron;
+  d[@"chevron"] = chev ? [NSString stringWithFormat:@"%@ %.2f %@", mid(chev), chev.alphaValue, ink(chev.contentTintColor)] : @"none";
+  NSButton* more = (NSButton*)h.reveal;
+  d[@"more"] = [NSString stringWithFormat:@"%@ %.2f %@", mid(more), more.alphaValue, ink(more.contentTintColor)];
+  NSTextField* t = _spaceHeaderTitle;
+  NSRect tf = [t.superview convertRect:t.frame toView:sb];
+  d[@"nameX"] = @(NSMinX(tf) + 2);  // the label draws its text 2 pt in
+  d[@"nameFont"] = FontLookForTest(t.font);
+  d[@"nameInk"] = ink(t.textColor);
+  NSFont* f = t.font;
+  d[@"capTop"] = @(SH - NSMaxY(tf) + f.ascender - f.capHeight);  // a label draws from its top
+  NSRect gr = [_favGrid.superview convertRect:_favGrid.frame toView:sb];
+  d[@"gridBottom"] = @(SH - NSMinY(gr));
+  if (_space.pinned.children.count) {
+    NSInteger r = [_outline rowForItem:_space.pinned.children.firstObject];
+    if (r >= 0) {
+      SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:r makeIfNecessary:YES];
+      NSRect pr = [rv convertRect:[rv pillRect] toView:sb];
+      d[@"firstPinnedMid"] = @(SH - NSMidY(pr));
+    }
+  }
+  return d;
+}
 - (void)setSpaceHeaderHoveredForTest:(BOOL)hovered {
   if (hovered) [_spaceHeader mouseEntered:[NSEvent new]];
   else [_spaceHeader mouseExited:[NSEvent new]];
@@ -13008,7 +13091,7 @@ static NSString* InkSizeOfButton(NSButton* b) {
   d[@"favicon"] = top(iv, drawn);
   NSTextField* l = cell.textField;
   CGFloat inset = l.cell ? [l.cell titleRectForBounds:l.bounds].origin.x : 2;
-  d[@"titleX"] = @([l convertPoint:NSMakePoint(inset, 0) toView:sb].x);
+  d[@"titleX"] = @([l convertPoint:NSMakePoint(inset + 2, 0) toView:sb].x);  // where the text starts (2 pt padding)
   d[@"titleFont"] = FontLookForTest(l.font);
   d[@"titleText"] = l.stringValue ?: @"";
   d[@"titleEnd"] = @([l convertPoint:NSMakePoint(NSWidth(l.bounds), 0) toView:sb].x);

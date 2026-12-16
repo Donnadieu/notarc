@@ -317,6 +317,8 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       NSOutlineView* ov = [c valueForKey:@"_outline"];
       NSInteger row = [ov rowForItem:c.currentSpace.unpinned];
       ((void (*)(id, SEL, NSInteger))[c methodForSelector:s])(c, s, row);
+    } else if ([cmd isEqual:@"space-title"]) {  // space-title [0|1]: the pointer on the Space's title row, or off it
+      [c setSpaceHeaderHoveredForTest:arg.length == 0 || arg.boolValue];
     } else if ([cmd isEqual:@"today-divider"]) {  // today-divider [0|1|clear]: the pointer on the Today line (Clear
                                                    // shown, the New Tab pill plain), or on Clear itself
       BOOL on = arg.length == 0 || [arg isEqual:@"clear"] || arg.boolValue;

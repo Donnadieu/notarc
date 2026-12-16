@@ -174,6 +174,10 @@ or later. From 0.5.0 on, NotArc updates itself.
   18.5 pt from the pill's end, with a 22 pt hover square; light pills as Arc 1.177 draws them (selected white 75%,
   hovered black 5%, were white 85% and 50%); pinned rows drawn as Today's, the cross at the same spot on every row.
   New check: TABROW.
+- The Space title row placed as Arc 1.177 draws it: 36 pt tall, 11 pt under the Favorites; the name at 50% from Arc's
+  spots (alone, and beside the chevron); a Space's icon sits in the chevron's place left of the name instead of inside
+  it, and gives way to the chevron under the pointer; the chevron and "..." at Arc's spots in its 57% grey. Tab titles
+  start a point further left, as Arc's do. New check: SPACETITLE.
 - The Library is Arc's: the sidebar widens to 416 pt with a rail of five tiles (Media, Downloads, Easels & Notes,
   Spaces, Archived Tabs) and the open one's list beside it, searchable ("Search Media..."); no address pill, top
   buttons or bottom row while it's open, and an Exit Library button at the bottom left. It opens on the last tile
