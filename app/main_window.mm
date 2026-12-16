@@ -6398,9 +6398,12 @@ static NSString* RelativeAgo(NSDate* d) {
 - (IBAction)reloadPage:(id)sender { if (auto b = [self currentBrowser]) b->Reload(); }
 - (IBAction)hardReload:(id)sender { if (auto b = [self currentBrowser]) b->ReloadIgnoreCache(); }
 - (BOOL)hasLiveBrowser { return [self currentBrowser] != nullptr; }
-- (void)startDownload:(NSString*)url {
-  auto b = [self currentBrowser];
-  if (b) b->GetHost()->StartDownload(url.UTF8String);
+- (BOOL)startDownload:(NSString*)url inItem:(ArcItem*)item {
+  auto it = _browsers.find(item.browserId);
+  CefRefPtr<CefBrowser> b = it == _browsers.end() ? nullptr : it->second;
+  if (!b || b->IsLoading() || MainFrameURL(b).empty()) return NO;
+  b->GetHost()->StartDownload(url.UTF8String);
+  return YES;
 }
 
 - (BOOL)isLoading { auto b = [self currentBrowser]; return b && b->IsLoading(); }

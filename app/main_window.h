@@ -144,7 +144,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (BOOL)canGoBack;                                // tests
 - (NSString*)currentURL;                          // tests
 - (BOOL)hasLiveBrowser;                           // tests: the shown tab has a web view
-- (void)startDownload:(NSString*)url;  // downloads url from the shown tab
+// Downloads url from item's web view. NO (nothing started) while that tab has no page yet: Chromium drops a
+// download asked of a web view that hasn't committed its first page.
+- (BOOL)startDownload:(NSString*)url inItem:(ArcItem*)item;
 - (BOOL)isLoading;                                // tests: the shown tab is still loading
 
 // Split view: up to 4 tabs side by side (vertical) or stacked (horizontal) in one window.

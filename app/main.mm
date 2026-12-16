@@ -1135,6 +1135,12 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
             std::printf("SELFTEST-MAX-DEBUG missing=[%s]\n", [x stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String);
           }
         if (!markdown) std::printf("SELFTEST-MAX-DEBUG md=[%s]\n", [md stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String ?: "nil");
+        if (!markdown)  // which style sheet hid the paragraph: read back as the page's description below
+          [w runJS:@"(function(){var p=document.querySelector('article p'),o=[p.textContent.slice(0,24),getComputedStyle(p).display,document.querySelectorAll('p').length,location.href];"
+                    "for(var s of document.styleSheets){try{for(var r of s.cssRules)if(r.selectorText&&p.matches(r.selectorText))"
+                    "o.push((s.ownerNode&&s.ownerNode.id||'page')+':'+r.cssText.slice(0,160))}catch(e){o.push('x:'+e)}}"
+                    "var m=document.createElement('meta');m.name='description';m.content=o.join(' ; ');document.head.appendChild(m)})()"
+            inItem:t];
         NSInteger general = NSPasteboard.generalPasteboard.changeCount;
         [w copyMarkdownOfItem:t done:^(NSString* md2) {
           NSPasteboard* pb = SelfTestPasteboard();
@@ -1144,6 +1150,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
           [w maxPageTextOfItem:t done:^(NSDictionary* page) {
             BOOL pageText = [page[@"text"] containsString:@"Hello bold and link."] && [page[@"title"] isEqualToString:@"Max Test Page"] &&
                             ![page[@"text"] containsString:@"hidden words"];
+            if (!markdown) std::printf("SELFTEST-MAX-DEBUG hiddenBy=[%s]\n", [page[@"description"] description].UTF8String);
             if (!pageText)
               std::printf("SELFTEST-MAX-DEBUG title=[%s] text=[%s]\n", [page[@"title"] description].UTF8String,
                           [[page[@"text"] description] stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String);
@@ -2949,9 +2956,22 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
     ArcItem* t = w.shownItem;
     WaitUntil(^{ return (BOOL)(!t.loading && [t.liveTitle isEqualToString:@"rep"]); }, 10, ^{ then(t); });
   };
+  // Leaves and comes back in the shown tab, as a person would. The tab was in the background here (the queued check
+  // shows its own), and Chromium runs a hidden tab's page at background priority: on CI's small Macs its navigation
+  // could take over the 10 s, and the e3 request then went to a page still loading (leftAsks=0, title "rep").
+  NSMutableArray<NSString*>* slow = [NSMutableArray array];  // steps that ran out of time, for the debug line
   void (^navigate)(ArcItem*, NSString*, void (^)(void)) = ^(ArcItem* t, NSString* url, void (^then)(void)) {
+    if (w.shownItem != t) [w showItem:t];
     [w runJS:[NSString stringWithFormat:@"location.href='%@'", url] inItem:t];
-    WaitUntil(^{ return (BOOL)(!t.loading && [t.url hasPrefix:url] && [t.liveTitle isEqualToString:@"rep"]); }, 10, then);
+    NSDate* begun = [NSDate date];
+    WaitUntil(^{
+      if (w.shownItem != t) [w showItem:t];
+      return (BOOL)(!t.loading && [t.url hasPrefix:url] && [t.liveTitle isEqualToString:@"rep"]);
+    }, 10, ^{
+      if (!(!t.loading && [t.url hasPrefix:url]))
+        [slow addObject:[NSString stringWithFormat:@"nav:%@:%.1fs:%@:%d", url, -begun.timeIntervalSinceNow, t.url, t.loading]];
+      then();
+    });
   };
   NSString* burst = @"Promise.all([{audio:true},{video:true},{audio:true}].map(c=>navigator.mediaDevices.getUserMedia(c)))"
                     @".then(a=>{a.forEach(s=>s.getTracks().forEach(x=>x.stop()));document.title='burst:'+a.length},e=>document.title='burst:'+e.name)";
@@ -2990,6 +3010,9 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
                     navigate(e, @"https://media-e.example/", ^{
                       run(e, gum(@"e3", @"{audio:true}"), @"e3", NO, ^(NSString* t3, NSString* c3) {
                         BOOL leftAsks = [c3 hasPrefix:@"microphone:"] && [t3 isEqualToString:@"e3:NotAllowedError"];
+                        if (!leftAsks)
+                          std::printf("SELFTEST-MEDIAREPEAT-DEBUG c3=%s slow=%s\n", c3.UTF8String ?: "-",
+                                      [slow componentsJoinedByString:@" "].UTF8String);
                         std::printf("SELFTEST-MEDIAREPEAT asked=%d granted=%d burstOK=%d burstNoCard=%d devices=%d rejoin=%d queued=%d "
                                     "leftAsks=%d title=%s/%s/%s/%s/%s cards=%s/%s\n", asked, granted, burstOK, burstNoCard, devices,
                                     rejoin, queued, leftAsks, t1.UTF8String, tb.UTF8String, t2.UTF8String, f.liveTitle.UTF8String ?: "-",
@@ -5108,31 +5131,38 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // the published release (nothing is installed).
     // Downloads: a real small file into a temp folder, twice, so the second gets a numbered name.
     // Pinned tabs keep their saved URL: navigate away, close (stays pinned, back to saved URL), reset, replace.
+    // Its pages are served locally (pinned-t.example), each step waits for the tab's address instead of a fixed 4 s,
+    // and the tab is shown before each navigation: "Navigate" acts on the shown tab, which another check may have
+    // changed meanwhile (CI: replaced=0 backHome=0).
     SelfTestSlot(42, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
-      [w openInNewTab:@"https://example.com/pin-home"];
+      BrowserClient::SetTestResponse("https://pinned-t.example/", "<!doctype html><title>pinned</title><body>pinned</body>");
+      [w openInNewTab:@"https://pinned-t.example/pin-home"];
       ArcItem* t = w.shownItem;
       [w togglePin:nil];
-      BOOL pinned = [w isPinnedItem:t] && [t.pinnedURL isEqualToString:@"https://example.com/pin-home"];
-      [w navigateCurrentTab:@"https://example.org/elsewhere"];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        BOOL moved = [t.url hasPrefix:@"https://example.org/elsewhere"] && [t.pinnedURL isEqualToString:@"https://example.com/pin-home"];
+      BOOL pinned = [w isPinnedItem:t] && [t.pinnedURL isEqualToString:@"https://pinned-t.example/pin-home"];
+      [w navigateCurrentTab:@"https://pinned-t.example/elsewhere"];
+      WaitUntil(^{ return [t.url hasPrefix:@"https://pinned-t.example/elsewhere"]; }, 10, ^{
+        BOOL moved = [t.url hasPrefix:@"https://pinned-t.example/elsewhere"] && [t.pinnedURL isEqualToString:@"https://pinned-t.example/pin-home"];
         [w showItem:t];
         [w closeCurrentTab];
-        BOOL keptAndReset = [w isPinnedItem:t] && t.browserId == 0 && [t.url isEqualToString:@"https://example.com/pin-home"];
+        BOOL keptAndReset = [w isPinnedItem:t] && t.browserId == 0 && [t.url isEqualToString:@"https://pinned-t.example/pin-home"];
         [w showItem:t];
-        [w navigateCurrentTab:@"https://example.org/new-home"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [w navigateCurrentTab:@"https://pinned-t.example/new-home"];
+        WaitUntil(^{ return [t.url hasPrefix:@"https://pinned-t.example/new-home"]; }, 10, ^{
           [w replacePinnedURLWithCurrent:t];
-          BOOL replaced = [t.pinnedURL hasPrefix:@"https://example.org/new-home"];
-          [w navigateCurrentTab:@"https://example.com/third"];
-          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          BOOL replaced = [t.pinnedURL hasPrefix:@"https://pinned-t.example/new-home"];
+          [w showItem:t];
+          [w navigateCurrentTab:@"https://pinned-t.example/third"];
+          WaitUntil(^{ return [t.url hasPrefix:@"https://pinned-t.example/third"]; }, 10, ^{
             NSUInteger reset = [w resetPinnedTabsInSpace];
-            BOOL backHome = [t.url hasPrefix:@"https://example.org/new-home"];
+            BOOL backHome = [t.url hasPrefix:@"https://pinned-t.example/new-home"];
+            [w showItem:t];
             [w togglePin:nil];
             BOOL unpinnedCleared = ![w isPinnedItem:t] && t.pinnedURL == nil;
             std::printf("SELFTEST-PINNED pinned=%d savedKept=%d closeKeptReset=%d replaced=%d resetCount=%lu backHome=%d unpinCleared=%d\n",
                         pinned, moved, keptAndReset, replaced, (unsigned long)reset, backHome, unpinnedCleared);
+            if (!replaced || !backHome) std::printf("SELFTEST-PINNED-DEBUG url=%s pinnedURL=%s\n", t.url.UTF8String ?: "-", t.pinnedURL.UTF8String ?: "-");
           });
         });
       });
@@ -5585,8 +5615,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-CLEANDUP clean=%d stripAll=%d keepOthers=%d folderDup=%d\n", clean1, clean2, clean3, dup);
     });
     // Undo Close Tab: comes back at the same place, leaves the Archive; Redo closes it again.
+    // Edits made in one run-loop pass share one undo group (NSUndoManager groupsByEvent), so another check's tab close
+    // in the same pass would be undone with ours (CI: restoredSamePlace=0, the other check's tab shown). The check
+    // first closes a tab of its own in this pass, as another check would, then waits until that group has closed.
     SelfTestSlot(50, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
+      [w openInNewTab:@"https://example.com/undo-other"];
+      [w closeCurrentTab];
+      NSUndoManager* um = [w windowWillReturnUndoManager:w.window];
+      WaitUntil(^{ return (BOOL)(um.groupingLevel == 0); }, 10, ^{
+      int level = (int)um.groupingLevel;
       [w openInNewTab:@"https://example.com/undo-a"];
       ArcItem* a = w.shownItem;
       [w openInNewTab:@"https://example.com/undo-b"];
@@ -5614,13 +5652,17 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         if (!grew || !shrank) std::printf("SELFTEST-ROWMOTION-DEBUG open=%s close=%s\n", openMotion.UTF8String, closeMotion.UTF8String);
       }
       BOOL gone = ![w.currentSpace.allTabs containsObject:a] && w.archivedTabs.count == archived + 1;
-      NSUndoManager* um = [w windowWillReturnUndoManager:w.window];
       BOOL canUndo = um.canUndo && [um.undoActionName isEqualToString:@"Close Tab"];
       [um undo];
       BOOL back = [w.currentSpace.allTabs indexOfObject:a] == posA && w.shownItem == a && w.archivedTabs.count == archived;
+      if (!back)
+        std::printf("SELFTEST-UNDO-DEBUG level=%d pos=%lu/%lu shown=%s archived=%lu/%lu\n", level,
+                    (unsigned long)[w.currentSpace.allTabs indexOfObject:a], (unsigned long)posA,
+                    w.shownItem.url.UTF8String ?: "-", (unsigned long)w.archivedTabs.count, (unsigned long)archived);
       [um redo];
       BOOL redone = ![w.currentSpace.allTabs containsObject:a] && w.archivedTabs.count == archived + 1;
       std::printf("SELFTEST-UNDO closed=%d canUndo=%d restoredSamePlace=%d redo=%d\n", gone, canUndo, back, redone);
+      });
     });
     // Space themes: colours tint the sidebar per Space, survive a save/load round trip, icon shows in the picker.
     SelfTestSlot(52, dispatch_get_main_queue(), ^{
@@ -6734,25 +6776,35 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       ArcItem* t = w.shownItem;
       AutofillController* af = w.autofill;
       NSString* (^byId)(NSString*) = ^(NSString* js) { return [@"var $=function(i){return document.getElementById(i)};" stringByAppendingString:js]; };
-      WaitUntil(^{ return (BOOL)([t.liveTitle isEqualToString:@"login"] && t.browserId); }, 10, ^{
+      // The login page stays the shown tab while it's typed into, as when a person signs in. Other checks show their
+      // own tabs meanwhile, and Chromium runs a hidden tab's page at background priority: on CI's small Macs its
+      // submit could take over the 5 s (saveOffered=0 saved=0 updatePrompt=0, then updated=1 one step late).
+      void (^keep)(void) = ^{ if (w.shownItem != t) [w showItem:t]; };
+      WaitUntil(^{ keep(); return (BOOL)([t.liveTitle isEqualToString:@"login"] && t.browserId); }, 10, ^{
         [w runJS:byId(@"setTimeout(function(){document.title='onload:'+(!$('u').value&&!$('p').value)+':'+!!window.__notarcAF},300)") inItem:t];
         WaitUntil(^{ return [t.liveTitle hasPrefix:@"onload:"]; }, 5, ^{
           BOOL noFillOnLoad = [t.liveTitle isEqualToString:@"onload:true:true"] && af.menusOffered == 0;
+          keep();
           [w runJS:byId(@"$('u').value='selftest-user';$('p').value='hunter2-selftest';$('f').requestSubmit()") inItem:t];
-          WaitUntil(^{ return [af.pendingSavePrompt hasPrefix:@"Save password"]; }, 5, ^{
+          WaitUntil(^{ keep(); return [af.pendingSavePrompt hasPrefix:@"Save password"]; }, 5, ^{
             BOOL saveOffered = [af.pendingSavePrompt isEqualToString:@"Save password for this file?"] &&
                                [w.toastText isEqualToString:af.pendingSavePrompt];
+            if (!saveOffered)
+              std::printf("SELFTEST-PASSWORDS-DEBUG prompt=%s toast=%s shown=%d\n", af.pendingSavePrompt.UTF8String ?: "-",
+                          w.toastText.UTF8String ?: "-", w.shownItem == t);
             [af savePending:nil];
             BOOL saved = [[store passwordFor:[store loginForOrigin:@"file://" username:@"selftest-user"]] isEqualToString:@"hunter2-selftest"] &&
                          !w.toastText;
+            keep();
             [w runJS:byId(@"$('p').value='hunter3-selftest';$('f').requestSubmit()") inItem:t];
-            WaitUntil(^{ return [af.pendingSavePrompt hasPrefix:@"Update"]; }, 5, ^{
+            WaitUntil(^{ keep(); return [af.pendingSavePrompt hasPrefix:@"Update"]; }, 5, ^{
               BOOL updatePrompt = [af.pendingSavePrompt hasPrefix:@"Update the saved password for selftest-user"];
               [af savePending:nil];
               BOOL updated = [[store passwordFor:[store loginForOrigin:@"file://" username:@"selftest-user"]] isEqualToString:@"hunter3-selftest"] &&
                              [store checkOrigin:@"file://" username:@"selftest-user" password:@"hunter3-selftest"] == PasswordUnchanged;
+              keep();
               [w runJS:byId(@"$('u').value='other-user';$('p').value='x-pass';$('f').requestSubmit()") inItem:t];
-              WaitUntil(^{ return [af.pendingSavePrompt hasPrefix:@"Save password"]; }, 5, ^{
+              WaitUntil(^{ keep(); return [af.pendingSavePrompt hasPrefix:@"Save password"]; }, 5, ^{
                 [af neverPending:nil];
                 [w runJS:byId(@"$('u').value='third-user';$('p').value='y-pass';$('f').requestSubmit()") inItem:t];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -7429,11 +7481,26 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
       dm.folderOverride = dir;
       NSString* url = @"https://github.com/Donnadieu/notarc/releases/download/v0.5.0/NotArc-0.5.0-arm64.dmg.sha256";
-      [self.window startDownload:url];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [self.window startDownload:url];
+      // Both downloads start from this check's own background tab, once its page is up. They used to start from
+      // whatever tab was shown: at +6 s that was often a tab another check had just opened (PINNED's, still loading
+      // its first page), and Chromium drops a download asked of a web view with no page yet (CI: flights=1,
+      // entries=1). The results are read once both downloads have finished (at most 30 s), not after a fixed 14 s.
+      BrowserClient::SetTestResponse("https://downloads-t.example/", "<!doctype html><title>downloads</title><body>downloads</body>");
+      [self.window openInNewTab:@"https://downloads-t.example/" background:YES];
+      ArcItem* from = self.window.currentSpace.unpinned.children.firstObject;
+      [self.window maxLoadItemInBackground:from];
+      __block int started = 0;
+      WaitUntil(^{ return (BOOL)(started == 0 && [self.window startDownload:url inItem:from] && ++started); }, 15, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          WaitUntil(^{ return (BOOL)(started == 1 && [self.window startDownload:url inItem:from] && ++started); }, 15, ^{});
+        });
       });
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 14 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      WaitUntil(^{
+        NSUInteger n = 0;
+        for (DownloadEntry* e in [DownloadManager shared].entries) n += e.state == DownloadComplete;
+        return (BOOL)(started == 2 && n >= 2);
+      }, 30, ^{
+        if (started < 2) std::printf("SELFTEST-DOWNLOADS-DEBUG started=%d from=%s\n", started, from.url.UTF8String ?: "-");
         NSArray* files = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]
             sortedArrayUsingSelector:@selector(compare:)];
         NSUInteger done = 0;
