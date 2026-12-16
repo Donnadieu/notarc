@@ -8108,6 +8108,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       BOOL shiftHandled = [w handleOpenURL:@"https://example.net/s" fromBrowser:shown disposition:CEF_WOD_NEW_WINDOW
                                userGesture:YES];
       BOOL shiftWentToTab = shiftHandled && ![w isPeeking];
+      // The shift-clicked link is a tab in Today, looked at as soon as it opens: handleOpenURL opens it in a block on
+      // the main queue, and this block is queued right after it, so nothing runs in between. Looked at half a second
+      // later it failed twice on CI: a timed check running alongside closed one of its own in that half second, and
+      // on Dec 16 MENUS (slot 32, run late on a busy Mac) archived every tab in Today but one (todayTab=0).
+      __block BOOL inToday = NO;
+      __block NSUInteger todayCount = 0;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        todayCount = w.currentSpace.unpinned.children.count;
+        for (ArcItem* it in w.currentSpace.unpinned.children) inToday = inToday || [it.url hasPrefix:@"https://example.net/s"];
+      });
       [d setVolatileDomain:@{} forName:NSArgumentDomain];
       BOOL restored = [ResolveCommandBarInput(@"x y") hasPrefix:@"https://www.google.com/"];
       [w openLittleWindow:@"https://example.org/idle-little"];
@@ -8122,10 +8132,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-SETTINGS-DEBUG little=%lu keyWasOther=%d keyNow=%s\n", (unsigned long)before,
                     keyBefore && keyBefore != w.window, NSApp.keyWindow == w.window ? "main" : NSApp.keyWindow ? "other" : "none");
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
-        // The shift-clicked link is a tab in Today. (Counting Today's tabs failed once on CI: a timed check running
-        // alongside closed one of its own within the same half second.)
-        BOOL inToday = NO;
-        for (ArcItem* it in w.currentSpace.unpinned.children) inToday = inToday || [it.url hasPrefix:@"https://example.net/s"];
+        if (!inToday)
+          std::printf("SELFTEST-SETTINGS-DEBUG todayTab todayAtOpen=%lu todayNow=%lu\n", (unsigned long)todayCount,
+                      (unsigned long)w.currentSpace.unpinned.children.count);
         std::printf("SELFTEST-SETTINGS defaults=%d searchEngine=%d restored=%d shiftPeekOffOpensTab=%d todayTab=%d "
                     "idleLittleClosed=%lu lastReason=%s\n", defaultsOK, ddg, restored, shiftWentToTab,
                     inToday, (unsigned long)idleClosed,
