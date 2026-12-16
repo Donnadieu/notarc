@@ -5,8 +5,10 @@ or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
 - History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
-  history"), and Arc's own addresses work: arc://history (and any arc:// page) opens Chromium's page underneath.
-  New check: HISTORYARC (search, Cmd-click and middle-click to a new tab, click, Remove from history).
+  history") beside NotArc's mark instead of Chromium's logo, and Arc's own addresses work: arc://history (and any
+  arc:// page) opens Chromium's page underneath. Delete browsing data opens in a NotArc tab; it opened a bare Chromium
+  window. New checks: HISTORYARC (search, Cmd-click and middle-click to a new tab, click, Remove from history),
+  HISTORYSELECT (select and delete rows, Delete browsing data), HISTORYLOGO.
 
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
