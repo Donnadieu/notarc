@@ -1042,6 +1042,7 @@ static void RunPageMenusCheck(MainWindowController* w, void (^done)(void)) {
     @[ @"text", @30, @180, @"getSelection().selectAllChildren(document.getElementById('t'))" ],
   ];
   __block void (^step)(NSUInteger) = nil;
+  __block int tries = 0;  // the first right-click after a load can be lost on a slow CI Mac: up to three
   void (^finish)(void) = ^{
     BrowserClient::SetCaptureContextMenusForTest(false);
     NSArray* blank = got[@"blank"], *l = got[@"link"], *im = got[@"image"], *tx = got[@"text"];
@@ -1107,8 +1108,10 @@ static void RunPageMenusCheck(MainWindowController* w, void (^done)(void)) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
       BrowserClient::ClearLastContextMenuForTest();
       [w rightClickPageForTest:tab x:[c[1] intValue] y:[c[2] intValue]];
-      MenusPoll(^{ return (BOOL)(BrowserClient::LastContextMenuForTest().size() > 0); }, 40, ^{
+      MenusPoll(^{ return (BOOL)(BrowserClient::LastContextMenuForTest().size() > 0); }, 20, ^{
         got[c[0]] = LastPageMenu();
+        if (!LastPageMenu().count && ++tries < 3) return step(i);
+        tries = 0;
         step(i + 1);
       });
     });
