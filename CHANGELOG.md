@@ -4,7 +4,7 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
-- Tests: the Arc parity part runs as two runs side by side (parity1, parity2; 35 s each here, was 65 s as one), so it
+- Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), so it
   stays under its 120 s stop on CI Macs; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
 - New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is
   chosen; Esc leaves none behind; Return makes one, at the top of Today).

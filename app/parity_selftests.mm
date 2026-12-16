@@ -1024,23 +1024,23 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
   if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
   // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as two runs side by side, parity1
-  // and parity2, each about half (35 s here, about 85 s on a CI Mac): as one run it reached its 120 s stop on CI
+  // and parity2, each about half (45 s here): as one run it reached its 120 s stop on CI
   // (Dec 16 2026). "parity" runs both chains one after the other, for a local run.
   BOOL all = [only isEqualToString:@"parity"], first = all || [only isEqualToString:@"parity1"],
        second = all || [only isEqualToString:@"parity2"];
   if (first || second) {
-    // Second: four slow page checks, then History, command bar, split view, menus and keys (app/parity_menus_selftests.mm).
+    // Second: three slow page checks, then History, command bar, split view, menus and keys (app/parity_menus_selftests.mm).
     void (^runSecond)(void (^)(void)) = ^(void (^then)(void)) {
-      RunHistoryPageCheck(window, ^{ RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{
+      RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{
         RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, ^{
-          RunMenusParityChecks(window, then); }); }); }); }); }); }); });
+          RunMenusParityChecks(window, then); }); }); }); }); }); });
     };
     void (^last)(void) = done;
     if (all) last = ^{ runSecond(done); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, last); }); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }
