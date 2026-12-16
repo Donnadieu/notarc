@@ -127,6 +127,7 @@ NSArray<ArcSpace*>* SidebarStoreLoad(NSString* path, NSString** focusedSpaceID, 
     space.themeIntensity = [s[@"themeIntensity"] respondsToSelector:@selector(doubleValue)] ? [s[@"themeIntensity"] doubleValue] : 0.5;
     space.themeGrain = [s[@"themeGrain"] respondsToSelector:@selector(doubleValue)] ? MAX(0.0, MIN(1.0, [s[@"themeGrain"] doubleValue])) : 0;
     if ([s[@"icon"] isKindOfClass:NSString.class]) space.iconEmoji = s[@"icon"];
+    if ([s[@"iconSymbol"] isKindOfClass:NSString.class]) space.iconSymbol = s[@"iconSymbol"];
     if ([s[@"colorScheme"] isKindOfClass:NSString.class]) space.colorScheme = s[@"colorScheme"];
     if ([s[@"shown"] isKindOfClass:NSString.class]) space.shownItemID = s[@"shown"];
     if (s[@"favorites"]) {
@@ -154,6 +155,7 @@ BOOL SidebarStoreSave(NSArray<ArcSpace*>* spaces, NSString* focusedSpaceID, NSSt
       if (space.themeGrain > 0) s[@"themeGrain"] = @(space.themeGrain);
     }
     if (space.iconEmoji.length) s[@"icon"] = space.iconEmoji;
+    if (space.iconSymbol.length) s[@"iconSymbol"] = space.iconSymbol;
     if ([space.colorScheme isEqualToString:@"light"] || [space.colorScheme isEqualToString:@"dark"])
       s[@"colorScheme"] = space.colorScheme;
     if (space.shownItemID.length) s[@"shown"] = space.shownItemID;

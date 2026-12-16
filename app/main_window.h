@@ -259,6 +259,10 @@ NSPasteboard* SelfTestPasteboard(void);
 // Space themes (Arc: Edit Theme Color, Change Space Icon). nil/empty colours = no theme.
 - (void)setTheme:(NSArray<NSString*>*)colors intensity:(double)intensity forSpace:(ArcSpace*)space;
 - (void)setIcon:(NSString*)emoji forSpace:(ArcSpace*)space;
+- (void)setIconSymbol:(NSString*)symbol forSpace:(ArcSpace*)space;  // Arc's Icon tab (nil: no icon)
+- (NSPopover*)spaceIconPickerForTest;
+- (NSView*)spaceHeaderViewForTest;
+- (NSTextField*)spaceHeaderTitleForTest;  // arc-parity 4: Arc's Emoji / Icon picker while shown
 - (void)switchToSpace:(ArcSpace*)space;
 // Air Traffic Control (#34): opens a link from another app where the rules say (a Space or a Little Window).
 // Returns "little", or the title of the Space it went to.

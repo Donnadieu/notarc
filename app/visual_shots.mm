@@ -221,6 +221,10 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
         ++held;
       }
       std::printf("VISUAL space-slide-freeze held=%d\n", held);
+    } else if ([cmd isEqual:@"theme-picker"]) {  // Arc's theme editor popover (arc-parity 4)
+      [c editThemeColor:nil];
+    } else if ([cmd isEqual:@"space-icon-picker"]) {  // Arc's Emoji / Icon popover (arc-parity 4)
+      [c changeSpaceIcon:nil];
     } else if ([cmd isEqual:@"space-rename"]) {  // the Space title as a field, name selected (arc-parity 4)
       [c renameCurrentSpace:nil];
     } else if ([cmd isEqual:@"space-reorder-hold"] && args.count >= 2) {  // <from> <slot>: an icon held mid-drag
@@ -471,7 +475,7 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"shot-popover"]) {  // shot-popover <name>: the site control center's content on its own
       // An offscreen window's popover gets placed on a real screen (where it's kept invisible), so draw its content
       // view instead, over the popover's own dark or light material colour.
-      NSPopover* p = [c valueForKey:@"_sitePopover"];
+      NSPopover* p = [c valueForKey:args.count >= 2 ? args[1] : @"_sitePopover"];  // shot-popover <name> [ivar]
       NSView* v = p.contentViewController.view;
       if (v) {
         // Popover text is drawn vibrant, which a plain cache of the popover doesn't keep: move the content into a
@@ -490,7 +494,8 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
         NSView* frameView = tmp.contentView.superview ?: v;
         NSBitmapImageRep* rep = [frameView bitmapImageRepForCachingDisplayInRect:frameView.bounds];
         [frameView cacheDisplayInRect:frameView.bounds toBitmapImageRep:rep];
-        NSString* path = [self.outDir stringByAppendingPathComponent:[arg stringByAppendingString:@".png"]];
+        NSString* name = args.count >= 2 ? args[0] : arg;
+        NSString* path = [self.outDir stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
         BOOL ok = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
         std::printf("VISUAL shot-popover %s %s %.0fx%.0f\n", arg.UTF8String, ok ? "ok" : "failed", b.size.width, b.size.height);
       } else {

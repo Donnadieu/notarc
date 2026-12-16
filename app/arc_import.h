@@ -85,6 +85,7 @@
 @property(nonatomic) double themeIntensity;
 @property(nonatomic) double themeGrain;  // 0-1: film grain over the theme colours (Arc's Space style editor, #26)
 @property(nonatomic, copy) NSString* iconEmoji;
+@property(nonatomic, copy) NSString* iconSymbol;  // Arc's "Icon" tab: an SF Symbol name (instead of an emoji)
 @property(nonatomic, copy) NSString* colorScheme;  // Arc per-Space appearance: nil/"auto", "light", "dark"
 - (NSArray<ArcItem*>*)allTabs;  // depth-first: favorites, pinned, Today
 @end

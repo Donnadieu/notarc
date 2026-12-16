@@ -31,7 +31,7 @@ NSPoint ThemePadPointForColor(NSColor* color) {
   return NSMakePoint(h, MAX(0, MIN(1, (b - 0.52) / 0.46)));
 }
 
-// Preset pages, in Arc's order of kinds. Single colours are Arc 1.169's own swatch values (ColorPicker* assets);
+// Preset pages: Arc opens on its single colours (shots/arc/4/theme-editor-*), then the softer and greyer kinds. Single colours are Arc 1.169's own swatch values (ColorPicker* assets);
 // the gradient page is NotArc's own mix of them.
 static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
   static NSArray* pages;
@@ -57,7 +57,7 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
     for (NSArray* c in brand) [b addObject:c.firstObject];
     NSArray* gradients = @[ @[ b[1], b[2] ], @[ b[3], b[5] ], @[ b[4], b[5] ], @[ b[6], b[7] ], @[ b[7], b[8] ],
                             @[ b[1], b[7] ], @[ b[2], b[8] ], @[ b[3], b[1], b[5] ], @[ b[7], b[2], b[3] ] ];
-    pages = @[ gradients, brand, pastel, drab, grey ];
+    pages = @[ brand, pastel, drab, grey, gradients ];
   }
   return pages;
 }
@@ -92,7 +92,14 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
   [(dark ? [NSColor colorWithWhite:1 alpha:0.06] : [NSColor colorWithWhite:0 alpha:0.04]) setFill];
   [bg fill];
   NSRect f = self.field;
-  const int cols = 17, rows = 11;
+  if (!self.owner.dots.count) {  // Arc: a fine grey dot grid until a colour is picked
+    [[NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.14 : 0.11] setFill];
+    for (CGFloat x = NSMinX(self.bounds) + 2; x < NSMaxX(self.bounds); x += 4)
+      for (CGFloat y = NSMinY(self.bounds) + 2; y < NSMaxY(self.bounds); y += 4)
+        NSRectFill(NSMakeRect(x, y, 1.5, 1.5));
+    return;
+  }
+  const int cols = 17, rows = 17;
   for (int i = 0; i < cols; ++i)
     for (int j = 0; j < rows; ++j) {
       NSPoint u = NSMakePoint(i / (double)(cols - 1), j / (double)(rows - 1));
@@ -155,27 +162,32 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
 @property(nonatomic) double value;  // 0.1 ... 1
 @end
 @implementation ThemeWaveSlider
+- (BOOL)showsKnob { return self.enabled; }
 - (void)drawRect:(NSRect)dirty {
   BOOL dark = PickerDark(self);
   NSRect b = NSInsetRect(self.bounds, 10, 0);
   CGFloat mid = NSMidY(self.bounds), knobX = NSMinX(b) + (self.value - 0.1) / 0.9 * NSWidth(b);
+  NSRect track = NSMakeRect(NSMinX(self.bounds), mid - 7, NSWidth(self.bounds), 14);
+  [[NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.08 : 0.06] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:track xRadius:7 yRadius:7] fill];
   NSBezierPath* wave = [NSBezierPath bezierPath], *done = [NSBezierPath bezierPath];
-  double cycles = 3 + 9 * (self.value - 0.1) / 0.9;
+  double cycles = self.enabled ? 3 + 9 * (self.value - 0.1) / 0.9 : 7;
   for (CGFloat x = NSMinX(b); x <= NSMaxX(b); x += 1) {
     CGFloat t = (x - NSMinX(b)) / NSWidth(b);
-    NSPoint p = NSMakePoint(x, mid + 4 * sin(t * cycles * 2 * M_PI));
+    NSPoint p = NSMakePoint(x, mid + 9 * sin(t * cycles * 2 * M_PI));
     if (x == NSMinX(b)) [wave moveToPoint:p]; else [wave lineToPoint:p];
     if (x <= knobX) { if (x == NSMinX(b)) [done moveToPoint:p]; else [done lineToPoint:p]; }
   }
-  [(dark ? [NSColor colorWithWhite:1 alpha:0.22] : [NSColor colorWithWhite:0 alpha:0.18]) setStroke];
-  wave.lineWidth = 2;
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.28] : [NSColor colorWithWhite:0 alpha:0.22]) setStroke];
+  wave.lineWidth = 4;
   wave.lineCapStyle = NSLineCapStyleRound;
   [wave stroke];
-  [(dark ? [NSColor colorWithWhite:1 alpha:0.85] : [NSColor colorWithWhite:0 alpha:0.7]) setStroke];
-  done.lineWidth = 2;
+  if (!self.showsKnob) return;
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.8] : [NSColor colorWithWhite:0 alpha:0.6]) setStroke];
+  done.lineWidth = 4;
   done.lineCapStyle = NSLineCapStyleRound;
   [done stroke];
-  NSRect k = NSMakeRect(knobX - 8, mid - 8, 16, 16);
+  NSRect k = NSMakeRect(knobX - 9, mid - 9, 18, 18);
   [NSGraphicsContext saveGraphicsState];
   NSShadow* sh = [NSShadow new];
   sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.3];
@@ -208,35 +220,22 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
 }
 - (void)drawRect:(NSRect)dirty {
   BOOL dark = PickerDark(self);
-  NSRect r = NSInsetRect(self.bounds, 3, 3);
-  [NSGraphicsContext saveGraphicsState];
-  NSShadow* sh = [NSShadow new];
-  sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.3];
-  sh.shadowBlurRadius = 3;
-  sh.shadowOffset = NSMakeSize(0, -1);
-  [sh set];
-  [(dark ? [NSColor colorWithWhite:0.26 alpha:1] : NSColor.whiteColor) setFill];
-  [[NSBezierPath bezierPathWithOvalInRect:r] fill];
-  [NSGraphicsContext restoreGraphicsState];
-  // Ridges around the edge, like a knurled knob.
-  NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
-  CGFloat rad = NSWidth(r) / 2;
-  [(dark ? [NSColor colorWithWhite:1 alpha:0.15] : [NSColor colorWithWhite:0 alpha:0.12]) setStroke];
-  for (int i = 0; i < 24; ++i) {
-    double a = i * M_PI / 12;
-    NSBezierPath* t = [NSBezierPath bezierPath];
-    [t moveToPoint:NSMakePoint(c.x + cos(a) * (rad - 4), c.y + sin(a) * (rad - 4))];
-    [t lineToPoint:NSMakePoint(c.x + cos(a) * (rad - 1), c.y + sin(a) * (rad - 1))];
-    [t stroke];
+  NSPoint c = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+  CGFloat ring = NSWidth(self.bounds) / 2 - 3, inner = ring * 0.62;
+  NSColor* dim = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.25 : 0.2];
+  NSColor* lit = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.85 : 0.6];
+  const int n = 24;
+  for (int i = 0; i < n; ++i) {  // clockwise from the top
+    double a = M_PI / 2 - i * 2 * M_PI / n;
+    [(i < lround(self.value * n) ? lit : dim) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x + cos(a) * ring - 2, c.y + sin(a) * ring - 2, 4, 4)] fill];
   }
-  double angle = (225 - 270 * self.value) * M_PI / 180;  // 7 o'clock (none) to 5 o'clock (most)
-  NSBezierPath* tick = [NSBezierPath bezierPath];
-  [tick moveToPoint:NSMakePoint(c.x + cos(angle) * rad * 0.2, c.y + sin(angle) * rad * 0.2)];
-  [tick lineToPoint:NSMakePoint(c.x + cos(angle) * (rad - 6), c.y + sin(angle) * (rad - 6))];
-  [(dark ? [NSColor colorWithWhite:1 alpha:0.9] : [NSColor colorWithWhite:0 alpha:0.75]) setStroke];
-  tick.lineWidth = 2.5;
-  tick.lineCapStyle = NSLineCapStyleRound;
-  [tick stroke];
+  NSBezierPath* o = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - inner, c.y - inner, 2 * inner, 2 * inner)];
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.06] : NSColor.whiteColor) setFill];
+  [o fill];
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.2] : [NSColor colorWithWhite:0 alpha:0.15]) setStroke];
+  o.lineWidth = 1;
+  [o stroke];
 }
 - (void)mouseDown:(NSEvent*)e {
   _start = [self convertPoint:e.locationInWindow fromView:nil];
@@ -277,10 +276,12 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
   ThemePadView* _pad;
   ThemeWaveSlider* _wave;
   ThemeGrainDial* _dial;
-  NSSegmentedControl* _modes;
+  NSArray<NSButton*>* _modes;  // automatic, light, dark
+  NSTextField* _hint;          // "Tap to pick a color for this space" while there's no colour
   NSButton* _plus, *_minus;
   NSMutableArray<ThemeSwatch*>* _swatches;
   NSUInteger _page;
+  NSButton *_prev, *_next;
   NSArray<NSString*>* _exactColors;  // a preset's own colours until a dot moves
 }
 
@@ -300,57 +301,69 @@ static NSArray<NSArray<NSArray<NSString*>*>*>* PresetPages() {
 
 - (NSMutableArray<NSValue*>*)dots { return _dots; }
 
-static NSButton* RoundIcon(NSString* symbol, NSString* tip, id target, SEL action) {
-  NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip]
-                                   target:target action:action];
-  b.bezelStyle = NSBezelStyleCircular;
-  b.bordered = YES;
-  b.toolTip = tip;
-  return b;
-}
-
+// Arc's layout (shots/arc/4/theme-editor-*): a 356 x 506 popover beside the Space title. The dotted pad fills the
+// top (8 pt in), with automatic / light / dark centred at its top (the chosen one outlined in blue), "Tap to pick a
+// color for this space" in its middle while there's no colour, and - and + centred at its bottom. Under it, a row of
+// nine swatches between < and >; at the bottom, the intensity wave and the grain dial.
+static const CGFloat kThemeW = 356, kThemeH = 506, kThemePadSide = 340, kThemePadH = 338;
 - (void)loadView {
-  const CGFloat W = 300;
-  NSView* v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, 356)];
-  _modes = [NSSegmentedControl segmentedControlWithImages:@[
-    [NSImage imageWithSystemSymbolName:@"sparkles" accessibilityDescription:@"Automatic"],
-    [NSImage imageWithSystemSymbolName:@"sun.max" accessibilityDescription:@"Light"],
-    [NSImage imageWithSystemSymbolName:@"moon" accessibilityDescription:@"Dark"],
-  ] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(modeClicked:)];
-  for (NSInteger i = 0; i < 3; ++i) {
-    [_modes setWidth:34 forSegment:i];
-    [_modes setToolTip:@[ @"Automatic", @"Light", @"Dark" ][(NSUInteger)i] forSegment:i];
-  }
-  _modes.frame = NSMakeRect(16, 318, 112, 24);
-  _modes.selectedSegment = (NSInteger)[@[ @"auto", @"light", @"dark" ] indexOfObject:_scheme];
-  _minus = RoundIcon(@"minus", @"Remove a colour", self, @selector(removeDot));
-  _plus = RoundIcon(@"plus", @"Add a colour", self, @selector(addDot));
-  _minus.frame = NSMakeRect(W - 16 - 58, 316, 28, 28);
-  _plus.frame = NSMakeRect(W - 16 - 28, 316, 28, 28);
-  _pad = [[ThemePadView alloc] initWithFrame:NSMakeRect(16, 112, W - 32, 194)];
+  const CGFloat W = kThemeW, H = kThemeH;
+  NSView* v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, H)];
+  _pad = [[ThemePadView alloc] initWithFrame:NSMakeRect(8, H - 8 - kThemePadH, kThemePadSide, kThemePadH)];
   _pad.owner = self;
   _pad.dragging = -1;
-  _wave = [[ThemeWaveSlider alloc] initWithFrame:NSMakeRect(10, 64, W - 82, 34)];
-  _wave.value = _intensity;
-  _wave.target = self;
-  _wave.action = @selector(waveChanged:);
-  _wave.toolTip = @"Intensity";
-  _dial = [[ThemeGrainDial alloc] initWithFrame:NSMakeRect(W - 16 - 40, 61, 40, 40)];
-  _dial.value = _grain;
-  _dial.target = self;
-  _dial.action = @selector(dialChanged:);
-  _dial.toolTip = @"Grain";
+  NSMutableArray* modes = [NSMutableArray array];
+  NSArray* names = @[ @"sparkles", @"sun.max", @"moon" ], *tips = @[ @"Automatic", @"Light", @"Dark" ];
+  for (NSUInteger i = 0; i < 3; ++i) {
+    NSImage* img = [[NSImage imageWithSystemSymbolName:names[i] accessibilityDescription:tips[i]]
+        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightMedium]];
+    NSButton* b = [NSButton buttonWithImage:img target:self action:@selector(modeClicked:)];
+    b.bordered = NO;
+    b.tag = (NSInteger)i;
+    b.toolTip = tips[i];
+    b.wantsLayer = YES;
+    b.layer.cornerRadius = 5;
+    b.contentTintColor = NSColor.labelColor;
+    b.frame = NSMakeRect(round(W / 2 - 15 + ((CGFloat)i - 1) * 40), H - 46 - 15, 30, 30);
+    [modes addObject:b];
+  }
+  _modes = modes;
+  _hint = [NSTextField labelWithString:@"Tap to pick a color for this space"];
+  _hint.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+  _hint.textColor = NSColor.secondaryLabelColor;
+  _hint.alignment = NSTextAlignmentCenter;
+  _hint.frame = NSMakeRect(8, H - 177 - 8, kThemePadSide, 16);
+  _minus = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"minus" accessibilityDescription:@"Remove a colour"]
+                              target:self action:@selector(removeDot)];
+  _plus = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add a colour"]
+                             target:self action:@selector(addDot)];
+  for (NSButton* b in @[ _minus, _plus ]) {
+    b.bordered = NO;
+    b.image = [b.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14
+                                                                                                   weight:NSFontWeightMedium]];
+    b.contentTintColor = NSColor.secondaryLabelColor;
+  }
+  _minus.toolTip = @"Remove a colour";
+  _plus.toolTip = @"Add a colour";
+  _minus.frame = NSMakeRect(W / 2 - 20 - 11, H - 315 - 11, 22, 22);
+  _plus.frame = NSMakeRect(W / 2 + 20 - 11, H - 315 - 11, 22, 22);
+  const CGFloat rowY = H - 380;  // the swatch row's centre
   NSButton* prev = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.left" accessibilityDescription:@"Previous"]
                                       target:self action:@selector(prevPage:)];
   NSButton* next = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:@"Next"]
                                       target:self action:@selector(nextPage:)];
-  for (NSButton* b in @[ prev, next ]) b.bordered = NO;
-  prev.frame = NSMakeRect(10, 20, 16, 24);
-  next.frame = NSMakeRect(W - 26, 20, 16, 24);
+  for (NSButton* b in @[ prev, next ]) {
+    b.bordered = NO;
+    b.contentTintColor = NSColor.secondaryLabelColor;
+  }
+  _prev = prev;
+  _next = next;
+  prev.frame = NSMakeRect(24 - 8, rowY - 12, 16, 24);
+  next.frame = NSMakeRect(332 - 8, rowY - 12, 16, 24);
   _swatches = [NSMutableArray array];
-  const CGFloat sw = 22, gap = (W - 64 - 9 * sw) / 8;
+  const CGFloat sw = 24, pitch = 29.5;
   for (NSUInteger i = 0; i < 9; ++i) {
-    ThemeSwatch* s = [[ThemeSwatch alloc] initWithFrame:NSMakeRect(32 + i * (sw + gap), 21, sw, sw)];
+    ThemeSwatch* s = [[ThemeSwatch alloc] initWithFrame:NSMakeRect(round(60 + i * pitch - sw / 2), rowY - sw / 2, sw, sw)];
     s.bordered = NO;
     s.title = @"";
     s.tag = (NSInteger)i;
@@ -359,32 +372,88 @@ static NSButton* RoundIcon(NSString* symbol, NSString* tip, id target, SEL actio
     [_swatches addObject:s];
     [v addSubview:s];
   }
-  for (NSView* x in @[ _modes, _minus, _plus, _pad, _wave, _dial, prev, next ]) [v addSubview:x];
+  const CGFloat lowY = H - 450;  // the wave and dial's centre
+  _wave = [[ThemeWaveSlider alloc] initWithFrame:NSMakeRect(19, lowY - 17, 222, 34)];
+  _wave.value = _intensity;
+  _wave.target = self;
+  _wave.action = @selector(waveChanged:);
+  _wave.toolTip = @"Intensity";
+  _dial = [[ThemeGrainDial alloc] initWithFrame:NSMakeRect(299 - 35, lowY - 35, 70, 70)];
+  _dial.value = _grain;
+  _dial.target = self;
+  _dial.action = @selector(dialChanged:);
+  _dial.toolTip = @"Grain";
+  [v addSubview:_pad];
+  for (NSView* x in @[ _hint, _minus, _plus, _wave, _dial, prev, next ]) [v addSubview:x];
+  for (NSView* x in _modes) [v addSubview:x];
   self.view = v;
   self.preferredContentSize = v.frame.size;
   [self showPage:0];
   [self refreshControls];
+  [self styleModes];
+}
+- (void)styleModes {
+  NSUInteger on = [@[ @"auto", @"light", @"dark" ] indexOfObject:_scheme];
+  for (NSButton* b in _modes) {
+    BOOL sel = (NSUInteger)b.tag == on;
+    b.layer.borderWidth = sel ? 2 : 0;
+    b.layer.borderColor = NSColor.controlAccentColor.CGColor;
+    BOOL dark = PickerDark(self.view);
+    b.layer.backgroundColor =
+        sel ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.14 : 0.10].CGColor : NSColor.clearColor.CGColor;
+  }
+}
+- (NSDictionary*)layoutForTest {
+  (void)self.view;
+  NSMutableArray* modes = [NSMutableArray array];
+  for (NSButton* b in _modes) [modes addObject:[NSValue valueWithRect:b.frame]];
+  return @{
+    @"size" : [NSValue valueWithSize:self.view.frame.size],
+    @"pad" : [NSValue valueWithRect:_pad.frame],
+    @"modes" : modes,
+    @"selectedMode" : @([@[ @"auto", @"light", @"dark" ] indexOfObject:_scheme]),
+    @"modeOutline" : @(_modes[[@[ @"auto", @"light", @"dark" ] indexOfObject:_scheme]].layer.borderWidth),
+    @"hint" : @(!_hint.hidden),
+    @"page" : @(_page),
+    @"firstSwatchColors" : @(_swatches.firstObject.colors.count),
+    @"prevEnabled" : @(_prev.enabled),
+    @"nextEnabled" : @(_next.enabled),
+    @"waveKnob" : @([_wave showsKnob]),
+    @"minusVisible" : @(!_minus.hidden && _minus.alphaValue > 0.9),
+    @"plus" : [NSValue valueWithRect:_plus.frame],
+    @"minus" : [NSValue valueWithRect:_minus.frame],
+    @"swatch" : [NSValue valueWithRect:_swatches.firstObject.frame],
+    @"swatchLast" : [NSValue valueWithRect:_swatches.lastObject.frame],
+    @"wave" : [NSValue valueWithRect:_wave.frame],
+    @"dial" : [NSValue valueWithRect:_dial.frame],
+  };
 }
 
 - (void)showPage:(NSUInteger)page {
   NSArray* p = PresetPages()[page % PresetPages().count];
   _page = page % PresetPages().count;
+  _prev.enabled = _page > 0;
+  _next.enabled = _page + 1 < PresetPages().count;
   for (NSUInteger i = 0; i < _swatches.count; ++i) {
     _swatches[i].colors = i < p.count ? p[i] : @[];
     _swatches[i].hidden = i >= p.count;
     _swatches[i].needsDisplay = YES;
   }
 }
-- (void)prevPage:(id)sender { [self showPage:_page + PresetPages().count - 1]; }
-- (void)nextPage:(id)sender { [self showPage:_page + 1]; }
+- (void)prevPage:(id)sender {
+  if (_page) [self showPage:_page - 1];
+}
+- (void)nextPage:(id)sender {
+  if (_page + 1 < PresetPages().count) [self showPage:_page + 1];
+}
 - (NSUInteger)presetPageCount { return PresetPages().count; }
 
 - (void)refreshControls {
-  _minus.enabled = _dots.count > 0;
-  _plus.enabled = _dots.count < 3;
-  _wave.enabled = _dots.count > 0;
-  _wave.alphaValue = _dots.count ? 1 : 0.4;
+  _plus.enabled = _dots.count < 3;  // - stays as Arc shows it; with no colour it does nothing
+  _wave.enabled = _dots.count > 0;  // Arc: a grey wave with no knob until there's a colour
+  _wave.needsDisplay = YES;
   _pad.needsDisplay = YES;
+  _hint.hidden = _dots.count > 0;
 }
 
 - (NSArray<NSString*>*)colors {
@@ -436,11 +505,11 @@ static NSButton* RoundIcon(NSString* symbol, NSString* tip, id target, SEL actio
 
 - (void)chooseScheme:(NSString*)scheme {
   _scheme = [scheme isEqual:@"light"] || [scheme isEqual:@"dark"] ? scheme : @"auto";
-  _modes.selectedSegment = (NSInteger)[@[ @"auto", @"light", @"dark" ] indexOfObject:_scheme];
+  [self styleModes];
   if (self.schemeChanged) self.schemeChanged(_scheme);
 }
-- (void)modeClicked:(NSSegmentedControl*)sender {
-  [self chooseScheme:@[ @"auto", @"light", @"dark" ][(NSUInteger)MAX(0, MIN(2, sender.selectedSegment))]];
+- (void)modeClicked:(NSButton*)sender {
+  [self chooseScheme:@[ @"auto", @"light", @"dark" ][(NSUInteger)MAX(0, MIN(2, sender.tag))]];
 }
 - (void)setIntensityValue:(double)v {
   _intensity = MAX(0.1, MIN(1, v));
@@ -462,7 +531,7 @@ static NSButton* RoundIcon(NSString* symbol, NSString* tip, id target, SEL actio
   NSUInteger shown = 0;
   for (ThemeSwatch* s in _swatches) shown += !s.hidden;
   return [NSString stringWithFormat:@"pad=%d dots=%lu modes=%ld wave=%d dial=%d swatches=%lu pages=%lu plusMinus=%d",
-                                    _pad != nil, (unsigned long)_dots.count, (long)_modes.segmentCount, _wave != nil, _dial != nil,
+                                    _pad != nil, (unsigned long)_dots.count, (long)_modes.count, _wave != nil, _dial != nil,
                                     (unsigned long)shown, (unsigned long)PresetPages().count, _plus != nil && _minus != nil];
 }
 @end

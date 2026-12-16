@@ -1416,9 +1416,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     NSString* before = sp.themeColors.firstObject;
     [tp moveDot:0 toUnitPoint:NSMakePoint(0.05, 0.9)];
     BOOL dragged = ![sp.themeColors.firstObject isEqual:before];
-    [tp pickPreset:7 onPage:0];
+    [tp pickPreset:7 onPage:tp.presetPageCount - 1];  // a gradient
     BOOL preset = sp.themeColors.count == 3 && [sp.themeColors isEqualToArray:tp.colors];
-    [tp pickPreset:4 onPage:1];
+    [tp pickPreset:4 onPage:0];  // one of Arc's single colours
     BOOL single = sp.themeColors.count == 1;
     [tp setIntensityValue:0.8];
     [tp setGrainValue:0.5];

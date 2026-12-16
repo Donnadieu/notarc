@@ -12,6 +12,13 @@ or later. From 0.5.0 on, NotArc updates itself.
   Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
   Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
   Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
+- The Space theme editor is laid out as Arc's: a 356 x 506 popover whose dotted pad fills the top with automatic /
+  light / dark centred above "Tap to pick a color for this space" and - / + below; Arc's single colours first, with
+  arrows that stop at the ends; a thick grey intensity wave (its knob once there's a colour) and a dotted-ring grain
+  dial. Check: THEMEEDITOR.
+- Change Space Icon opens Arc's picker: a popover under the Space's title with Emoji and Icon tabs and a trash button
+  over a 6-column grid; a Space can now have one of Arc's icons (the closest SF Symbols), shown before its name and in
+  the Space switcher. Checks: SPACEICON, SPACESLIDE (the Space slide on keys, click and swipe).
 - Renaming a Space looks as in Arc: the title row fills with a rounded tint, the caret sits at the start of the name,
   and "Done" sits at the right; the delete confirmation quotes the name ("Delete your “Work” Space?").
 - The sidebar's right-click menus are Arc's: a tab's (Copy Link, Share, Change Icon…, Rename…, Mute, Add or Open in

@@ -9,6 +9,8 @@
 #import "app/browser_client.h"
 #import "app/main_window.h"
 #import "app/settings.h"
+#import "app/sidebar_store.h"
+#import "app/theme_picker.h"
 
 static void TabsWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
   if (cond() || tries <= 0)
@@ -1996,6 +1998,178 @@ static void RunSpaceSlideCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SPACEICON (arc-parity 4, "Space icon picker (emoji and icons)"). Arc
+// (shots/arc/4/icon-picker-*): Change Space Icon opens a popover under the
+// Space's icon with "Emoji" and "Icon" (the chosen one a blue capsule) and a
+// trash button, over a 6-column grid of 31 pt cells; picking sets the Space's
+// icon at once (title and switcher), the trash removes it, and it's saved.
+static void RunSpaceIconCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  ArcSpace *sp = [w createSpaceNamed:@"Icon Space"];
+  [w switchToSpace:sp];
+  After(0.4, ^{
+    [w changeSpaceIcon:nil];
+    After(0.4, ^{
+      NSPopover *pop = [w spaceIconPickerForTest];
+      id picker = pop.contentViewController;
+      BOOL shown = pop != nil &&
+                   [picker isKindOfClass:NSClassFromString(@"SpaceIconPicker")];
+      NSButton *emojiB = shown ? [picker valueForKey:@"emojiButton"] : nil;
+      NSButton *iconB = shown ? [picker valueForKey:@"iconButton"] : nil;
+      NSButton *trash = shown ? [picker valueForKey:@"trashButton"] : nil;
+      BOOL tabs = [emojiB.title isEqual:@"Emoji"] &&
+                  [iconB.title isEqual:@"Icon"] && trash != nil &&
+                  ![[picker valueForKey:@"emojiTab"]
+                      boolValue]; // no icon yet: Arc opens on Icon
+      NSArray<NSButton *> *cells = shown ? [picker valueForKey:@"cells"] : @[];
+      NSMutableSet *xs = [NSMutableSet set];
+      BOOL sized = cells.count >= 42;
+      for (NSButton *c in cells) {
+        [xs addObject:@(NSMinX(c.frame))];
+        sized = sized && NSWidth(c.frame) == 31 && NSHeight(c.frame) == 31;
+      }
+      BOOL grid = xs.count == 6 && sized;
+      // Under the Space's title, at its start.
+      NSRect hdr = [w.window
+          convertRectToScreen:[[w spaceHeaderViewForTest]
+                                  convertRect:[w spaceHeaderViewForTest].bounds
+                                       toView:nil]];
+      NSRect pw = pop.contentViewController.view.window.frame;
+      BOOL anchored = shown && NSMaxY(pw) <= NSMinY(hdr) + 2 &&
+                      NSMinX(pw) < NSMinX(hdr) + 40;
+      if (!anchored)
+        std::printf("SELFTEST-SPACEICON-DEBUG header=%s popover=%s\n",
+                    NSStringFromRect(hdr).UTF8String,
+                    NSStringFromRect(pw).UTF8String);
+      NSButton *heart = nil;
+      for (NSButton *c in cells)
+        if ([c.identifier isEqual:@"heart.fill"])
+          heart = c;
+      [heart performClick:nil];
+      BOOL inTitle = NO;
+      NSAttributedString *t = [w spaceHeaderTitleForTest].attributedStringValue;
+      if (t.length)
+        inTitle = [t attribute:NSAttachmentAttributeName
+                             atIndex:0
+                      effectiveRange:nil] != nil;
+      NSButton *dot = nil;
+      for (NSButton *d in [w spaceIconsViewForTest].subviews)
+        if (d.tag == (NSInteger)[w.spaces indexOfObject:sp])
+          dot = d;
+      BOOL symbol = [sp.iconSymbol isEqual:@"heart.fill"] && !sp.iconEmoji &&
+                    inTitle &&
+                    [dot.cell.representedObject isEqual:@"heart.fill"] &&
+                    dot.image != nil;
+      [emojiB performClick:nil];
+      NSArray<NSButton *> *ecells = [picker valueForKey:@"cells"];
+      NSButton *rocket = nil;
+      for (NSButton *c in ecells)
+        if ([c.identifier isEqual:@"🚀"])
+          rocket = c;
+      [rocket performClick:nil];
+      BOOL emoji = [[picker valueForKey:@"emojiTab"] boolValue] &&
+                   [sp.iconEmoji isEqual:@"🚀"] && !sp.iconSymbol &&
+                   [[w spaceHeaderText] hasPrefix:@"🚀"];
+      [iconB performClick:nil];
+      for (NSButton *c in [[picker valueForKey:@"cells"] copy])
+        if ([c.identifier isEqual:@"star.fill"])
+          [c performClick:nil];
+      NSString *tmp = [NSTemporaryDirectory()
+          stringByAppendingPathComponent:@"notarc-spaceicon-test.json"];
+      SidebarStoreSave(@[ sp ], sp.spaceID, tmp, nil);
+      ArcSpace *back = SidebarStoreLoad(tmp, nil, nil).firstObject;
+      [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+      BOOL saved = [back.iconSymbol isEqual:@"star.fill"] && !back.iconEmoji;
+      [trash performClick:nil];
+      BOOL removed = !sp.iconSymbol && !sp.iconEmoji &&
+                     [[w spaceHeaderText] isEqual:@"Icon Space"];
+      [pop close];
+      std::printf("SELFTEST-SPACEICON shown=%d tabs=%d grid=%d anchored=%d "
+                  "symbol=%d emoji=%d saved=%d removed=%d\n",
+                  shown, tabs, grid, anchored, symbol, emoji, saved, removed);
+      std::fflush(stdout);
+      [w deleteSpace:sp];
+      if ([w.spaces containsObject:start])
+        [w switchToSpace:start];
+      done();
+    });
+  });
+}
+
+// SELFTEST-THEMEEDITOR (arc-parity 4, "Theme editor (colors, gradient,
+// intensity, light/dark)"). Arc's layout (shots/arc/4/theme-editor-*): a 356 x
+// 506 popover; the dotted pad fills its top 8 pt in, with automatic / light /
+// dark centred at the pad's top (the chosen one outlined), "Tap to pick a color
+// for this space" while there's no colour, - and + centred at the pad's bottom;
+// nine 24 pt swatches in a row under it between < and >; the intensity wave
+// bottom-left and the grain dial bottom-right. What the controls do is
+// SELFTEST-THEMEPICKER's.
+static void RunThemeEditorCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *sp = w.currentSpace;
+  NSArray *ownColors = sp.themeColors;
+  double ownIntensity = sp.themeIntensity;
+  [w setTheme:nil intensity:0.5 forSpace:sp];
+  [w editThemeColor:nil];
+  After(0.4, ^{
+    ThemePickerController *tp = w.themePickerForTest;
+    NSDictionary *L = [tp respondsToSelector:@selector(layoutForTest)]
+                          ? [tp layoutForTest]
+                          : nil;
+    NSSize sz = [L[@"size"] sizeValue];
+    NSRect pad = [L[@"pad"] rectValue];
+    NSArray<NSValue *> *modes = L[@"modes"];
+    BOOL size = sz.width == 356 && sz.height == 506;
+    BOOL padOK = NSMinX(pad) == 8 && NSMaxY(pad) == sz.height - 8 &&
+                 NSWidth(pad) == 340 && NSHeight(pad) >= 330;
+    BOOL modesOK = modes.count == 3 &&
+                   fabs(NSMidX(modes[1].rectValue) - sz.width / 2) <= 1 &&
+                   NSMinY(modes[0].rectValue) > NSMaxY(pad) - 70 &&
+                   NSMaxY(modes[0].rectValue) < NSMaxY(pad) &&
+                   [L[@"selectedMode"] integerValue] == 0 &&
+                   [L[@"modeOutline"] doubleValue] > 0;
+    BOOL hint = [L[@"hint"] boolValue];
+    NSRect plus = [L[@"plus"] rectValue], minus = [L[@"minus"] rectValue];
+    BOOL plusMinus =
+        NSMidX(minus) < sz.width / 2 && NSMidX(plus) > sz.width / 2 &&
+        fabs((NSMidX(minus) + NSMidX(plus)) / 2 - sz.width / 2) <= 1 &&
+        NSMinY(plus) > NSMinY(pad) && NSMinY(plus) < NSMinY(pad) + 40;
+    NSRect s0 = [L[@"swatch"] rectValue], s8 = [L[@"swatchLast"] rectValue];
+    BOOL swatches = NSWidth(s0) == 24 && NSMaxY(s0) < NSMinY(pad) &&
+                    NSMidX(s0) < 70 && NSMidX(s8) > 286 &&
+                    fabs(NSMidY(s0) - NSMidY(s8)) < 1;
+    NSRect wave = [L[@"wave"] rectValue], dial = [L[@"dial"] rectValue];
+    BOOL bottom = NSMaxY(wave) < NSMinY(s0) && NSMaxY(dial) < NSMinY(s0) + 12 &&
+                  NSMaxX(wave) < NSMinX(dial) && NSMidX(dial) > sz.width * 0.75;
+    // Arc opens on its single colours with < dimmed (first page) and the wave
+    // greyed, no knob, until a colour is picked.
+    BOOL firstPage = [L[@"page"] integerValue] == 0 &&
+                     [L[@"firstSwatchColors"] integerValue] == 1 &&
+                     ![L[@"prevEnabled"] boolValue] &&
+                     [L[@"nextEnabled"] boolValue];
+    BOOL waveIdle =
+        ![L[@"waveKnob"] boolValue] && [L[@"minusVisible"] boolValue];
+    [tp addDot];
+    BOOL waveKnob = [[tp layoutForTest][@"waveKnob"] boolValue];
+    BOOL hintGoes = ![[tp layoutForTest][@"hint"] boolValue];
+    [tp chooseScheme:@"dark"];
+    BOOL darkOutlined = [[tp layoutForTest][@"selectedMode"] integerValue] == 2;
+    [tp chooseScheme:@"auto"];
+    while (tp.colors.count)
+      [tp removeDot];
+    [w closeThemePicker];
+    [w setTheme:ownColors intensity:ownIntensity forSpace:sp];
+    std::printf("SELFTEST-THEMEEDITOR size=%d pad=%d modes=%d hint=%d "
+                "plusMinus=%d swatches=%d bottom=%d hintGoes=%d "
+                "darkOutlined=%d firstPage=%d waveIdle=%d waveKnob=%d\n",
+                size, padOK, modesOK, hint, plusMinus, swatches, bottom,
+                hintGoes, darkOutlined, firstPage, waveIdle, waveKnob);
+    if (!(size && padOK && modesOK && plusMinus && swatches && bottom))
+      std::printf("SELFTEST-THEMEEDITOR-DEBUG %s\n", L.description.UTF8String);
+    std::fflush(stdout);
+    done();
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2027,6 +2201,8 @@ static const struct {
     {"spacereorder", RunSpaceReorderCheck},
     {"peeklinks", RunPeekLinksCheck},
     {"spaceslide", RunSpaceSlideCheck},
+    {"spaceicon", RunSpaceIconCheck},
+    {"themeeditor", RunThemeEditorCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -2094,6 +2270,8 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
     @"peeklinks" : [NSValue valueWithPointer:(void *)RunPeekLinksCheck],
     @"spaceslide" : [NSValue valueWithPointer:(void *)RunSpaceSlideCheck],
+    @"spaceicon" : [NSValue valueWithPointer:(void *)RunSpaceIconCheck],
+    @"themeeditor" : [NSValue valueWithPointer:(void *)RunThemeEditorCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.

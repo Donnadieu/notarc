@@ -25,6 +25,7 @@
 - (void)setIntensityValue:(double)v;
 - (void)setGrainValue:(double)v;
 - (NSUInteger)presetPageCount;
+- (NSDictionary*)layoutForTest;  // arc-parity 4: frames of the pad, modes, swatches, wave, dial
 - (NSString*)lookDescription;  // "pad=1 dots=N modes=3 wave=1 dial=1 swatches=9 pages=5 plusMinus=1"
 @end
 
