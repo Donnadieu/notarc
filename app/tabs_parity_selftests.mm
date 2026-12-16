@@ -26,6 +26,15 @@ static void After(double secs, void (^then)(void)) {
       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)),
       dispatch_get_main_queue(), then);
 }
+// Runs then as soon as ready() holds, checking every 0.1 s, or after at most
+// secs.
+static void WhenReady(double secs, BOOL (^ready)(void), void (^then)(void)) {
+  if (ready() || secs <= 0)
+    return then();
+  After(0.1, ^{
+    WhenReady(secs - 0.1, ready, then);
+  });
+}
 static NSPoint Mid(NSRect r) { return NSMakePoint(NSMidX(r), NSMidY(r)); }
 
 // SELFTEST-PINNEDAWAY (arc-parity 5, "Pinned tab: navigated-away indicator and
@@ -2376,45 +2385,59 @@ static void RunLittleDockCheck(MainWindowController *w, void (^done)(void)) {
   NSUInteger archivedBefore = [w archivedTabs].count;
   [w openLittleWindow:@"https://example.com/little-dock-one"];
   [w openLittleWindow:@"https://example.org/little-dock-two"];
-  After(1.5, ^{
-    NSArray *two = titles();
-    BOOL withLittle = [two isEqual:@[
-      @"New Window", @"New Incognito Window", @"---", @"Show Little Windows",
-      @"Close Little Windows"
-    ]];
-    NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
-                    ? [app applicationDockMenu:NSApp]
-                    : nil;
-    NSMenuItem *show = [m itemWithTitle:@"Show Little Windows"],
-               *close = [m itemWithTitle:@"Close Little Windows"];
-    BOOL actions =
-        show.action == @selector(showAllLittleWindows:) &&
-        close.action == @selector(closeAllLittleWindows:) &&
-        [m itemWithTitle:@"New Window"].action == @selector(newWindow:) &&
-        [m itemWithTitle:@"New Incognito Window"].action ==
-            @selector(newIncognitoWindow:);
-    [NSApp sendAction:close.action to:close.target from:close];
-    After(0.8, ^{
-      BOOL closed = w.littleWindowCount == 0;
-      NSInteger archived = 0;
-      for (ArchivedTab *t in [w archivedTabs])
-        if ([t.url containsString:@"little-dock-"] &&
-            [t.reason isEqual:@"littleWindow"])
-          ++archived;
-      BOOL archivedBoth =
-          archived == 2 && [w archivedTabs].count >= archivedBefore + 2;
-      BOOL gone = [titles() isEqual:none];
-      std::printf("SELFTEST-LITTLEDOCK plain=%d withLittle=%d actions=%d "
+  WhenReady(
+      1.5,
+      ^BOOL {
+        return w.littleWindowCount == 2;
+      },
+      ^{
+        NSArray *two = titles();
+        BOOL withLittle = [two isEqual:@[
+          @"New Window", @"New Incognito Window", @"---",
+          @"Show Little Windows", @"Close Little Windows"
+        ]];
+        NSMenu *m = [app respondsToSelector:@selector(applicationDockMenu:)]
+                        ? [app applicationDockMenu:NSApp]
+                        : nil;
+        NSMenuItem *show = [m itemWithTitle:@"Show Little Windows"],
+                   *close = [m itemWithTitle:@"Close Little Windows"];
+        BOOL actions =
+            show.action == @selector(showAllLittleWindows:) &&
+            close.action == @selector(closeAllLittleWindows:) &&
+            [m itemWithTitle:@"New Window"].action == @selector(newWindow:) &&
+            [m itemWithTitle:@"New Incognito Window"].action ==
+                @selector(newIncognitoWindow:);
+        [NSApp sendAction:close.action to:close.target from:close];
+        WhenReady(
+            0.8,
+            ^BOOL {
+              NSInteger n = 0;
+              for (ArchivedTab *t in [w archivedTabs])
+                n += [t.url containsString:@"little-dock-"];
+              return w.littleWindowCount == 0 && n == 2;
+            },
+            ^{
+              BOOL closed = w.littleWindowCount == 0;
+              NSInteger archived = 0;
+              for (ArchivedTab *t in [w archivedTabs])
+                if ([t.url containsString:@"little-dock-"] &&
+                    [t.reason isEqual:@"littleWindow"])
+                  ++archived;
+              BOOL archivedBoth =
+                  archived == 2 && [w archivedTabs].count >= archivedBefore + 2;
+              BOOL gone = [titles() isEqual:none];
+              std::printf(
+                  "SELFTEST-LITTLEDOCK plain=%d withLittle=%d actions=%d "
                   "closed=%d archived=%d gone=%d\n",
                   plain, withLittle, actions, closed, archivedBoth, gone);
-      if (!(plain && withLittle))
-        std::printf("SELFTEST-LITTLEDOCK-DEBUG none=%s two=%s\n",
-                    [none componentsJoinedByString:@"|"].UTF8String,
-                    [two componentsJoinedByString:@"|"].UTF8String);
-      std::fflush(stdout);
-      done();
-    });
-  });
+              if (!(plain && withLittle))
+                std::printf("SELFTEST-LITTLEDOCK-DEBUG none=%s two=%s\n",
+                            [none componentsJoinedByString:@"|"].UTF8String,
+                            [two componentsJoinedByString:@"|"].UTF8String);
+              std::fflush(stdout);
+              done();
+            });
+      });
 }
 
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
