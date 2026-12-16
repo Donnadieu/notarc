@@ -131,7 +131,9 @@ static BOOL IsMark(NSString* v, NSString* size) {
 //   history favicon (#1a73e8), as in Arc (it was NotArc's grey globe).
 // SELFTEST-HISTORYLOGO: the logo Chromium's pages show beside a title in light mode (chrome://theme/
 //   current-channel-logo, e.g. in the History menu) is NotArc's mark, as Arc shows its own there (Chromium's is its
-//   blue circle). mark / mark2x: the 32 and 64 px logos, every inked pixel the mark's indigo (#120C39).
+//   blue circle). mark / mark2x: the 32 and 64 px logos, every inked pixel the mark's indigo (#120C39). darkMark: the
+//   header's logo in dark mode (resources/images/chrome_logo_dark.svg) is NotArc's marigold mark (assets/brand), as
+//   Arc shows its own mark there (Chromium's white logo before).
 static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
   NSArray* names = @[ @"Alpha", @"Bravo", @"Charlie", @"Delta" ];
   for (NSString* n in names) {
@@ -153,7 +155,8 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                 [r[@"arcScheme"] boolValue]);
     std::printf("SELFTEST-HISTORYSELECT selectDelete=%d clearData=%d noChromiumWindow=%d\n", [r[@"selectDelete"] boolValue],
                 [r[@"clearData"] boolValue], [r[@"noChromiumWindow"] boolValue]);
-    std::printf("SELFTEST-HISTORYLOGO mark=%d mark2x=%d\n", [r[@"mark"] boolValue], [r[@"mark2x"] boolValue]);
+    std::printf("SELFTEST-HISTORYLOGO mark=%d mark2x=%d darkMark=%d\n", [r[@"mark"] boolValue], [r[@"mark2x"] boolValue],
+                [r[@"darkMark"] boolValue]);
     std::printf("SELFTEST-HISTORYLOOK pill=%d clock=%d\n", [r[@"pill"] boolValue], [r[@"clock"] boolValue]);
     for (NSString* k in notes) std::printf("SELFTEST-HISTORY-DEBUG %s\n", k.UTF8String);
     std::fflush(stdout);
@@ -268,7 +271,17 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                                     r[@"mark2x"] = @(IsMark(g2, @"64x64"));
                                     if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
                                       debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
-                                    finish();
+                                    // The dark logo (the header in dark mode): NotArc's marigold mark, as Arc shows its own.
+                                    LoadAndWait(w, x, @"chrome://resources/images/chrome_logo_dark.svg", ^{
+                                      RunPageJS(w, x, @"gd",
+                                          @"const s = document.documentElement.outerHTML;"
+                                          @" done((s.includes('M10 22h40') ? 'mark' : 'other') + ':' + (s.includes('#FFC24B') ? 'marigold' : 'no'));",
+                                          ^(NSString* gd) {
+                                        r[@"darkMark"] = @([gd isEqualToString:@"mark:marigold"]);
+                                        if (![r[@"darkMark"] boolValue]) debug([@"darkLogo " stringByAppendingString:gd]);
+                                        finish();
+                                      });
+                                    });
                                   });
                                 });
                               });

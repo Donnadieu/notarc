@@ -14,7 +14,7 @@ CefRefPtr<CefApp> NotArcBrowserApp();
 bool NotArcLocalizedString(int string_id, std::string* out);
 
 // NotArc's own data for a Chromium resource id at `scale`, or false to keep Chromium's: the product logo
-// (chrome://theme/current-channel-logo), which Arc replaces with its mark, is NotArc's mark.
+// (chrome://theme/current-channel-logo) and the dark-mode header logo, where Arc shows its mark, are NotArc's mark.
 bool NotArcDataResource(int resource_id, float scale, const void** data, size_t* size);
 
 // Script NotArc runs when one of Chromium's pages finishes loading at `url`, or "" for none. On chrome://history,

@@ -13,6 +13,8 @@ or later. From 0.5.0 on, NotArc updates itself.
   in Arc) and CMDACTIONS (every menu bar command, 222 of them, comes up by name in the bar).
 - History's tab reads as Arc's: the sidebar pill says arc://history/ (it said "history") and the tab has History's
   blue clock (it had a grey globe). The command bar shows arc:// addresses for Chromium's pages. New check: HISTORYLOOK.
+- In dark mode, Chromium's pages (History) show NotArc's marigold mark in the header, as Arc shows its own (it was
+  Chromium's white logo). HISTORYLOGO checks it.
 - Downloads have Arc's right-click menu, in Arc's order and words: Open <file>, Copy <file>, Show in Finder, then
   Hide from NotArc and Move to Trash (Cancel Download while it downloads), in Library > Downloads, the downloads
   tray and the Downloads window. A finished download drags out of the Library as its file. New check: DOWNLOADMENU.
