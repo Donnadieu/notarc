@@ -90,6 +90,8 @@ NSDictionary* SettingsMemorySnapshotForTest(void);  // memory-only runs: save an
 void SettingsMemoryRestoreForTest(NSDictionary* snapshot);
 // Tells every browser window to re-read the settings (appearance, toolbar, Space header, pill, Developer Mode).
 void SettingsDidChange(void);
+// Arc's "Archive tabs after" choices: [title, hours] pairs, plus the saved value when it isn't one of them.
+NSArray<NSArray*>* AutoArchiveMenuChoices(double currentHours);
 
 // Settings window (Cmd+,): one pane per toolbar tab, like Arc's. Panes are listed in -buildPanes in settings.mm;
 // to add one (e.g. Max), write a method that returns its view and add one -addPane:... line there.

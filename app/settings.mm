@@ -377,10 +377,16 @@ void SettingsMemoryRestoreForTest(NSDictionary* snapshot) {
 
 #pragma mark Settings window
 
-// Archive intervals offered in Arc: 12 hours, 24 hours, 7 days, 30 days, never.
-static NSArray* ArchiveChoices() {
-  return @[ @[ @"After 6 hours", @6 ], @[ @"After 12 hours", @12 ], @[ @"After 24 hours", @24 ], @[ @"After 7 days", @(24 * 7) ],
-            @[ @"After 30 days", @(24 * 30) ], @[ @"Never", @0 ] ];
+// Arc's "Archive tabs after" pop-up (arc-parity 5, shots/arc/5/settings-auto-archive-menu-light.png): 12 hours
+// (default), 24 hours, 7 days, 30 days. A value saved before that isn't one of them (NotArc used to offer 6 hours and
+// Never) stays chosen, listed last, so nobody's setting changes silently.
+NSArray<NSArray*>* AutoArchiveMenuChoices(double currentHours) {
+  NSMutableArray* c = [@[ @[ @"12 hours (default)", @12 ], @[ @"24 hours", @24 ], @[ @"7 days", @(24 * 7) ],
+                          @[ @"30 days", @(24 * 30) ] ] mutableCopy];
+  for (NSArray* e in c)
+    if (fabs([e[1] doubleValue] - currentHours) < 0.01) return c;
+  [c addObject:@[ currentHours <= 0 ? @"Never" : [NSString stringWithFormat:@"%g hours", currentHours], @(currentHours) ]];
+  return c;
 }
 static NSArray* LittleArchiveChoices() {
   return @[ @[ @"After 1 hour", @1 ], @[ @"After 6 hours", @6 ], @[ @"After 12 hours", @12 ],
@@ -880,7 +886,8 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   }
   _engine.target = self;
   _engine.action = @selector(engineChanged:);
-  _archive = [self popup:ArchiveChoices() key:kSettingAutoArchiveHours action:@selector(archiveChanged:)];
+  _archive = [self popup:AutoArchiveMenuChoices(SettingDouble(kSettingAutoArchiveHours)) key:kSettingAutoArchiveHours
+                  action:@selector(archiveChanged:)];
 
   _folderLabel = [NSTextField labelWithString:[NSUserDefaults.standardUserDefaults stringForKey:kSettingDownloadFolder]
                                                   .stringByAbbreviatingWithTildeInPath ?: @""];
@@ -896,7 +903,7 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
     [self labeled:@"Search engine" control:_engine],
     [self check:@"Show search suggestions in the command bar" key:kSettingSearchSuggestions],
     [self heading:@"Tabs"],
-    [self labeled:@"Archive Today tabs" control:_archive],
+    [self labeled:@"Archive tabs after" control:_archive],  // Arc's words
     [self note:@"Pinned tabs, Favorites and sites in Developer Mode are never archived. Archived tabs stay searchable in the Archive (Cmd+Y)."],
     [self check:@"Tidy tab titles when pinning" key:kSettingTidyTitles],
     [self heading:@"Spaces"],
