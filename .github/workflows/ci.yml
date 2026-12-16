@@ -2,6 +2,7 @@ name: ci
 # Builds NotArc and runs the hidden self-test (scripts/selftest.sh) on every pull request and every push to main.
 # Omar, Dec 2 2026: "Any test suite should take about 3 minutes, never longer than 3 minutes. Locally 3 minutes, and
 # 2 to 3 minutes in CI." The self-test fails past 180 s, and each job fails past 3 minutes on a warm cache.
+# The Arc parity part runs as four runs, two on each of two more Macs (the jobs "Arc parity 1 and 2" and "3 and 4").
 #
 # The suite runs as 4 parts (NOTARC_SELFTEST_SHARDS=4, the default of scripts/selftest.sh) on two Macs, two parts side
 # by side on each: 1 (timed checks before 75 s) with 2 (late checks, then the second half of the serial ones), 3 (the
@@ -44,8 +45,12 @@ jobs:
             parts: "1 2"
           - name: parts 3 and 4
             parts: "3 4"
-          - name: Arc parity
-            parts: "parity"
+          # The Arc parity runs (app/parity_selftests.mm), two on each of two Macs: three side by side on one Mac went
+          # past their 120 s stop on a slow CI Mac (Dec 16 2026).
+          - name: Arc parity 1 and 2
+            parts: "parity1 parity2"
+          - name: Arc parity 3 and 4
+            parts: "parity3 parity4"
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"

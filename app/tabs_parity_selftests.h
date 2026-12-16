@@ -10,9 +10,6 @@
 
 // Every check in order, then `done`.
 void RunTabsParityChecks(MainWindowController* window, void (^done)(void));
-// The two halves of RunTabsParityChecks, one in each parity half (parity1, parity2).
-void RunTabsParityChecksFirstHalf(MainWindowController* window, void (^done)(void));
-void RunTabsParityChecksSecondHalf(MainWindowController* window, void (^done)(void));
 
 // Runs the check named by NOTARC_SELFTEST_ONLY, if it's one of ours, and calls `done` at the end.
 // Returns NO (and does nothing) for any other name.
