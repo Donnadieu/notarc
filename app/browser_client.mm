@@ -179,8 +179,11 @@ bool BrowserClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefF
   return navigation_filter_(browser->GetIdentifier(), request->GetURL().ToString());
 }
 
+// SINGLETON_TAB / SWITCH_TO_TAB: Chromium's own pages opening another of theirs (History's "Delete browsing data" opens
+// chrome://settings/clearBrowserData that way); left to CEF they open a bare Chromium window.
 static bool IsTabOrWindowDisposition(cef_window_open_disposition_t d) {
-  return d == CEF_WOD_NEW_FOREGROUND_TAB || d == CEF_WOD_NEW_BACKGROUND_TAB || d == CEF_WOD_NEW_WINDOW;
+  return d == CEF_WOD_NEW_FOREGROUND_TAB || d == CEF_WOD_NEW_BACKGROUND_TAB || d == CEF_WOD_NEW_WINDOW ||
+         d == CEF_WOD_SINGLETON_TAB || d == CEF_WOD_SWITCH_TO_TAB;
 }
 
 bool BrowserClient::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
