@@ -2169,10 +2169,23 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
 // the smallest and largest sizes, and the size is remembered for the next float.
 - (void)runFloatResizeSelfTest:(ArcItem*)t then:(void (^)(void))done {
   MainWindowController* w = self.window;
+  // Reopen floats the media bar's tab only once it's known to have a video (mediaBarReopen:). This runs right after a
+  // switch back from another Space, and on CI (Dec 16, #264's run) the press came before the media poll had seen the
+  // video again: nothing floated and every field read 0. So wait for what the press needs, then press.
+  WaitUntil(^{
+    [w pollMediaNow];
+    return (BOOL)((w.floatingVideoWindow != nil && w.floatingVideoItem == t) || (w.mediaBarItem == t && t.mediaHasVideo));
+  }, 10, ^{ [self runFloatResizeChecks:t then:done]; });
+}
+- (void)runFloatResizeChecks:(ArcItem*)t then:(void (^)(void))done {
+  MainWindowController* w = self.window;
   BOOL (^floating)(void) = ^BOOL { return w.floatingVideoWindow != nil && w.floatingVideoItem == t; };
-  [w pressMiniPlayerControl:@"reopen"];
+  if (!floating()) [w pressMiniPlayerControl:@"reopen"];
   WaitUntil(floating, 6, ^{
     BOOL had = floating();
+    if (!had)
+      std::printf("FLOATRESIZE-DEBUG notFloated bar=%d video=%d playing=%d\n", w.mediaBarItem == t, t.mediaHasVideo,
+                  t.mediaPlaying);
     NSRect f0 = w.floatingVideoFrame;
     double aspect = NSWidth(f0) > 0 ? NSHeight(f0) / NSWidth(f0) : 0;
     NSRect vis = w.floatingVideoWindow.screen.visibleFrame;
