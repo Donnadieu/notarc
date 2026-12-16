@@ -5,6 +5,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/arc_max.h"
 #import "app/settings.h"
 #import "app/status_bubble.h"
 
@@ -687,8 +688,75 @@ static void RunLibraryRailCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-TODAYHEADER: Arc 1.177's Pinned/Today divider, Clear and "+ New Tab" (shots/arc/3/today-divider-clear-*,
+// clear-hover-*, new-tab-row-hover-*, sidebar-whole-*), at a 228 pt sidebar: the header is 60 pt (the line 29.5 pt
+// above the New Tab text's middle); the line runs x 18-210, and while Clear shows it stops 11 pt before it; Clear is
+// 11 pt semibold text with no icon, its right end at 210, grey (50%), darker (85% light / 80% dark) under the pointer;
+// "+" centred at x 25, "New Tab" text from x 45, both 50%.
+// Over the line (above the row) Clear shows but the New Tab pill stays plain, as in Arc.
+// Fields: height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab, hoverArea.
+static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  [w setColorScheme:@"light" forSpace:sp];
+  BOOL tidy = SettingBool(kSettingMaxTidyTabs);
+  SettingSetBool(kSettingMaxTidyTabs, NO);  // Arc's reference has Arc Max off: Clear alone
+  BOOL added = NO;
+  if (sp.unpinned.children.count == 0) {  // Clear only shows with Today tabs
+    [w openInNewTab:@"about:blank" background:YES];
+    added = YES;
+  }
+  After(0.4, ^{
+    NSDictionary* lineHover = [w todayHoverAtLine:YES];
+    NSDictionary* rowHover = [w todayHoverAtLine:NO];
+    NSDictionary* A = [w todayHeaderStateForTest:NO clearHovered:NO];
+    NSDictionary* B = [w todayHeaderStateForTest:YES clearHovered:NO];
+    NSDictionary* C = [w todayHeaderStateForTest:YES clearHovered:YES];
+    [w setColorScheme:@"dark" forSpace:sp];
+    After(0.3, ^{
+      NSDictionary* D = [w todayHeaderStateForTest:YES clearHovered:YES];
+      [w todayHeaderStateForTest:NO clearHovered:NO];
+      BOOL height = [A[@"height"] doubleValue] == 60 && fabs([A[@"dividerToNewTab"] doubleValue] - 29.5) <= 0.5;
+      BOOL line = [A[@"divider"] isEqual:@"18,210"];
+      NSArray* cl = [B[@"clear"] componentsSeparatedByString:@","];
+      NSArray* dl = [B[@"divider"] componentsSeparatedByString:@","];
+      BOOL clearPlace = cl.count == 2 && fabs([cl[1] doubleValue] - 210) <= 0.5;
+      BOOL lineShort = cl.count == 2 && dl.count == 2 && [dl[0] doubleValue] == 18 &&
+                       fabs([dl[1] doubleValue] - ([cl[0] doubleValue] - 11)) <= 0.5;
+      BOOL clearLook = [B[@"clearLook"] isEqual:@"11 semibold image=0"];
+      BOOL clearInk = fabs([B[@"clearInk"] doubleValue] - 0.5) < 0.01;
+      BOOL clearHover = fabs([C[@"clearInk"] doubleValue] - 0.85) < 0.01 && fabs([D[@"clearInk"] doubleValue] - 0.8) < 0.01;
+      BOOL newTab = fabs([A[@"newTabTextX"] doubleValue] - 45) <= 0.5 && fabs([A[@"newTabIconMid"] doubleValue] - 25) <= 1 &&
+                    fabs([A[@"newTabInk"] doubleValue] - 0.5) < 0.01;
+      // Over the line: Clear shows and the New Tab pill stays plain; over the row: both.
+      BOOL hoverArea = [lineHover[@"clear"] boolValue] && ![lineHover[@"pill"] boolValue] && [rowHover[@"clear"] boolValue] &&
+                       [rowHover[@"pill"] boolValue];
+      std::printf("SELFTEST-TODAYHEADER height=%d line=%d lineShort=%d clearPlace=%d clearLook=%d clearInk=%d clearHover=%d "
+                  "newTab=%d hoverArea=%d\n", height, line, lineShort, clearPlace, clearLook, clearInk, clearHover, newTab,
+                  hoverArea);
+      if (!hoverArea)
+        std::printf("SELFTEST-TODAYHEADER-DEBUG line=%s row=%s\n",
+                    [[lineHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                    [[rowHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+      if (!(height && line && lineShort && clearPlace && clearLook && clearInk && clearHover && newTab && hoverArea))
+        std::printf("SELFTEST-TODAYHEADER-DEBUG A=%s B=%s C=%s D=%s\n",
+                    [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                    [[B description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
+                    [[C[@"clearInk"] description] UTF8String], [[D[@"clearInk"] description] UTF8String]);
+      std::fflush(stdout);
+      if (added && sp.unpinned.children.count) [w closeSidebarTab:sp.unpinned.children.firstObject];
+      SettingSetBool(kSettingMaxTidyTabs, tidy);
+      [w setColorScheme:scheme forSpace:sp];
+      [w setSidebarWidth:start];
+      After(0.3, done);
+    });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, then); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -698,6 +766,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"todayheader"]) {
+    After(3, ^{ RunTodayHeaderCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"libraryrail"]) {

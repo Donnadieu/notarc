@@ -317,6 +317,16 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       NSOutlineView* ov = [c valueForKey:@"_outline"];
       NSInteger row = [ov rowForItem:c.currentSpace.unpinned];
       ((void (*)(id, SEL, NSInteger))[c methodForSelector:s])(c, s, row);
+    } else if ([cmd isEqual:@"today-divider"]) {  // today-divider [0|1|clear]: the pointer on the Today line (Clear
+                                                   // shown, the New Tab pill plain), or on Clear itself
+      BOOL on = arg.length == 0 || [arg isEqual:@"clear"] || arg.boolValue;
+      [c todayHeaderStateForTest:on clearHovered:[arg isEqual:@"clear"]];
+      if (on) {
+        NSOutlineView* ov = [c valueForKey:@"_outline"];
+        NSTableRowView* rv = [ov rowViewAtRow:[ov rowForItem:c.currentSpace.unpinned] makeIfNecessary:NO];
+        [rv setValue:@NO forKey:@"hovered"];
+        rv.needsDisplay = YES;
+      }
     } else if ([cmd isEqual:@"peek"]) {
       [c openPeek:arg];
       // macOS moves a window onto a screen when it's first ordered in; put the Peek back where it was asked to be.

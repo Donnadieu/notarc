@@ -597,7 +597,8 @@ static CGColorRef GrainPatternColor() {
 constexpr CGFloat kRowHeight = 36, kRowRadius = 8;
 // Arc measurements (1x screenshot of Arc 1.169's sidebar): rows repeat every 41 pt (36 pt pill + 5 pt gap); the
 // Pinned section has no label; Today starts with a hairline 10 pt down, then the "+ New Tab" row.
-constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6, kNewTabHeaderHeight = 64;
+constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6,
+                  kNewTabHeaderHeight = 60;  // Arc 1.177: the Pinned/Today line 29.5 pt above the New Tab text's middle
 // Arc's default (unthemed) dark Space: deep indigo, slightly lighter at the bottom; text is lavender, not white.
 static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 255.0 green:0xd9 / 255.0 blue:0xfe / 255.0 alpha:1]; }
 
@@ -1128,6 +1129,47 @@ static BOOL IsDark(NSView* v) {
 }
 @end
 
+// Arc's "Clear" over the Today divider: plain 11 pt semibold text (no icon) drawn flush right in its frame, grey,
+// darker under the pointer (shots/arc/3/clear-hover-*).
+@interface TodayTextButton : NSButton
+@property(nonatomic) BOOL mouseInside;
+@property(nonatomic) BOOL darkInk;  // white ink (dark sidebars)
+- (CGFloat)textWidth;
+- (CGFloat)inkAlpha;
+@end
+@implementation TodayTextButton
++ (NSFont*)textFont { return [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold]; }
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)setMouseInside:(BOOL)inside {
+  _mouseInside = inside;
+  self.needsDisplay = YES;
+}
+- (void)mouseEntered:(NSEvent*)e { self.mouseInside = YES; }
+- (void)mouseExited:(NSEvent*)e { self.mouseInside = NO; }
+- (CGFloat)inkAlpha { return self.mouseInside ? (self.darkInk ? 0.8 : 0.85) : 0.5; }
+- (NSDictionary*)textAttributes {
+  return @{
+    NSFontAttributeName : [TodayTextButton textFont],
+    NSForegroundColorAttributeName : [NSColor colorWithWhite:self.darkInk ? 1 : 0 alpha:[self inkAlpha]]
+  };
+}
+- (CGFloat)textWidth { return ceil([self.title sizeWithAttributes:[self textAttributes]].width); }
+- (void)drawRect:(NSRect)r {
+  NSDictionary* at = [self textAttributes];
+  NSSize sz = [self.title sizeWithAttributes:at];
+  [self.title drawAtPoint:NSMakePoint(NSWidth(self.bounds) - ceil(sz.width), round((NSHeight(self.bounds) - sz.height) / 2))
+           withAttributes:at];
+}
+@end
+
 // Owner of a tracking area that only reports enter / exit (the left-edge strip and the floating sidebar).
 @interface HoverTracker : NSResponder
 @property(nonatomic, copy) void (^entered)(void);
@@ -1231,6 +1273,8 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 
 @interface SidebarRowView : NSTableRowView
+- (CGFloat)todayLineEnd;  // where the Today line stops (before Clear / Tidy while they show)
+- (NSRect)pillRect;  // the row's rounded pill (the Today header's: its bottom 41 pt, "+ New Tab")
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL multi;
 @property(nonatomic) BOOL pressed;
@@ -1330,12 +1374,26 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   if (self.separatorAbove) {  // Arc: SidebarSeparator, 15% white (dark) / black (light)
     [(IsDark(self) ? [NSColor colorWithWhite:1 alpha:0.15] : [NSColor colorWithWhite:0 alpha:0.15]) setFill];
     CGFloat y = self.newTabRow ? 10 : 0;
-    NSRectFillUsingOperation(NSMakeRect(10, self.flipped ? y : self.bounds.size.height - 1 - y, self.bounds.size.width - 20, 1),
+    CGFloat end = self.newTabRow ? [self todayLineEnd] : self.bounds.size.width - 10;
+    NSRectFillUsingOperation(NSMakeRect(10, self.flipped ? y : self.bounds.size.height - 1 - y, end - 10, 1),
                              NSCompositingOperationSourceOver);
   }
   if (!self.selected) [self drawPill];
 }
 - (void)drawSelectionInRect:(NSRect)r { [self drawPill]; }
+// Arc: while Clear (and Tidy) show, the Today line stops 11 pt before their text.
+- (CGFloat)todayLineEnd {
+  CGFloat end = self.bounds.size.width - 10;
+  for (NSView* cell in self.subviews)
+    for (NSInteger tag : {83, 85}) {
+      NSButton* b = [cell viewWithTag:tag];
+      if (!b || b.hidden) continue;
+      NSRect f = [self convertRect:b.frame fromView:b.superview];
+      CGFloat text = [b isKindOfClass:TodayTextButton.class] ? NSMaxX(f) - [(TodayTextButton*)b textWidth] : NSMinX(f);
+      end = MIN(end, text - 11);
+    }
+  return end;
+}
 - (BOOL)isEmphasized { return NO; }
 - (NSString*)styleDescription {  // tests
   NSColor* c = [[self fill] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -4965,7 +5023,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   cell.textField.delegate = a.isFolder ? self : nil;
   // Arc: folder names are bold.
   cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightMedium];
-  cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45]
+  cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5]  // Arc: ~50%
                                     : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
   // Arc: a pinned tab that left its pinned URL shows a slash between its icon and its title; its icon goes back
@@ -4983,7 +5041,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   pslash.hidden = !away;
   cell.imageView.toolTip = away ? @"Back to Pinned URL" : nil;
   NSRect lf = cell.textField.frame;
-  lf.origin.x = away ? 44 : 37;
+  lf.origin.x = newTab ? 35 : away ? 44 : 37;  // Arc: "New Tab" text from x 45 (the label draws 2 pt in)
   lf.origin.y = 11.5;
   lf.size.width = cell.bounds.size.width - lf.origin.x - 8 - (countWidth ? countWidth + 26 : 0);
   cell.textField.frame = lf;
@@ -5093,30 +5151,27 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   }
   toMain.hidden = !newTab || [self isMainWindowController];
   // Arc: hovering the Today divider shows a small "Clear" at its right that archives the Today tabs.
-  NSButton* clear = [cell viewWithTag:83];
+  // Arc 1.177 (shots/arc/3/clear-hover-*): plain "Clear", its right end 18 pt in from the sidebar's edge.
+  TodayTextButton* clear = [cell viewWithTag:83];
   if (newTab && !clear) {
-    clear = [NSButton buttonWithTitle:@"Clear" target:self action:@selector(clearToday:)];
+    clear = [[TodayTextButton alloc] initWithFrame:NSZeroRect];
+    clear.title = @"Clear";
+    clear.target = self;
+    clear.action = @selector(clearToday:);
     clear.tag = 83;
     clear.bordered = NO;
-    clear.image = [NSImage imageWithSystemSymbolName:@"arrow.down" accessibilityDescription:nil];
-    clear.imagePosition = NSImageLeading;
-    clear.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightSemibold];
-    clear.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     clear.toolTip = @"Clear Today tabs";  // Arc's tooltip
     clear.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     [cell addSubview:clear];
   }
   if (clear) {
-    NSColor* dim = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
-    clear.contentTintColor = dim;
-    clear.attributedTitle = [[NSAttributedString alloc]
-        initWithString:@"Clear"
-            attributes:@{NSForegroundColorAttributeName : dim, NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
-    [clear sizeToFit];
-    NSRect cf = clear.frame;
-    cf.origin = NSMakePoint(cell.bounds.size.width - 8 - cf.size.width, cell.bounds.size.height - 10 - cf.size.height / 2 - 1);
-    clear.frame = cf;
+    clear.darkInk = dark;
+    CGFloat cw = [clear textWidth] + 6;  // a little room to click left of the text
+    clear.frame = NSMakeRect(cell.bounds.size.width - 10 - cw, cell.bounds.size.height - 10 - 8 - 1, cw, 16);
     clear.hidden = !newTab || !_todayHeaderHovered || _space.unpinned.children.count == 0;
+    if (clear.hidden) clear.mouseInside = NO;
+    clear.needsDisplay = YES;
+    [cell.superview setNeedsDisplay:YES];
   }
   // Arc: "Tidy" (tooltip "Organize Today Tabs") sits left of Clear while Tidy Tabs is on.
   NSButton* tidy = [cell viewWithTag:85];
@@ -5139,7 +5194,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
             attributes:@{NSForegroundColorAttributeName : dim, NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
     [tidy sizeToFit];
     NSRect tf = tidy.frame;
-    tf.origin = NSMakePoint(NSMinX(clear.frame) - 6 - tf.size.width, NSMinY(clear.frame));
+    tf.origin = NSMakePoint(NSMaxX(clear.frame) - [clear textWidth] - 6 - tf.size.width, NSMinY(clear.frame));
     tidy.frame = tf;
     tidy.hidden = clear.hidden || !MaxFeatureOn(kSettingMaxTidyTabs);
   }
@@ -5147,7 +5202,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   NSImage* image = nil;
   if (newTab) {
     image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New Tab"];
-    cell.imageView.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    cell.imageView.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5];
   } else if (!a.isSection) {
     NSString* symbol = a.isFolder ? (a.liveKind ? @"dot.radiowaves.up.forward" : nil)
                                   : (a.noteID ? @"note.text" : (a.easelID ? @"scribble.variable" : nil));
@@ -7283,6 +7338,15 @@ static NSString* RelativeAgo(NSDate* d) {
   NSPoint p = [_outline convertPoint:event.locationInWindow fromView:nil];
   NSInteger row = [_outline rowAtPoint:p];
   [self setSidebarHoverRow:row];
+  if (row >= 0 && [_outline itemAtRow:row] == _space.unpinned) {
+    // Arc: over the Today line Clear shows, but only the pointer on "+ New Tab" itself lights its pill.
+    SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:NO];
+    if ([rv isKindOfClass:SidebarRowView.class] &&
+        !NSPointInRect([rv convertPoint:event.locationInWindow fromView:nil], [rv pillRect]) && rv.hovered) {
+      rv.hovered = NO;
+      rv.needsDisplay = YES;
+    }
+  }
   ArcItem* item = row >= 0 ? [_outline itemAtRow:row] : nil;
   if (!item.url.length || item.isSection) item = nil;
   if (item == _hoverItem) return;
@@ -12868,6 +12932,61 @@ static NSString* InkSizeOfButton(NSButton* b) {
   return [NSString stringWithFormat:@"%.0f,%.0f", (x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale];
 }
 - (NSColor*)libraryAccentColor { return [self commandSpaceColor] ?: LibraryDefaultAccent(); }
+- (NSDictionary*)todayHoverAtLine:(BOOL)atLine {
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  SidebarRowView* rv = hr >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:hr makeIfNecessary:YES] : nil;
+  if (![rv isKindOfClass:SidebarRowView.class]) return @{};
+  NSRect pill = [rv pillRect];
+  NSPoint p = atLine ? NSMakePoint(NSMidX(rv.bounds), rv.flipped ? 6 : NSHeight(rv.bounds) - 6) : NSMakePoint(NSMidX(pill), NSMidY(pill));
+  NSPoint w = [rv convertPoint:p toView:nil];
+  NSEvent* e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:w modifierFlags:0 timestamp:0
+                              windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
+  [self mouseMoved:e];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:hr makeIfNecessary:NO];
+  NSDictionary* d = @{@"clear" : @([cell viewWithTag:83] && ![cell viewWithTag:83].hidden), @"pill" : @(rv.hovered)};
+  [self setSidebarHoverRow:-1];
+  return d;
+}
+- (NSDictionary*)todayHeaderStateForTest:(BOOL)hovered clearHovered:(BOOL)clearHovered {
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  if (hr < 0) return @{};
+  [self setSidebarHoverRow:hovered ? hr : -1];
+  [self setTodayHeaderHoveredForTest:hovered];
+  SidebarRowView* rv = [_outline rowViewAtRow:hr makeIfNecessary:YES];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:hr makeIfNecessary:YES];
+  TodayTextButton* clear = [cell viewWithTag:83];
+  clear.mouseInside = clearHovered;
+  [cell layoutSubtreeIfNeeded];
+  NSView* sb = _sidebar;
+  auto sx = ^CGFloat(NSView* v, CGFloat x) { return [v convertPoint:NSMakePoint(x, 0) toView:sb].x; };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"height"] = @(NSHeight(rv.frame));
+  d[@"divider"] = [NSString stringWithFormat:@"%g,%g", sx(rv, 10), sx(rv, [rv todayLineEnd])];
+  // The line's y (10 pt down the row) against the New Tab text's middle.
+  NSRect lf = cell.textField.frame;
+  CGFloat lineY = rv.flipped ? 10.5 : NSHeight(rv.bounds) - 10.5;
+  CGFloat textMid = [rv convertPoint:NSMakePoint(0, NSMidY(lf)) fromView:cell].y;
+  d[@"dividerToNewTab"] = @(fabs(textMid - lineY));
+  if ([clear isKindOfClass:TodayTextButton.class] && !clear.hidden)
+    d[@"clear"] = [NSString stringWithFormat:@"%g,%g", sx(cell, NSMaxX(clear.frame) - [clear textWidth]), sx(cell, NSMaxX(clear.frame))];
+  else
+    d[@"clear"] = clear.hidden ? @"hidden" : @"";
+  if ([clear isKindOfClass:TodayTextButton.class]) {
+    NSFont* f = [TodayTextButton textFont];
+    NSNumber* w = [[f.fontDescriptor objectForKey:NSFontTraitsAttribute] objectForKey:NSFontWeightTrait];
+    d[@"clearLook"] = [NSString stringWithFormat:@"%g %@ image=%d", f.pointSize,
+                                                 fabs(w.doubleValue - NSFontWeightSemibold) < 0.01 ? @"semibold" : w.stringValue,
+                                                 clear.image != nil];
+    d[@"clearInk"] = @([clear inkAlpha]);
+  } else if (clear) {
+    d[@"clearLook"] = [NSString stringWithFormat:@"%g ? image=%d", clear.font.pointSize, clear.image != nil];
+  }
+  d[@"newTabTextX"] = @(sx(cell, NSMinX(lf) + 2));
+  d[@"newTabIconMid"] = @(sx(cell, NSMidX(cell.imageView.frame)));
+  d[@"newTabInk"] = @([cell.textField.textColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].alphaComponent);
+  if (!hovered) [self setSidebarHoverRow:-1];
+  return d;
+}
 - (NSDictionary*)libraryRailStateForTest {
   NSView* root = self.window.contentView;
   CGFloat RH = NSHeight(root.bounds);

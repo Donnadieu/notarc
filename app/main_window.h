@@ -559,6 +559,14 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: Arc's Library (the rail of tiles and the list beside it). Frames are from the window's top-left
 // ("x,y,w,h"; the Exit button's from its bottom-left); "chrome" names the usual sidebar parts still shown.
 - (NSDictionary*)libraryRailStateForTest;
+// Tests: the Today header (Pinned/Today divider, Clear, "+ New Tab") as drawn, in sidebar coordinates: "height",
+// "divider" ("x0,x1"), "dividerToNewTab" (the line to the New Tab text's middle), "clear" (its text "x0,x1"),
+// "clearLook" ("<pt> <weight> image=<0|1>"), "clearInk" / "clearHoverInk" (alpha), "newTabTextX", "newTabIconMid",
+// "newTabInk". With "hovered", the header is hovered (Clear shown); with "clearHovered", Clear itself.
+- (NSDictionary*)todayHeaderStateForTest:(BOOL)hovered clearHovered:(BOOL)clearHovered;
+// Tests: the pointer moved over the Today line (above "+ New Tab") or over the New Tab row itself: "clear" and
+// "pill" (shown / hovered).
+- (NSDictionary*)todayHoverAtLine:(BOOL)atLine;
 - (void)libraryClickTileForTest:(NSString*)title;
 - (void)libraryExitForTest;
 - (void)resetLibraryTileForTest;  // the next Library opens on Media, as the first time

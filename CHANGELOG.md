@@ -165,6 +165,10 @@ or later. From 0.5.0 on, NotArc updates itself.
 - The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
   their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
 - Sidebar icons are as dark as Arc's (57% black in light; disabled back / forward 22%).
+- The Today header is Arc's: the Pinned/Today line sits 29.5 pt above "+ New Tab" (60 pt header, was 64) and stops
+  11 pt short of "Clear" while it shows; Clear is plain 11 pt semibold text (no arrow), grey, darker under the
+  pointer; "+ New Tab" text from x 45 at 50%; the pointer on the line shows Clear without lighting the New Tab row.
+  New check: TODAYHEADER.
 - The Library is Arc's: the sidebar widens to 416 pt with a rail of five tiles (Media, Downloads, Easels & Notes,
   Spaces, Archived Tabs) and the open one's list beside it, searchable ("Search Media..."); no address pill, top
   buttons or bottom row while it's open, and an Exit Library button at the bottom left. It opens on the last tile
