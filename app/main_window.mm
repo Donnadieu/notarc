@@ -630,17 +630,20 @@ static NSColor* SpaceDotColor(BOOL current) {
 // Arc's Library icon at the bottom left: a filled archive box with a small sparkle at its top right (Omar's Arc
 // screenshot, Dec 8). Drawn from SF Symbols as a template, so it takes the sidebar icon colour.
 static NSImage* ArcLibraryIcon() {
+  // Drawn to Arc 1.177's ink: 15 x 16 pt, the box 12 pt wide at the bottom left, the sparkle over its top right.
   static NSImage* icon;
   if (icon) return icon;
   NSImage* box = [[NSImage imageWithSystemSymbolName:@"archivebox.fill" accessibilityDescription:nil]
       imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
   NSImage* spark = [[NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil]
-      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightBold]];
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightHeavy]];
   NSSize bs = box.size, ss = spark.size;
-  NSSize size = NSMakeSize(ceil(bs.width + ss.width * 0.6), ceil(bs.height + ss.height * 0.55));
+  CGFloat bw = 12, bh = round(bw * bs.height / MAX(1.0, bs.width) * 2) / 2;
+  CGFloat sw = 6, sh = round(sw * ss.height / MAX(1.0, ss.width) * 2) / 2;
+  NSSize size = NSMakeSize(15, MAX(16, bh));
   icon = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect) {
-    [box drawInRect:NSMakeRect(0, 0, bs.width, bs.height)];
-    [spark drawInRect:NSMakeRect(size.width - ss.width, size.height - ss.height, ss.width, ss.height)];
+    [box drawInRect:NSMakeRect(0, 0, bw, bh)];
+    [spark drawInRect:NSMakeRect(size.width - sw, size.height - sh, sw, sh)];
     return YES;
   }];
   [icon setTemplate:YES];  // (.template is a C++ keyword)
@@ -2760,6 +2763,7 @@ static char kSpaceIconFillerKey;
   LibraryPanelView* _library;  // the sidebar's Library panel (Archive), nil until first opened
   BOOL _libraryShown;
   NSButton* _libraryButton;
+  NSButton* _plusButton;  // the "+" at the sidebar's bottom right
   __weak NSResponder* _responderBeforeLibrary;
   ArchiveWindowController* _historyWindow;
   HistoryStore* _history;
@@ -3323,12 +3327,14 @@ static char kSpaceIconFillerKey;
   [sidebar addSubview:_addressPill];
 
   // Bottom bar, as in Arc: archive (Library) at the left, one icon per Space in the middle, "+" menu at the right.
-  _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(8, 5.5, _sidebarWidth - 17, 30)];  // Arc: icons centred 20.5 pt up
+  // Arc 1.177: 32 pt buttons 9 pt above the bottom (icons centred 25 pt up), the Library at x 8, "+" 40 pt in from the
+  // right (x 188 at Arc's 228 pt sidebar).
+  _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 9, _sidebarWidth, 32)];
   NSButton* lib = [NSButton buttonWithImage:ArcLibraryIcon() target:self action:@selector(showLibrary:)];
   lib.bordered = NO;
   lib.toolTip = @"Library";
   lib.contentTintColor = SidebarIconColor();
-  lib.frame = NSMakeRect(2, 2, 26, 26);
+  lib.frame = NSMakeRect(8, 0, 32, 32);
   _libraryButton = lib;
   [_spaceBar addSubview:lib];
   NSButton* plus = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New"]
@@ -3336,12 +3342,13 @@ static char kSpaceIconFillerKey;
   plus.bordered = NO;
   plus.toolTip = @"New Tab, Folder or Space";
   plus.contentTintColor = SidebarIconColor();
-  plus.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightMedium];
-  plus.frame = NSMakeRect(_spaceBar.bounds.size.width - 29, 2, 26, 26);
+  plus.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:17.5 weight:NSFontWeightMedium];  // Arc: 14 pt
+  plus.frame = NSMakeRect(_spaceBar.bounds.size.width - 40, 0, 32, 32);
   plus.autoresizingMask = NSViewMinXMargin;
+  _plusButton = plus;
   [_spaceBar addSubview:plus];
   // From the Library icon's centre to the "+" button's centre, so the dots stay centred between them at any width.
-  _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 30)];
+  _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 32)];
   _spaceIcons.owner = self;
   _spaceIcons.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width; it lays the dots out again
   _spaceBar.autoresizingMask = NSViewWidthSizable;
@@ -3435,7 +3442,7 @@ static char kSpaceIconFillerKey;
   CGFloat top = _spaceHeader.hidden ? below + 8 : below + 42;
   // The mini player's full height: under the pointer it grows to two rows, and the list ends above it. (The list
   // sits above the card, so a row of the card under the list's frame lost its clicks: reopen and X did nothing.)
-  CGFloat bottom = _mediaBar.hidden ? 42 : 46 + MAX(kMediaCardHeight, NSHeight(_mediaBar.frame)) + 4;
+  CGFloat bottom = _mediaBar.hidden ? 48 : 52 + MAX(kMediaCardHeight, NSHeight(_mediaBar.frame)) + 4;  // above Arc's bottom row
   NSRect mf = _meetingBar.frame;
   mf.origin.y = bottom + 2;
   _meetingBar.frame = mf;
@@ -6074,7 +6081,7 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   check(@"pill", _addressPill, YES);
   check(@"tabs", _sidebarScroll, YES);
   check(@"miniPlayer", _mediaBar, YES);
-  check(@"bottomBar", _spaceBar, YES);
+  check(@"bottomBar", _spaceBar, NO);  // Arc's bottom row spans the sidebar (its buttons 8 pt in); its icons are checked below
   check(@"header", _spaceHeader, YES);
   check(@"meeting", _meetingBar, YES);
   check(@"update", _updateBanner, YES);
@@ -12812,6 +12819,35 @@ static NSUInteger gTitleBarDoubleClicks;
     for (NSInteger x = 0; x < rep.pixelsWide; ++x) best = MAX(best, [rep colorAtX:x y:y].alphaComponent);
   return best;
 }
+static NSString* InkSizeOfButton(NSButton* b) {
+  // The icon's drawn size: render the button and measure what's inked (alpha over 12%), in points.
+  if (!b) return @"";
+  NSBitmapImageRep* rep = [b bitmapImageRepForCachingDisplayInRect:b.bounds];
+  [b cacheDisplayInRect:b.bounds toBitmapImageRep:rep];
+  NSInteger W = rep.pixelsWide, H = rep.pixelsHigh, x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (NSInteger y = 0; y < H; ++y)
+    for (NSInteger x = 0; x < W; ++x)
+      if ([rep colorAtX:x y:y].alphaComponent > 0.12) {  // as Arc's screenshots were measured (a 40/765 change)
+        x0 = MIN(x0, x), x1 = MAX(x1, x), y0 = MIN(y0, y), y1 = MAX(y1, y);
+      }
+  CGFloat scale = W / MAX(1.0, NSWidth(b.bounds));
+  if (x1 < 0) return @"0,0";
+  return [NSString stringWithFormat:@"%.0f,%.0f", (x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale];
+}
+- (NSDictionary*)bottomBarStateForTest {
+  [_sidebar layoutSubtreeIfNeeded];
+  auto frame = ^NSString*(NSView* v) {
+    NSRect r = [v convertRect:v.bounds toView:_sidebar];
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(r), NSMinY(r), NSWidth(r), NSHeight(r)];
+  };
+  return @{
+    @"lib" : frame(_libraryButton),
+    @"plus" : frame(_plusButton),
+    @"libInk" : InkSizeOfButton(_libraryButton),
+    @"plusInk" : InkSizeOfButton(_plusButton),
+    @"listBottom" : @(NSMinY([_sidebarScroll convertRect:_sidebarScroll.bounds toView:_sidebar])),
+  };
+}
 - (NSDictionary*)addressPillStateForTest:(BOOL)hovered {
   _addressPill.hovered = hovered;
   _addressPill.needsDisplay = YES;
@@ -12917,7 +12953,7 @@ static NSUInteger gTitleBarDoubleClicks;
   if ([name isEqual:@"emptyList"]) return [self emptySidebarSpacePointForTest];
   if ([name isEqual:@"bottomBarGap"]) {
     NSRect bar = [_spaceBar convertRect:_spaceBar.bounds toView:nil];
-    return NSMakePoint(NSMinX(bar) + 32, NSMidY(bar));
+    return NSMakePoint(NSMinX(bar) + NSMaxX(_libraryButton.frame) + 4, NSMidY(bar));
   }
   if ([name isEqual:@"rightMargin"]) return NSMakePoint(NSMaxX(b) - 4, NSMidY(card));
   if ([name isEqual:@"bottomMargin"]) return NSMakePoint(NSMidX(card), NSMinY(b) + 4);

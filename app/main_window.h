@@ -553,6 +553,9 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: the address pill as Arc is measured (hovered set first): its frame from the sidebar's top-left ("x,y,w,h"),
 // corner radius, fill alpha, text, font size and text colour alpha.
 - (NSDictionary*)addressPillStateForTest:(BOOL)hovered;
+// Tests: the bottom bar as Arc is measured: "lib" / "plus" frames from the sidebar's bottom-left ("x,y,w,h"), their
+// icons' ink sizes ("libInk" / "plusInk", "w,h" in points) and where the tab list ends ("listBottom").
+- (NSDictionary*)bottomBarStateForTest;
 - (NSString*)reloadButtonStateForTest;
 - (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)

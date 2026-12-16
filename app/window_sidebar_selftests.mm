@@ -572,8 +572,37 @@ static void RunPillLookCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-BOTTOMBAR: Arc 1.177's bottom row (shots/arc/3/sidebar-scroll-bottom-*, bottom-bar-*, arcvm sec3): 32 pt
+// buttons 9 pt above the sidebar's bottom, the Library at x 8 and "+" at x 188 (W - 40) at its 228 pt width; the
+// Library icon's ink 15 x 16, the "+" 14 x 14 (each within 1 pt); the tab list ends above the row (48 pt up).
+// Fields: lib, plus, libInk, plusInk, list.
+static void RunBottomBarCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  After(0.3, ^{
+    NSDictionary* S = [w bottomBarStateForTest];
+    BOOL (^near)(NSString*, double, double) = ^BOOL(NSString* v, double ww, double hh) {
+      NSArray* p = [v componentsSeparatedByString:@","];
+      return p.count == 2 && fabs([p[0] doubleValue] - ww) <= 1 && fabs([p[1] doubleValue] - hh) <= 1;
+    };
+    BOOL lib = [S[@"lib"] isEqual:@"8,9,32,32"];
+    BOOL plus = [S[@"plus"] isEqual:@"188,9,32,32"];
+    BOOL libInk = near(S[@"libInk"], 15, 16);
+    BOOL plusInk = near(S[@"plusInk"], 14, 14);
+    BOOL list = [S[@"listBottom"] doubleValue] == 48;
+    std::printf("SELFTEST-BOTTOMBAR lib=%d plus=%d libInk=%d plusInk=%d list=%d\n", lib, plus, libInk, plusInk, list);
+    if (!(lib && plus && libInk && plusInk && list))
+      std::printf("SELFTEST-BOTTOMBAR-DEBUG lib=%s plus=%s libInk=%s plusInk=%s list=%s\n", [S[@"lib"] UTF8String],
+                  [S[@"plus"] UTF8String], [S[@"libInk"] UTF8String], [S[@"plusInk"] UTF8String],
+                  [[S[@"listBottom"] description] UTF8String]);
+    std::fflush(stdout);
+    [w setSidebarWidth:start];
+    After(0.3, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, then); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, then); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -583,6 +612,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"bottombar"]) {
+    After(3, ^{ RunBottomBarCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"pilllook"]) {
