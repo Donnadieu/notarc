@@ -31,6 +31,8 @@ set(APP_SRCS
   app/cmdbar_parity_selftests.mm
   app/split_parity_selftests.h
   app/split_parity_selftests.mm
+  app/downloads_parity_selftests.h
+  app/downloads_parity_selftests.mm
   app/app_strings.h
   app/app_strings.mm
   app/library_panel.h

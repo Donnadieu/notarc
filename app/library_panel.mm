@@ -46,8 +46,14 @@ static BOOL PanelIsDark(NSView* v) {
 }
 @end
 
+@interface DownloadCardView () <NSDraggingSource>
+@end
+
 @implementation DownloadCardView {
-  BOOL _solid, _hover;
+  BOOL _solid, _hover, _dragged;
+  NSMenu* (^_menu)(void);
+  NSString* _dragPath;
+  NSPoint _downAt;
   NSImageView* _icon;
   NSTextField* _name;
   NSTextField* _status;
@@ -90,7 +96,29 @@ static BOOL PanelIsDark(NSView* v) {
 }
 - (void)mouseEntered:(NSEvent*)e { _hover = YES; [self applyFill]; }
 - (void)mouseExited:(NSEvent*)e { _hover = NO; [self applyFill]; }
-- (void)mouseUp:(NSEvent*)e { if (_open && e.clickCount == 1) _open(); }
+- (void)mouseDown:(NSEvent*)e {
+  _dragged = NO;
+  _downAt = e.locationInWindow;
+}
+// Arc: a finished download drags out of the list as its file (to the Finder, the Desktop, a mail or a page).
+- (void)mouseDragged:(NSEvent*)e {
+  if (_dragged || !_dragPath.length || ![NSFileManager.defaultManager fileExistsAtPath:_dragPath]) return;
+  if (hypot(e.locationInWindow.x - _downAt.x, e.locationInWindow.y - _downAt.y) < 4) return;
+  _dragged = YES;
+  NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:_dragPath]];
+  NSImage* icon = _icon.image ?: [NSWorkspace.sharedWorkspace iconForFile:_dragPath];
+  [item setDraggingFrame:_icon.frame contents:icon];
+  [self beginDraggingSessionWithItems:@[ item ] event:e source:self];
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession*)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
+  return c == NSDraggingContextOutsideApplication ? NSDragOperationCopy | NSDragOperationGeneric : NSDragOperationCopy;
+}
+- (void)mouseUp:(NSEvent*)e {
+  if (_open && e.clickCount == 1 && !_dragged) _open();
+  _dragged = NO;
+}
+- (NSMenu*)menuForEvent:(NSEvent*)e { return _menu ? _menu() : [super menuForEvent:e]; }
+- (NSString*)dragPath { return _dragPath; }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self applyFill]; }
 - (void)applyFill {
   BOOL dark = PanelIsDark(self);
@@ -113,6 +141,8 @@ static BOOL PanelIsDark(NSView* v) {
   _progress = e.progress;
   _barTrack.hidden = e.progress < 0;
   _open = [e.open copy];
+  _menu = [e.menu copy];
+  _dragPath = [e.dragPath copy];
   self.toolTip = e.searchText;
   self.needsLayout = YES;
   [self applyFill];

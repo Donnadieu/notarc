@@ -7,6 +7,8 @@
 #import "app/arc_import.h"
 #import "app/archive_store.h"
 
+@class LibraryEntry;
+
 // URL with tracking parameters (utm_*, fbclid, gclid, ...) removed; other parameters keep their order.
 NSString* CleanLinkURL(NSString* url);
 
@@ -581,6 +583,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (NSString*)librarySectionForTest;
 - (id)libraryPanelForTest;
 - (NSString*)downloadsTrayState;               // tests (V42)
+- (NSArray<LibraryEntry*>*)libraryEntries:(NSString*)sectionID;  // a Library section's rows (tests)
 - (void)closeDownloadsTrayForTest;
 - (NSString*)captureCardState;                  // tests (V46)
 - (NSString*)siteSearchState;                   // tests (V31)

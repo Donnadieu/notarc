@@ -14406,6 +14406,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
                                        }];
       e.searchText = d.url;
       e.card = !media;  // Arc: downloads are cards with a progress bar
+      e.menu = ^NSMenu* { return DownloadContextMenu(d); };  // Arc's download context menu
+      if (d.state == DownloadComplete) e.dragPath = path;
       e.progress = d.state == DownloadInProgress ? (d.total > 0 ? (double)d.received / d.total : 0) : -1;
       if (path) [seen addObject:path];
       [out addObject:e];

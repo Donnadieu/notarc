@@ -7,6 +7,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/cmdbar_parity_selftests.h"
+#import "app/downloads_parity_selftests.h"
 #import "app/history_parity_selftests.h"
 #import "app/split_parity_selftests.h"
 #import "app/main_window.h"
@@ -826,9 +827,10 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if (RunHistoryParitySelfTest(window, only, done)) return YES;  // History (section 8): app/history_parity_selftests.mm
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
+  if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
   if ([only isEqualToString:@"parity"]) {  // the History, command bar and split view checks run after the rest
     void (^rest)(void) = done;
-    done = ^{ RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, rest); }); }); };
+    done = ^{ RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, ^{ RunDownloadsParityChecks(window, rest); }); }); }); };
   }
   // The parity part of the suite (scripts/selftest.sh runs it beside the other parts, Chrome-style pages on).
   if ([only isEqualToString:@"parity"]) {
