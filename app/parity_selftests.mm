@@ -7,6 +7,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/cmdbar_parity_selftests.h"
+#import "app/downloads_parity_selftests.h"
 #import "app/history_parity_selftests.h"
 #import "app/split_parity_selftests.h"
 #import "app/main_window.h"
@@ -1021,6 +1022,7 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if (RunHistoryParitySelfTest(window, only, done)) return YES;  // History (section 8): app/history_parity_selftests.mm
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
+  if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
   // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as two runs side by side, parity1
   // and parity2, each about half (35 s here, about 85 s on a CI Mac): as one run it reached its 120 s stop on CI
   // (Dec 16 2026). "parity" runs both chains one after the other, for a local run.
@@ -1038,7 +1040,7 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, last); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, last); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }

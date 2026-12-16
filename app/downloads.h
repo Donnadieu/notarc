@@ -1,6 +1,6 @@
 // Downloads (Arc: Library > Downloads). Files save straight into the download folder (Settings),
-// with a numbered name if one already exists. The Downloads window (Cmd+Shift+J) lists them with
-// progress, filter, Open, Show in Finder, Copy and Cancel. Quitting asks first while any are in progress.
+// with a numbered name if one already exists. The Downloads window lists them with progress and a filter;
+// right-click gives Arc's download menu (DownloadContextMenu). Quitting asks first while any are in progress.
 #pragma once
 
 #import <Cocoa/Cocoa.h>
@@ -40,7 +40,19 @@ extern NSString* const DownloadsChangedNotification;
 - (void)clearFinished;
 // Filter used by the window (name or URL, case-insensitive).
 - (NSArray<DownloadEntry*>*)entriesMatching:(NSString*)query;
+// Arc's Hide from Arc: takes the download off the list, the file stays where it is.
+- (void)hide:(DownloadEntry*)entry;
+// Arc's Move to Trash: the file goes to the Trash and the download off the list. NO if the file couldn't move.
+- (BOOL)moveToTrash:(DownloadEntry*)entry;
+// Self-tests only: where Copy writes (a private pasteboard), and Trash recorded instead of done.
+@property(nonatomic, strong) NSPasteboard* pasteboardOverride;
+@property(nonatomic, copy) BOOL (^trashOverride)(NSURL* file);
 @end
+
+// Arc's download context menu (Library > Downloads, the downloads tray and the Downloads window), in Arc's order
+// (Arc 1.177, ARC_ContextMenus "Download Context Menu"): "Open <file>", "Copy <file>", "Show in Finder" for a finished
+// download; "Cancel Download" while it downloads; then "Hide from NotArc" and, for a finished one, "Move to Trash".
+NSMenu* DownloadContextMenu(DownloadEntry* entry);
 
 // C++ side: the download handler calls these on the UI thread.
 #ifdef __cplusplus

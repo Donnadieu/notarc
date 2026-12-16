@@ -24,10 +24,22 @@ static void LeafCommands(NSMenu* menu, NSMutableArray<NSMenuItem*>* out) {
 
 // SELFTEST-CMDBARURL: Cmd+L (File > Open Command Bar) edits the shown tab's address, as in Arc: the bar opens on the
 // address pill (compact), its field holds the tab's full URL (url) and all of it is selected (selected), so typing
-// replaces it.
+// replaces it. noCopyButton: Arc's bar has no copy button (Copy URL lives in the address pill and Shift+Cmd+C);
+// copies: Cmd+C in the bar copies that selected URL (Copy is enabled and the selection is the whole URL).
 // SELFTEST-CMDACTIONS: Arc's command bar finds its menu commands by name. Every menu bar command (but New Tab and Open
 // Command Bar, which is where you already are) comes up as an action row when you type its name; all=1 when none is
 // missing (missing=N names them in the debug line).
+// Every button under `v` whose title, tooltip or accessibility label mentions copying.
+static void CopyButtons(NSView* v, NSMutableArray<NSButton*>* out) {
+  if ([v isKindOfClass:NSButton.class]) {
+    NSButton* b = (NSButton*)v;
+    NSString* words = [NSString stringWithFormat:@"%@ %@ %@ %@", b.title ?: @"", b.toolTip ?: @"",
+                                                 b.accessibilityLabel ?: @"", NSStringFromSelector(b.action) ?: @""];
+    if ([words.lowercaseString containsString:@"copy"]) [out addObject:b];
+  }
+  for (NSView* sub in v.subviews) CopyButtons(sub, out);
+}
+
 static void RunCommandBarChecks(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://cmdbar-url.example/",
                                  "<html><head><title>Cmd Bar URL</title></head><body>u</body></html>");
@@ -50,9 +62,24 @@ static void RunCommandBarChecks(MainWindowController* w, void (^done)(void)) {
       BOOL url = tabURL.length && [field.stringValue isEqualToString:tabURL];
       BOOL selected = editor && editor.selectedRange.location == 0 && editor.selectedRange.length == field.stringValue.length &&
                       field.stringValue.length > 0;
+      NSMutableArray<NSButton*>* copyButtons = [NSMutableArray array];
+      CopyButtons([w commandBarWindow].contentView, copyButtons);
+      BOOL noCopyButton = [w commandBarWindow].isVisible && copyButtons.count == 0;
+      // Cmd+C there: the Edit menu's Copy is enabled in the bar's field and the selection it copies is the whole URL
+      // (the real pasteboard is left alone in tests).
+      NSMenuItem* copyItem = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+      BOOL copyEnabled = [editor respondsToSelector:@selector(validateMenuItem:)] &&
+                         [(id<NSMenuItemValidation>)editor validateMenuItem:copyItem];
+      NSString* selectedText = editor && NSMaxRange(editor.selectedRange) <= editor.string.length
+                                   ? [editor.string substringWithRange:editor.selectedRange]
+                                   : @"";
+      BOOL copies = copyEnabled && [selectedText isEqualToString:tabURL];
       [w hideCommandBar];
-      std::printf("SELFTEST-CMDBARURL cmdL=%d compact=%d url=%d selected=%d\n", cmdL.action == @selector(openLocation:), compact,
-                  url, selected);
+      std::printf("SELFTEST-CMDBARURL cmdL=%d compact=%d url=%d selected=%d noCopyButton=%d copies=%d\n",
+                  cmdL.action == @selector(openLocation:), compact, url, selected, noCopyButton, copies);
+      if (!noCopyButton || !copies)
+        std::printf("SELFTEST-CMDBARURL-DEBUG copyButtons=%lu copyEnabled=%d selected=%s\n",
+                    (unsigned long)copyButtons.count, copyEnabled, selectedText.UTF8String);
       if (!compact || !url || !selected)
         std::printf("SELFTEST-CMDBARURL-DEBUG tab=%s field=%s sel=%lu+%lu geo=%s\n", tabURL.UTF8String ?: "-",
                     field.stringValue.UTF8String, (unsigned long)editor.selectedRange.location,

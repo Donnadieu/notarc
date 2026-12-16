@@ -336,6 +336,8 @@ void ResetDeveloperModeHosts(void) {
 }
 
 NSString* SidebarAddressTextForURL(NSString* url) {
+  // Arc's own pages read as their whole address, arc://history/ (Chromium's chrome://history/ underneath).
+  if ([url.lowercaseString hasPrefix:@"chrome://"]) return [@"arc://" stringByAppendingString:[url substringFromIndex:9]];
   if (DeveloperModeOnForURL(url)) {
     // The whole address with its port; the scheme is left out so host:port stays visible in the narrow pill.
     NSRange r = [url rangeOfString:@"://"];

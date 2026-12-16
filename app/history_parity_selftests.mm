@@ -1,10 +1,17 @@
 #import "app/history_parity_selftests.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+
+// Declared here, not in main_window.h, so the test doesn't make every file that includes that header rebuild.
+@interface MainWindowController (HistoryParity)
+- (NSImage*)iconImageForItem:(ArcItem*)item;  // a tab's icon in the sidebar
+@end
 
 // Arc's History is Chromium's own history page (arc://history, the same history-app in Arc 1.177's resources.pak),
 // so these checks drive that page in NotArc the way a person would and compare it with what Arc does. One pass sets up
@@ -37,21 +44,33 @@ static void Poll(double secs, BOOL (^cond)(void), void (^then)(BOOL ok)) {
   After(0.1, ^{ Poll(secs - 0.1, cond, then); });
 }
 
-// Runs `body` (which ends by calling done(v)) in `item`'s page; `got` gets v, or "" after 8 s.
+// Runs `body` (which ends by calling done(v)) in `item`'s page; `got` gets v, or "" after two tries of 8 s (the second
+// covers a script that landed in a page that was just being replaced).
 static void RunPageJS(MainWindowController* w, ArcItem* item, NSString* prefix, NSString* body, void (^got)(NSString*)) {
   NSString* tag = [prefix stringByAppendingString:@"|"];
-  [w runJS:[NSString stringWithFormat:@"(() => { %@ %@ })()", JSPrelude(prefix), body] inItem:item];
+  NSString* js = [NSString stringWithFormat:@"(() => { %@ %@ })()", JSPrelude(prefix), body];
+  [w runJS:js inItem:item];
   Poll(8, ^BOOL { return [item.liveTitle hasPrefix:tag]; }, ^(BOOL ok) {
-    got(ok ? [item.liveTitle substringFromIndex:tag.length] : @"");
+    if (ok) return got([item.liveTitle substringFromIndex:tag.length]);
+    [w runJS:js inItem:item];
+    Poll(8, ^BOOL { return [item.liveTitle hasPrefix:tag]; }, ^(BOOL again) {
+      got(again ? [item.liveTitle substringFromIndex:tag.length] : @"");
+    });
   });
 }
 
-// Loads `url` in `item` and calls `then` once the new page is up (its title changed, and not a test result).
+// Loads `url` in `item` and calls `then` once the new page is up: it's the shown address, done loading, and its title
+// changed and isn't a test result. (A title change alone can come from the page being left, before the new one
+// commits, and a script run then is lost with the old page: CI's slow Macs hit that.)
 static void LoadAndWait(MainWindowController* w, ArcItem* item, NSString* url, dispatch_block_t then) {
   NSString* old = item.liveTitle ?: @"";
+  NSString* oldURL = item.url ?: @"";
+  NSString* want = [url componentsSeparatedByString:@"?"].firstObject;
   [w loadURL:url inItem:item];
-  Poll(6, ^BOOL {
-    return item.liveTitle.length && ![item.liveTitle isEqualToString:old] && ![item.liveTitle containsString:@"|"];
+  Poll(10, ^BOOL {
+    return !item.loading && [item.url hasPrefix:want] && item.liveTitle.length &&
+           (![item.liveTitle isEqualToString:old] || ![item.url isEqualToString:oldURL]) &&
+           ![item.liveTitle containsString:@"|"];
   }, ^(BOOL) { then(); });
 }
 
@@ -88,6 +107,27 @@ static NSString* const kLogoJS =
     @"   if (Math.abs(d[p] - 0x12) > 24 || Math.abs(d[p + 1] - 0x0C) > 24 || Math.abs(d[p + 2] - 0x39) > 24) off++; }"
     @"  done(c.width + 'x' + c.height + ':' + ink + ':' + off); });";
 
+// Share of an icon's inked pixels that are Chromium's history blue (#1a73e8, Arc's sidebar row for History), 0-100.
+static int BluePercent(NSImage* icon) {
+  CGImageRef cg = [icon CGImageForProposedRect:nil context:nil hints:nil];
+  if (!cg) return 0;
+  size_t W = CGImageGetWidth(cg), H = CGImageGetHeight(cg);
+  std::vector<uint8_t> px(W * H * 4);
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef g = CGBitmapContextCreate(px.data(), W, H, 8, W * 4, rgb, kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(rgb);
+  if (!g) return 0;
+  CGContextDrawImage(g, CGRectMake(0, 0, W, H), cg);
+  CGContextRelease(g);
+  int ink = 0, blue = 0;
+  for (size_t i = 0; i < px.size(); i += 4) {
+    if (px[i + 3] < 200) continue;
+    ++ink;
+    if (abs(px[i] - 0x1a) < 30 && abs(px[i + 1] - 0x73) < 30 && abs(px[i + 2] - 0xe8) < 30) ++blue;
+  }
+  return ink > 20 ? blue * 100 / ink : 0;
+}
+
 static BOOL IsMark(NSString* v, NSString* size) {
   NSArray* p = [v componentsSeparatedByString:@":"];
   return p.count == 3 && [p[0] isEqualToString:size] && [p[1] intValue] > 20 && [p[2] intValue] == 0;
@@ -117,9 +157,14 @@ static void ReadLogo(MainWindowController* w, ArcItem* item, NSString* url, NSSt
 // SELFTEST-HISTORYSELECT: selectDelete: a row's checkbox, the toolbar's Delete and the dialog's Remove take only that
 //   row off. clearData: a click on Delete browsing data opens chrome://settings/clearBrowserData in a new NotArc tab,
 //   shown; noChromiumWindow: no bare Chromium window opens (CEF made one).
+// SELFTEST-HISTORYLOOK: Arc's frame around the page (shots/arc/8): pill: the sidebar's address pill reads
+//   "arc://history/", Arc's own address (it read "history"); clock: the History tab's sidebar icon is Chromium's blue
+//   history favicon (#1a73e8), as in Arc (it was NotArc's grey globe).
 // SELFTEST-HISTORYLOGO: the logo Chromium's pages show beside a title in light mode (chrome://theme/
 //   current-channel-logo, e.g. in the History menu) is NotArc's mark, as Arc shows its own there (Chromium's is its
-//   blue circle). mark / mark2x: the 32 and 64 px logos, every inked pixel the mark's indigo (#120C39).
+//   blue circle). mark / mark2x: the 32 and 64 px logos, every inked pixel the mark's indigo (#120C39). darkMark: the
+//   header's logo in dark mode (resources/images/chrome_logo_dark.svg) is NotArc's marigold mark (assets/brand), as
+//   Arc shows its own mark there (Chromium's white logo before).
 static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
   NSArray* names = @[ @"Alpha", @"Bravo", @"Charlie", @"Delta" ];
   for (NSString* n in names) {
@@ -141,7 +186,9 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                 [r[@"arcScheme"] boolValue]);
     std::printf("SELFTEST-HISTORYSELECT selectDelete=%d clearData=%d noChromiumWindow=%d\n", [r[@"selectDelete"] boolValue],
                 [r[@"clearData"] boolValue], [r[@"noChromiumWindow"] boolValue]);
-    std::printf("SELFTEST-HISTORYLOGO mark=%d mark2x=%d\n", [r[@"mark"] boolValue], [r[@"mark2x"] boolValue]);
+    std::printf("SELFTEST-HISTORYLOGO mark=%d mark2x=%d darkMark=%d\n", [r[@"mark"] boolValue], [r[@"mark2x"] boolValue],
+                [r[@"darkMark"] boolValue]);
+    std::printf("SELFTEST-HISTORYLOOK pill=%d clock=%d\n", [r[@"pill"] boolValue], [r[@"clock"] boolValue]);
     for (NSString* k in notes) std::printf("SELFTEST-HISTORY-DEBUG %s\n", k.UTF8String);
     std::fflush(stdout);
     for (NSString* n in names)
@@ -159,6 +206,13 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
     r[@"label"] = @(f1.count == 2 && [f1[0] isEqualToString:@"NotArc history"]);
     r[@"listed"] = @(f1.count == 2 && [f1[1] containsString:@"Parity Hist Alpha"] && [f1[1] containsString:@"Parity Hist Delta"]);
     if (![r[@"label"] boolValue] || ![r[@"listed"] boolValue]) debug([@"label/listed " stringByAppendingString:t1]);
+    // 1b. Arc's frame around it: the pill reads arc://history/, the sidebar row has History's blue clock.
+    [w showItem:h];
+    r[@"pill"] = @([[w sidebarAddressText] isEqualToString:@"arc://history/"]);
+    int blue = BluePercent([w iconImageForItem:h]);
+    r[@"clock"] = @(blue > 80);
+    if (![r[@"pill"] boolValue] || ![r[@"clock"] boolValue])
+      debug([NSString stringWithFormat:@"look pill=%@ blue=%d%%", [w sidebarAddressText], blue]);
     // 2. The search address.
     LoadAndWait(w, h, @"chrome://history/?q=Bravo", ^{
       RunPageJS(w, h, @"hs",
@@ -210,8 +264,13 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                       @"all(document, 'cr-lazy-render-lit#drawer').forEach(d => d.get && d.get());"
                       @" const vis = () => all(document, 'a#clear-browsing-data').find(a => a.getBoundingClientRect().width > 0);"
                       @" setTimeout(() => { if (!vis()) all(document, 'cr-drawer').forEach(d => d.openDrawer && d.openDrawer());"
-                      @"  until(vis, 2000, a => { if (!a) return done('0|0'); setTimeout(() => { const r = a.getBoundingClientRect();"
-                      @"   done(Math.round(r.left + 30) + '|' + Math.round(r.top + r.height / 2)); }, 350); }); }, 100);",
+                      // The drawer slides in: wait until the link is on the page and still across two checks 0.1 s apart (CI's slow
+                      // Macs measured it mid-slide, at x -122).
+                      @"  let last = '';"
+                      @"  const settled = () => { const a = vis(); if (!a) return null; const r = a.getBoundingClientRect();"
+                      @"   const k = Math.round(r.left) + ',' + Math.round(r.top); const ok = r.left >= 0 && k === last; last = k; return ok ? a : null; };"
+                      @"  until(settled, 4000, a => { if (!a) return done('0|0'); const r = a.getBoundingClientRect();"
+                      @"   done(Math.round(r.left + 30) + '|' + Math.round(r.top + r.height / 2)); }); }, 100);",
                       ^(NSString* t5) {
                     NSArray* f5 = [t5 componentsSeparatedByString:@"|"];
                     NSUInteger top = TopLevelWindows();
@@ -242,12 +301,36 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                             // 7. The logo, each size opened as its own page so the page can read its pixels.
                             ReadLogo(w, x, @"chrome://theme/current-channel-logo@1x", @"g1", 2, ^(NSString* g1) {
                               ReadLogo(w, x, @"chrome://theme/current-channel-logo@2x", @"g2", 2, ^(NSString* g2) {
-                                r[@"mark"] = @(IsMark(g1, @"32x32"));
-                                r[@"mark2x"] = @(IsMark(g2, @"64x64"));
-                                if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
-                                  debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
-                                finish();
-                              });
+                                    r[@"mark"] = @(IsMark(g1, @"32x32"));
+                                    r[@"mark2x"] = @(IsMark(g2, @"64x64"));
+                                    if (![r[@"mark"] boolValue] || ![r[@"mark2x"] boolValue])
+                                      debug([NSString stringWithFormat:@"logo 1x=%@ 2x=%@", g1, g2]);
+                                    // The dark logo (the header in dark mode): NotArc's marigold mark, as Arc shows its own.
+                                    // Read as the page does: the header's own <source> for dark mode, fetched in History.
+                                    LoadAndWait(w, x, @"chrome://history/", ^{
+                                      RunPageJS(w, x, @"gd",
+                                          @"until(() => all(document, 'cr-toolbar').length, 4000, () => {"
+                                          @" const tb = all(document, 'cr-toolbar')[0];"
+                                          @" const src = tb && tb.shadowRoot.querySelector('picture source');"
+                                          @" if (!src) return done('nosource:-');"
+                                          @" const u = new URL(src.getAttribute('srcset'), location.href).href;"
+                                          @" const img = new Image(); img.crossOrigin = 'anonymous';"
+                                          @" img.onerror = () => done('loadfail:' + u);"
+                                          @" img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 48;"
+                                          @"  const g = c.getContext('2d'); g.drawImage(img, 0, 0, 48, 48); let d;"
+                                          @"  try { d = g.getImageData(0, 0, 48, 48).data; } catch (e) { return done('tainted:' + u); }"
+                                          @"  let ink = 0, gold = 0;"
+                                          @"  for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 200) continue; ink++;"
+                                          @"   if (Math.abs(d[i] - 0xFF) < 30 && Math.abs(d[i + 1] - 0xC2) < 30 && Math.abs(d[i + 2] - 0x4B) < 40) gold++; }"
+                                          @"  done((ink > 20 && gold * 10 > ink * 9 ? 'mark:marigold' : 'other:' + gold + '/' + ink) + ':' + u); };"
+                                          @" img.src = u; });",
+                                          ^(NSString* gd) {
+                                        r[@"darkMark"] = @([gd hasPrefix:@"mark:marigold:"]);
+                                        if (![r[@"darkMark"] boolValue]) debug([@"darkLogo " stringByAppendingString:gd]);
+                                        finish();
+                                      });
+                                    });
+                                  });
                             });
                           });
                         });
