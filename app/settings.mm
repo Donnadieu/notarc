@@ -245,6 +245,13 @@ NSArray<NSString*>* ParseSearchSuggestions(NSData* json) {
   return out;
 }
 
+NSString* SearchEngineName(void) {
+  NSString* chosen = [NSUserDefaults.standardUserDefaults stringForKey:kSettingSearchEngine];
+  for (NSArray<NSString*>* e in Engines())
+    if ([e[0] isEqualToString:chosen]) return e[1];
+  return Engines()[0][1];
+}
+
 NSString* SearchURLForQuery(NSString* q) {
   NSString* chosen = [NSUserDefaults.standardUserDefaults stringForKey:kSettingSearchEngine];
   for (NSArray<NSString*>* e in Engines())

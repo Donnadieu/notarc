@@ -27,6 +27,7 @@ extern NSString* const kSettingLittleArchiveHours;     // double; 0 = never. Def
 
 void SettingsRegisterDefaults(void);
 NSString* SearchURLForQuery(NSString* encodedQuery);
+NSString* SearchEngineName(void);  // "Google", "DuckDuckGo"...: the chosen search engine's name
 // Default browser (#69). Reads only; MakeNotArcDefaultBrowser asks macOS, which shows its own confirmation.
 NSURL* DefaultBrowserAppURL(void);  // the app that opens https links now
 BOOL NotArcIsDefaultBrowser(void);

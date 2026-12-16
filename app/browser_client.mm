@@ -4,6 +4,8 @@
 #import "app/arc_max.h"
 #include "app/content_blocker.h"
 #import "app/autofill.h"
+#import "app/settings.h"
+#include <algorithm>
 
 #include <atomic>
 #include <cstdarg>
@@ -174,56 +176,196 @@ bool BrowserClient::OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFr
   return on_open_(browser->GetIdentifier(), target_url.ToString(), target_disposition, user_gesture);
 }
 
+static std::atomic<bool> g_capture_menus{false};
+static std::vector<std::string> g_last_menu;
+static std::atomic<bool> g_speaking{false};
+static std::mutex g_ask_mutex;
+static std::vector<std::string> g_ask_where;
+void BrowserClient::SetCaptureContextMenusForTest(bool on) { g_capture_menus = on; }
+std::vector<std::string> BrowserClient::LastContextMenuForTest() { return g_last_menu; }
+void BrowserClient::ClearLastContextMenuForTest() { g_last_menu.clear(); }
+void BrowserClient::SetSpeaking(bool on) { g_speaking = on; }
+void BrowserClient::AskWhereToSave(const std::string& url) {
+  std::lock_guard<std::mutex> lock(g_ask_mutex);
+  g_ask_where.push_back(url);
+}
+bool BrowserClient::WillAskWhereToSaveForTest(const std::string& url) {
+  std::lock_guard<std::mutex> lock(g_ask_mutex);
+  return std::find(g_ask_where.begin(), g_ask_where.end(), url) != g_ask_where.end();
+}
+static bool TakeAskWhereToSave(const std::string& url) {
+  std::lock_guard<std::mutex> lock(g_ask_mutex);
+  auto it = std::find(g_ask_where.begin(), g_ask_where.end(), url);
+  if (it == g_ask_where.end()) return false;
+  g_ask_where.erase(it);
+  return true;
+}
+
+// Chromium shows at most 50 characters of the selection in its menu, on one line.
+static std::string MenuQuote(const std::string& text) {
+  std::string flat;
+  bool space = false;
+  for (char c : text) {
+    bool ws = c == '\n' || c == '\t' || c == '\r' || c == ' ';
+    if (ws) {
+      space = !flat.empty();
+      continue;
+    }
+    if (space) flat += ' ';
+    space = false;
+    flat += c;
+  }
+  // Over 50: the first 49 characters back to a word break, then an ellipsis (gfx::TruncateString, WORD_BREAK).
+  size_t chars = 0, cut = std::string::npos;
+  for (size_t i = 0; i < flat.size(); ++i) {
+    if ((static_cast<unsigned char>(flat[i]) & 0xC0) == 0x80) continue;
+    if (++chars == 50) cut = i;
+    if (chars > 50) {
+      std::string head = flat.substr(0, cut);
+      size_t space = head.rfind(' ');
+      if (space != std::string::npos && space > 0) head = head.substr(0, space);
+      flat = head + "\u2026";
+      break;
+    }
+  }
+  return "\u201C" + flat + "\u201D";
+}
+
+std::vector<BrowserClient::PageMenuRow> BrowserClient::ArcPageMenu(const PageMenuContext& c) {
+  std::vector<PageMenuRow> out;
+  if (c.editable) return out;
+  auto add = [&](int command, const std::string& title, bool enabled = true) {
+    PageMenuRow r;
+    r.command = command;
+    r.title = title;
+    r.enabled = enabled;
+    out.push_back(r);
+  };
+  auto line = [&] {
+    if (!out.empty() && out.back().command >= 0) out.push_back(PageMenuRow());
+  };
+  bool text = c.selection && !c.selectionText.empty();
+  if (c.link) {
+    add(kLinkNewTab, "Open Link in New Tab");
+    add(kLinkNewWindow, "Open Link in New Window");
+    add(kLinkSplit, "Open Link in Split View");
+    add(kLinkLittle, "Open Link in Little Arc");
+    add(kLinkIncognito, "Open Link in Incognito Window");
+    line();
+    add(kLinkSaveAs, "Save Link As\u2026");
+    add(kLinkCopyAddress, "Copy Link Address");
+  }
+  if (c.image) {
+    line();
+    add(kImageOpen, "Open Image in New Tab");
+    add(kImageSave, "Save Image As\u2026");
+    add(kImageCapture, "Capture Image\u2026");
+    add(kImageCopy, "Copy Image");
+    add(kImageCopyAddress, "Copy Image Address");
+    add(kImageSearch, "Search " + std::string(c.engine == "Bing" ? "Bing" : "Google") + " for Image");
+  }
+  if (text) {
+    if (!c.link && !c.image) {
+      add(kSelectionLookUp, "Look Up " + MenuQuote(c.selectionText));
+    }
+    line();
+    add(kSelectionSearch, "Search " + c.engine + " for " + MenuQuote(c.selectionText));
+    if (c.link || c.image) {  // Arc: Copy first on a link, Search first on plain text
+      out.insert(out.end() - 1, PageMenuRow{kSelectionCopy, "Copy", true, {}});
+    } else {
+      add(kSelectionCopy, "Copy");
+    }
+    add(kPagePrint, "Print\u2026");
+  }
+  if (!c.link && !c.image && !text) {
+    add(kPageBack, "Back", c.canGoBack);
+    add(kPageForward, "Forward", c.canGoForward);
+    add(kPageReload, "Reload");
+    line();
+    add(kPageSaveAs, "Save As\u2026");
+    add(kPagePrint, "Print\u2026");
+    add(kPageCast, "Cast\u2026", c.canCast);
+    add(kPageTranslate, "Translate to " + c.translateTo);
+    line();
+    add(kPageViewSource, "View Page Source");
+    add(kInspect, "Inspect");
+    return out;
+  }
+  line();
+  add(kInspect, "Inspect");
+  if (text) {
+    line();
+    PageMenuRow speech;
+    speech.command = 0;
+    speech.title = "Speech";
+    speech.submenu.push_back(PageMenuRow{kSpeechStart, "Start Speaking", true, {}});
+    speech.submenu.push_back(PageMenuRow{kSpeechStop, "Stop Speaking", c.speaking, {}});
+    out.push_back(speech);
+    // Services ▸ follows: macOS adds it to a menu shown over a page with selected text.
+  }
+  return out;
+}
+
+std::vector<std::string> BrowserClient::DescribePageMenu(const std::vector<PageMenuRow>& rows) {
+  std::vector<std::string> out;
+  for (auto& r : rows) {
+    if (r.command < 0) {
+      out.push_back("-");
+      continue;
+    }
+    std::string s = r.title;
+    if (!r.submenu.empty()) s += " >";
+    if (!r.enabled) s += " (grey)";
+    out.push_back(s);
+  }
+  return out;
+}
+
+static void AddRows(CefRefPtr<CefMenuModel> model, const std::vector<BrowserClient::PageMenuRow>& rows) {
+  for (auto& r : rows) {
+    if (r.command < 0) {
+      model->AddSeparator();
+    } else if (!r.submenu.empty()) {
+      CefRefPtr<CefMenuModel> sub = model->AddSubMenu(MENU_ID_USER_LAST - static_cast<int>(model->GetCount()), r.title);
+      AddRows(sub, r.submenu);
+    } else {
+      model->AddItem(MENU_ID_USER_FIRST + r.command, r.title);
+      if (!r.enabled) model->SetEnabled(MENU_ID_USER_FIRST + r.command, false);
+    }
+  }
+}
+
 void BrowserClient::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                         CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model) {
   CEF_REQUIRE_UI_THREAD();
   if (!on_link_menu_) return;
-  bool image = params->GetMediaType() == CM_MEDIATYPE_IMAGE && !params->GetSourceUrl().empty();
-  bool editable = (params->GetTypeFlags() & CM_TYPEFLAG_EDITABLE) != 0;
-  auto items = MenuItemsFor(!params->GetLinkUrl().empty(), image, !params->GetSelectionText().empty(), editable,
-                            params->GetSelectionText().ToString());
-  if (items.empty()) return;
-  int at = 0;
-  for (auto& [command, title] : items) {
-    if (command < 0) model->InsertSeparatorAt(at++);
-    else model->InsertItemAt(at++, MENU_ID_USER_FIRST + command, title);
-  }
-  model->InsertSeparatorAt(at);
+  PageMenuContext c;
+  c.link = !params->GetLinkUrl().empty();
+  c.image = params->GetMediaType() == CM_MEDIATYPE_IMAGE && !params->GetSourceUrl().empty();
+  c.editable = (params->GetTypeFlags() & CM_TYPEFLAG_EDITABLE) != 0;
+  c.selectionText = params->GetSelectionText().ToString();
+  c.selection = !c.selectionText.empty();
+  c.canGoBack = browser->CanGoBack();
+  c.canGoForward = browser->CanGoForward();
+  c.speaking = g_speaking;
+  c.engine = SearchEngineName().UTF8String;
+  NSString* lang = PreferredTranslateLanguage();
+  NSString* name = lang.length ? [[NSLocale localeWithLocaleIdentifier:@"en"] localizedStringForLanguageCode:lang] : nil;
+  if (name.length) c.translateTo = name.UTF8String;
+  c.canCast = can_cast_ && can_cast_(browser->GetIdentifier());
+  auto rows = ArcPageMenu(c);
+  g_last_menu = rows.empty() ? std::vector<std::string>{"(chromium)"} : DescribePageMenu(rows);
+  if (rows.empty()) return;
+  model->Clear();
+  AddRows(model, rows);
 }
 
-std::vector<std::pair<int, std::string>> BrowserClient::MenuItemsFor(bool link, bool image, bool selection, bool editable,
-                                                                    const std::string& selectionText) {
-  std::vector<std::pair<int, std::string>> out;
-  auto sep = [&] { if (!out.empty() && out.back().first >= 0) out.push_back({-1, ""}); };
-  if (link) {
-    out.push_back({kLinkNewTab, "Open Link in New Tab"});
-    out.push_back({kLinkBackgroundTab, "Open Link in Background Tab"});
-    out.push_back({kLinkSplit, "Open Link in Split View"});
-    out.push_back({kLinkPeek, "Open Link in Peek"});
-    out.push_back({kLinkLittle, "Open Link in Little Window"});
-    out.push_back({kLinkCopyMarkdown, "Copy Link as Markdown"});
-  }
-  if (image) {
-    sep();
-    out.push_back({kImageOpen, "Open Image in New Tab"});
-    out.push_back({kImageSave, "Save Image to Downloads"});
-    out.push_back({kImageCopy, "Copy Image"});
-    out.push_back({kImageCopyAddress, "Copy Image Address"});
-  }
-  if (selection && !editable) {
-    sep();
-    std::string shown = selectionText.size() > 24 ? selectionText.substr(0, 22) + "\u2026" : selectionText;
-    for (auto& c : shown) if (c == '\n' || c == '\t') c = ' ';
-    out.push_back({kSelectionSearch, "Search for \u201C" + shown + "\u201D"});
-  }
-  if (!link && !image && !selection && !editable) {
-    out.push_back({kPageCopyURL, "Copy Page URL"});
-    out.push_back({kPageCopyMarkdown, "Copy Page URL as Markdown"});
-    out.push_back({kPageCapture, "Capture Page"});
-    out.push_back({kPageTranslate, "Translate Page"});
-    out.push_back({kPageBoost, "Boost This Site..."});
-  }
-  return out;
+bool BrowserClient::RunContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                   CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model,
+                                   CefRefPtr<CefRunContextMenuCallback> callback) {
+  if (!g_capture_menus) return false;  // Chromium shows it
+  callback->Cancel();
+  return true;
 }
 
 bool BrowserClient::OnContextMenuCommand(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -232,17 +374,20 @@ bool BrowserClient::OnContextMenuCommand(CefRefPtr<CefBrowser> browser, CefRefPt
   CEF_REQUIRE_UI_THREAD();
   int command = command_id - MENU_ID_USER_FIRST;
   if (!on_link_menu_ || command < 0 || command >= kLinkCount) return false;
-  std::string url = command <= kLinkCopyMarkdown ? params->GetLinkUrl().ToString()
-                    : command <= kImageSave      ? params->GetSourceUrl().ToString()
-                                                 : params->GetPageUrl().ToString();
-  on_link_menu_(browser->GetIdentifier(), command, url, params->GetSelectionText().ToString());
+  std::string url = command <= kLinkCopyAddress ? params->GetLinkUrl().ToString()
+                    : command <= kImageSearch   ? params->GetSourceUrl().ToString()
+                                                : params->GetPageUrl().ToString();
+  on_link_menu_(browser->GetIdentifier(), command, url, params->GetSelectionText().ToString(), params->GetXCoord(),
+                params->GetYCoord());
   return true;
 }
 
 bool BrowserClient::OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
                                      const CefString& suggested_name, CefRefPtr<CefBeforeDownloadCallback> callback) {
   CEF_REQUIRE_UI_THREAD();
-  callback->Continue(DownloadsDestination(suggested_name.ToString()), false);
+  // Save Link As… and the other Save As commands ask where; every other download goes straight to the download folder.
+  callback->Continue(DownloadsDestination(suggested_name.ToString()), TakeAskWhereToSave(download_item->GetOriginalUrl().ToString()) ||
+                                                                       TakeAskWhereToSave(download_item->GetURL().ToString()));
   return true;
 }
 

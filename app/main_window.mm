@@ -2575,6 +2575,8 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   std::map<int, CefRefPtr<CefRegistration>> _devtoolsRegs;
   int _devtoolsNextId;
   NSData* _lastCapture;
+  NSString* _lastLookUp;
+  NSString* _lastSpoken;
   NSString* _suggestRequested;               // search suggestions (#31): query last fetched
   NSString* _suggestQuery;                   // query the current _searchSuggestions belong to
   NSArray<NSString*>* _searchSuggestions;
@@ -3747,12 +3749,17 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
         [OwnerOf(browserId, weakSelf) browser:browserId title:nil url:[NSString stringWithUTF8String:url.c_str()]];
       });
   _client->set_focus_callback([weakSelf](int browserId) { [OwnerOf(browserId, weakSelf) paneFocused:browserId]; });
-  _client->set_link_menu_callback([weakSelf](int browserId, int command, const std::string& url, const std::string& text) {
-    NSString* target = [NSString stringWithUTF8String:url.c_str()];
-    NSString* sel = [NSString stringWithUTF8String:text.c_str()];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [OwnerOf(browserId, weakSelf) handleLinkCommand:command url:target text:sel fromBrowser:browserId];
-    });
+  _client->set_link_menu_callback(
+      [weakSelf](int browserId, int command, const std::string& url, const std::string& text, int x, int y) {
+        NSString* target = [NSString stringWithUTF8String:url.c_str()];
+        NSString* sel = [NSString stringWithUTF8String:text.c_str()];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [OwnerOf(browserId, weakSelf) handleLinkCommand:command url:target text:sel at:NSMakePoint(x, y) fromBrowser:browserId];
+        });
+      });
+  _client->set_can_cast_callback([weakSelf](int browserId) {
+    MainWindowController* strong = OwnerOf(browserId, weakSelf);
+    return strong && [strong canRunChromeCommand:"IDC_ROUTE_MEDIA"];
   });
   _client->set_open_callback([weakSelf](int browserId, const std::string& url, int disposition, bool gesture) -> bool {
     MainWindowController* strong = OwnerOf(browserId, weakSelf);
@@ -12763,8 +12770,109 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (void)handleLinkCommand:(int)command url:(NSString*)url fromBrowser:(int)browserId {
   [self handleLinkCommand:command url:url text:nil fromBrowser:browserId];
 }
-// Right-click actions on links, images, the page and selected text (#70).
 - (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text fromBrowser:(int)browserId {
+  [self handleLinkCommand:command url:url text:text at:NSMakePoint(-1, -1) fromBrowser:browserId];
+}
+- (NSString*)lastLookUpForTest { return _lastLookUp; }
+- (NSString*)lastSpokenForTest { return _lastSpoken; }
+- (NSData*)lastCaptureForTest { return _lastCapture; }
+- (void)rightClickPageForTest:(ArcItem*)item x:(int)x y:(int)y {
+  auto it = _browsers.find(item.browserId);
+  if (it == _browsers.end()) return;
+  CefMouseEvent m;
+  m.x = x;
+  m.y = y;
+  it->second->GetHost()->SendMouseMoveEvent(m, false);
+  it->second->GetHost()->SendMouseClickEvent(m, MBT_RIGHT, false, 1);
+  it->second->GetHost()->SendMouseClickEvent(m, MBT_RIGHT, true, 1);
+}
+// Speech > Start Speaking / Stop Speaking, one voice for the whole app as in macOS. Never aloud in self-tests.
+static NSSpeechSynthesizer* PageSpeech(void) {
+  static NSSpeechSynthesizer* speech;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  if (!speech) speech = [[NSSpeechSynthesizer alloc] initWithVoice:nil];
+#pragma clang diagnostic pop
+  return speech;
+}
+// Arc's page menu commands that aren't about one address (shots/arc/16/ctx-*): YES when handled.
+- (BOOL)handlePageMenuCommand:(int)command url:(NSString*)url text:(NSString*)text at:(NSPoint)at from:(ArcItem*)from
+                      browser:(CefRefPtr<CefBrowser>)b {
+  switch (command) {
+    case BrowserClient::kPageBack: if (b && b->CanGoBack()) b->GoBack(); return YES;
+    case BrowserClient::kPageForward: if (b && b->CanGoForward()) b->GoForward(); return YES;
+    case BrowserClient::kPageReload: if (b) b->Reload(); return YES;
+    case BrowserClient::kPagePrint: if (b) b->GetHost()->Print(); return YES;
+    case BrowserClient::kSelectionCopy: if (b && b->GetFocusedFrame()) b->GetFocusedFrame()->Copy(); return YES;
+    case BrowserClient::kPageSaveAs:
+    case BrowserClient::kPageCast:
+      if (from && from != _shown) [self showItem:from];
+      if (command == BrowserClient::kPageCast) [self castPage:nil];
+      else [self savePageAs:nil];
+      return YES;
+    case BrowserClient::kInspect:
+      if (!b || self.selfTestProfiles) return YES;  // no Developer Tools window in test runs
+      {
+        CefWindowInfo info;
+        CefBrowserSettings settings;
+        b->GetHost()->ShowDevTools(info, nullptr, settings, at.x >= 0 ? CefPoint((int)at.x, (int)at.y) : CefPoint());
+      }
+      return YES;
+    case BrowserClient::kSelectionLookUp: {
+      _lastLookUp = [text copy];
+      if (self.selfTestProfiles || !text.length) return YES;
+      NSView* v = [self webViewForItem:from ?: _shown];
+      NSPoint p = NSMakePoint(MAX(at.x, 0), v.isFlipped ? MAX(at.y, 0) : NSHeight(v.bounds) - MAX(at.y, 0));
+      [v showDefinitionForAttributedString:[[NSAttributedString alloc] initWithString:text] atPoint:p];
+      return YES;
+    }
+    case BrowserClient::kSpeechStart: {
+      _lastSpoken = [text copy];
+      if (self.selfTestProfiles || !text.length) return YES;
+      NSSpeechSynthesizer* speech = PageSpeech();
+      [speech stopSpeaking];
+      BrowserClient::SetSpeaking([speech startSpeakingString:text]);
+      __block id watch = nil;  // the menu greys Stop Speaking again once it has finished
+      watch = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
+        if (PageSpeech().isSpeaking) return;
+        BrowserClient::SetSpeaking(false);
+        [timer invalidate];
+        watch = nil;
+      }];
+      return YES;
+    }
+    case BrowserClient::kSpeechStop:
+      [PageSpeech() stopSpeaking];
+      BrowserClient::SetSpeaking(false);
+      return YES;
+  }
+  return NO;
+}
+// Capture Image…: a capture of just the image under the pointer, like Capture Area around it.
+- (void)captureImageAt:(NSPoint)at in:(ArcItem*)from {
+  if (from && from != _shown) [self showItem:from];
+  ArcItem* page = _shown;
+  NSString* js = [NSString stringWithFormat:@"(()=>{let e=document.elementFromPoint(%d,%d);while(e&&e.tagName!=='IMG')"
+                                            @"e=e.parentElement;if(!e)return null;const r=e.getBoundingClientRect();"
+                                            @"return [r.left,r.top,r.width,r.height];})()",
+                                            (int)at.x, (int)at.y];
+  __weak MainWindowController* weakSelf = self;
+  [self devtools:page method:@"Runtime.evaluate" params:@{@"expression" : js, @"returnByValue" : @YES}
+            done:^(NSDictionary* r) {
+              NSArray* v = r[@"result"][@"value"];
+              MainWindowController* me = weakSelf;
+              if (!me || ![v isKindOfClass:NSArray.class] || v.count != 4) { NSBeep(); return; }
+              NSRect rect = NSMakeRect([v[0] doubleValue], [v[1] doubleValue], [v[2] doubleValue], [v[3] doubleValue]);
+              [me capture:@"area" rect:rect done:^(NSData* png) { [weakSelf deliverCapture:png]; }];
+            }];
+}
+// Right-click actions on links, images, the page and selected text (#70), as Arc 1.177 has them.
+- (void)handleLinkCommand:(int)command url:(NSString*)url text:(NSString*)text at:(NSPoint)at fromBrowser:(int)browserId {
+  {
+    auto bit = _browsers.find(browserId);
+    CefRefPtr<CefBrowser> b = bit != _browsers.end() ? bit->second : nullptr;
+    if ([self handlePageMenuCommand:command url:url text:text at:at from:[self itemForBrowser:browserId] browser:b]) return;
+  }
   if (command == BrowserClient::kSelectionSearch) {
     NSString* q = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     q = [q stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
@@ -12777,6 +12885,34 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
   NSPasteboard* pb = [self copyPasteboard];
   switch (command) {
     case BrowserClient::kImageOpen: [self openInNewTab:url]; return;
+    case BrowserClient::kLinkCopyAddress:
+      [pb clearContents];
+      [pb setString:url forType:NSPasteboardTypeString];
+      return;
+    case BrowserClient::kLinkSaveAs: {  // Save Link As…: the download asks where (OnBeforeDownload)
+      BrowserClient::AskWhereToSave(url.UTF8String);
+      auto it = _browsers.find(browserId);
+      if (it != _browsers.end() && !self.selfTestProfiles) it->second->GetHost()->StartDownload(url.UTF8String);
+      return;
+    }
+    case BrowserClient::kLinkNewWindow: {
+      NSUInteger before = _space.unpinned.children.count;
+      [self openInNewTab:url background:YES];
+      if (_space.unpinned.children.count == before + 1) [self openNewWindowShowing:_space.unpinned.children.firstObject];
+      return;
+    }
+    case BrowserClient::kLinkIncognito: [self openIncognitoWindow:url]; return;
+    case BrowserClient::kPageViewSource:
+      if ([url hasPrefix:@"http"]) [self openInNewTab:[@"view-source:" stringByAppendingString:url]];
+      return;
+    case BrowserClient::kImageCapture: [self captureImageAt:at in:from]; return;
+    case BrowserClient::kImageSearch: {
+      NSString* enc = [url stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+      [self openInNewTab:[SearchEngineName() isEqual:@"Bing"]
+                             ? [@"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:" stringByAppendingString:enc]
+                             : [@"https://lens.google.com/uploadbyurl?url=" stringByAppendingString:enc]];
+      return;
+    }
     case BrowserClient::kImageCopyAddress:
     case BrowserClient::kPageCopyURL:
       [pb clearContents];
@@ -12788,9 +12924,10 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
       [pb setString:[NSString stringWithFormat:@"[%@](%@)", title, url] forType:NSPasteboardTypeString];
       return;
     }
-    case BrowserClient::kImageSave: {
+    case BrowserClient::kImageSave: {  // Save Image As…: the download asks where (OnBeforeDownload)
+      BrowserClient::AskWhereToSave(url.UTF8String);
       auto it = _browsers.find(browserId);
-      if (it != _browsers.end()) it->second->GetHost()->StartDownload(url.UTF8String);
+      if (it != _browsers.end() && !self.selfTestProfiles) it->second->GetHost()->StartDownload(url.UTF8String);
       return;
     }
     case BrowserClient::kImageCopy: {
