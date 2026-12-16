@@ -9994,36 +9994,37 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 }
 // Arc's + menu: a native menu with an icon on every row (tab, split right / below, folder, easel, note, boost,
 // space), in that order, opening upward from the button.
-- (NSMenu*)newItemMenu {
+- (NSMenu*)newItemMenu {  // Arc's + menu, its rows and keys (shots/arc/3/bottom-plus-menu-*); drawn by app/plus_menu.mm
   NSMenu* m = [[NSMenu alloc] initWithTitle:@"New"];
+  NSEventModifierFlags cs = NSEventModifierFlagControl | NSEventModifierFlagShift;
   NSArray* rows = @[
-    @[ @"New Tab", @"newTab:", @"plus.square" ], @[ @"New Split View", @"addVerticalSplit:", @"rectangle.split.2x1" ],
-    @[ @"New Split View Below", @"addHorizontalSplit:", @"rectangle.split.1x2" ], @[ @"-" ],
-    @[ @"New Folder", @"newFolder:", @"folder" ], @[ @"New Easel", @"newEasel:", @"scribble.variable" ],
-    @[ @"New Note", @"newNote:", @"note.text" ], @[ @"New Boost", @"editBoost:", @"paintbrush.pointed" ], @[ @"LIVE" ], @[ @"-" ],
-    @[ @"New Space...", @"newSpace:", @"square.on.square" ], @[ @"New Profile...", @"newProfileForSpace:", @"person.crop.circle.badge.plus" ]
+    @[ @"New Space", @"newSpace:", @"plus.square.on.square", @"", @0 ], @[ @"New Folder", @"newFolder:", @"folder", @"", @0 ],
+    @[ @"LIVE" ], @[ @"-" ], @[ @"New Easel", @"newEasel:", @"scribble", @"e", @(cs) ],
+    @[ @"New Note", @"newNote:", @"doc.text", @"n", @(cs) ], @[ @"-" ],
+    @[ @"New Split", @"addVerticalSplit:", @"rectangle.split.2x1", @"=", @(cs) ],
+    @[ @"New Tab", @"newTab:", @"plus.square", @"t", @(NSEventModifierFlagCommand) ]
   ];
   for (NSArray* r in rows) {
     if ([r[0] isEqual:@"-"]) {
       [m addItem:NSMenuItem.separatorItem];
       continue;
     }
-    if ([r[0] isEqual:@"LIVE"]) {
+    if ([r[0] isEqual:@"LIVE"]) {  // NotArc's extra: Option turns New Folder into New Live Folder (Arc has none)
       NSMenuItem* live = [self newLiveFolderMenuItem];
       live.image = [NSImage imageWithSystemSymbolName:@"dot.radiowaves.up.forward" accessibilityDescription:nil];
+      live.keyEquivalentModifierMask = NSEventModifierFlagOption;
+      live.alternate = YES;
       [m addItem:live];
       continue;
     }
-    NSMenuItem* it = [m addItemWithTitle:r[0] action:NSSelectorFromString(r[1]) keyEquivalent:@""];
+    NSMenuItem* it = [m addItemWithTitle:r[0] action:NSSelectorFromString(r[1]) keyEquivalent:r[3]];
+    it.keyEquivalentModifierMask = [r[4] unsignedIntegerValue];
     it.target = self;
     it.image = [NSImage imageWithSystemSymbolName:r[2] accessibilityDescription:nil];
   }
   return m;
 }
-- (IBAction)showNewMenu:(NSButton*)sender {
-  NSMenu* m = [self newItemMenu];
-  [m popUpMenuPositioningItem:m.itemArray.lastObject atLocation:NSMakePoint(0, sender.bounds.size.height + 4) inView:sender];
-}
+- (IBAction)showNewMenu:(NSButton*)sender { [self showPlusMenuFrom:sender]; }  // app/plus_menu.mm
 
 - (void)updateSpaceHeader {
   NSString* name = _space.title ?: @"Space";
