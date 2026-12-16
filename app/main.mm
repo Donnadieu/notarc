@@ -5921,7 +5921,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       if (open) [NSApp sendAction:open.action to:open.target from:open];
       ExtensionPopup* p = w.extensionPopup;
       NSString* expectURL = [NSString stringWithFormat:@"chrome-extension://%@/popup.html", gTestExtensionID];
-      WaitUntil(^{ return (BOOL)(p.loadedURL && p.title && p.sizedBy && p.panel.isVisible); }, 5, ^{
+      // The page's first size can come before its styles are laid out (CI: 25x57 with the page already loaded); the
+      // bubble follows each later size, so the checks are read once it has the page's laid-out size (3 s at most).
+      __block NSDate* shownAt = nil;
+      WaitUntil(^{
+        if (!(p.loadedURL && p.title && p.sizedBy && p.panel.isVisible)) return NO;
+        if (!shownAt) shownAt = [NSDate date];
+        NSSize z = p.panel.frame.size;
+        return (BOOL)((fabs(z.width - 256) <= 2 && fabs(z.height - 136) <= 2) || -shownAt.timeIntervalSinceNow > 3);
+      }, 8, ^{
+       double settled = shownAt ? -shownAt.timeIntervalSinceNow : -1;
        NSWindow* win = w.window;
        NSRect f = p.panel.frame;
        NSView* anchor = [w extensionPopupAnchor];
@@ -5966,9 +5975,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           std::printf("SELFTEST-EXTPOPUP installed=%d created=%d anchored=%d pageOnBubble=%d url=%d sized=%d clamp=%d hidden=%d "
                       "escCloses=%d clickOutside=%d scriptClose=%d\n", installedAtStart, created, anchored, pageOnBubble, url,
                       sized, clamp, hidden, escCloses, clickOutside, scriptClose);
-          std::printf("SELFTEST-EXTPOPUP-DEBUG sizedBy=%s size=%gx%g page=%gx%g anchorY=%g top=%g reason3=%s\n",
+          std::printf("SELFTEST-EXTPOPUP-DEBUG sizedBy=%s size=%gx%g page=%gx%g anchorY=%g top=%g reason3=%s settled=%.2fs\n",
                       sizedBy.UTF8String ?: "-", f.size.width, f.size.height, p.pageSize.width, p.pageSize.height, NSMinY(a),
-                      NSMaxY(f), p3.closeReason.UTF8String ?: "-");
+                      NSMaxY(f), p3.closeReason.UTF8String ?: "-", settled);
           std::fflush(stdout);
           if (!ChromePagesEnabled()) {
             std::printf("SELFTEST-EXTPAGES chromePagesOff=1\n");
@@ -6776,9 +6785,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       ArcItem* t = w.shownItem;
       AutofillController* af = w.autofill;
       NSString* (^byId)(NSString*) = ^(NSString* js) { return [@"var $=function(i){return document.getElementById(i)};" stringByAppendingString:js]; };
-      // The login page stays the shown tab while it's typed into, as when a person signs in. Other checks show their
-      // own tabs meanwhile, and Chromium runs a hidden tab's page at background priority: on CI's small Macs its
-      // submit could take over the 5 s (saveOffered=0 saved=0 updatePrompt=0, then updated=1 one step late).
+      // The login page stays the shown tab while it's typed into and filled, as when a person signs in. Other checks
+      // show their own tabs meanwhile, and on CI's small Macs a hidden tab's page could miss a 5 s wait: the first save
+      // prompt came one step late (saveOffered=0 saved=0 updatePrompt=0 updated=1), and with only the save steps kept
+      // shown, the fill click got no menu (menu=0 filled=0) while Fill Password, which shows the tab, passed.
       void (^keep)(void) = ^{ if (w.shownItem != t) [w showItem:t]; };
       WaitUntil(^{ keep(); return (BOOL)([t.liveTitle isEqualToString:@"login"] && t.browserId); }, 10, ^{
         [w runJS:byId(@"setTimeout(function(){document.title='onload:'+(!$('u').value&&!$('p').value)+':'+!!window.__notarcAF},300)") inItem:t];
@@ -6811,26 +6821,33 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   BOOL never = [store isNeverOrigin:@"file://"] && !af.pendingSavePrompt && ![store loginForOrigin:@"file://" username:@"other-user"];
                   [store setNever:NO forOrigin:@"file://"];
                   // Fill: a click into the empty username field offers the saved login; choosing it fills both fields.
+                  keep();
                   [w runJS:byId(@"window.__ev=0;['u','p'].forEach(function(i){$(i).value='';$(i).addEventListener('input',function(){window.__ev++})});"
                                 @"$('u').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))") inItem:t];
-                  WaitUntil(^{ return (BOOL)(af.menusOffered >= 1); }, 5, ^{
+                  WaitUntil(^{ keep(); return (BOOL)(af.menusOffered >= 1); }, 5, ^{
                     BOOL menu = [af.lastMenuGroup isEqualToString:@"login"] && [af.lastMenuTitles isEqualToArray:@[ @"selftest-user" ]];
+                    if (!menu)
+                      std::printf("SELFTEST-AUTOFILL-DEBUG menus=%ld group=%s titles=%s shown=%d\n", (long)af.menusOffered,
+                                  af.lastMenuGroup.UTF8String ?: "-", [af.lastMenuTitles componentsJoinedByString:@","].UTF8String ?: "-",
+                                  w.shownItem == t);
                     [af chooseMenuItemAtIndex:0];
-                    WaitUntil(^{ return (BOOL)(af.lastFilledCount >= 2); }, 5, ^{
+                    WaitUntil(^{ keep(); return (BOOL)(af.lastFilledCount >= 2); }, 5, ^{
+                      keep();
                       [w runJS:byId(@"document.title='filled:'+$('u').value+'|'+$('p').value+'|'+window.__ev") inItem:t];
-                      WaitUntil(^{ return [t.liveTitle hasPrefix:@"filled:"]; }, 5, ^{
+                      WaitUntil(^{ keep(); return [t.liveTitle hasPrefix:@"filled:"]; }, 5, ^{
                         BOOL filled = [t.liveTitle isEqualToString:@"filled:selftest-user|hunter3-selftest|2"];
                         // Edit > AutoFill > Fill Password finds the login field without a click.
                         NSInteger menusBefore = af.menusOffered;
                         [w runJS:byId(@"$('u').value='';$('p').value=''") inItem:t];
                         [w showItem:t];
                         [w fillPassword:nil];
-                        WaitUntil(^{ return (BOOL)(af.menusOffered > menusBefore); }, 5, ^{
+                        WaitUntil(^{ keep(); return (BOOL)(af.menusOffered > menusBefore); }, 5, ^{
                           BOOL fillMenu = af.menusOffered > menusBefore && [af.lastMenuGroup isEqualToString:@"login"];
                           // Address and card fields offer the imported Arc / Chrome entries; a card asks for device auth.
                           NSInteger m0 = af.menusOffered;
+                          keep();
                           [w runJS:byId(@"$('an').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))") inItem:t];
-                          WaitUntil(^{ return (BOOL)(af.menusOffered > m0); }, 5, ^{
+                          WaitUntil(^{ keep(); return (BOOL)(af.menusOffered > m0); }, 5, ^{
                             NSUInteger jane = [af.lastMenuTitles indexOfObjectPassingTest:^BOOL(NSString* s, NSUInteger, BOOL*) {
                               return [s hasPrefix:@"Jane Doe, 1 Main St"];
                             }];
@@ -6838,8 +6855,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                             [af chooseMenuItemAtIndex:(NSInteger)jane];
                             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                               NSInteger m1 = af.menusOffered, auth0 = AutofillAuthRequestsForTest();
+                              keep();
                               [w runJS:byId(@"$('cn').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))") inItem:t];
-                              WaitUntil(^{ return (BOOL)(af.menusOffered > m1); }, 5, ^{
+                              WaitUntil(^{ keep(); return (BOOL)(af.menusOffered > m1); }, 5, ^{
                                 NSUInteger visa = [af.lastMenuTitles indexOfObjectPassingTest:^BOOL(NSString* s, NSUInteger, BOOL*) {
                                   return [s hasPrefix:@"•••• 1111"];
                                 }];
@@ -6847,9 +6865,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                                 [af chooseMenuItemAtIndex:(NSInteger)visa];
                                 BOOL cardAuth = AutofillAuthRequestsForTest() == auth0 + 1;
                                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                                  keep();
                                   [w runJS:byId(@"document.title='af:'+[$('an').value,$('ae').value,$('as').value,$('ac').value,$('ast').value,"
                                                 @"$('az').value,$('cn').value,$('cc').value,$('cm').value,$('cy').value].join('|')") inItem:t];
-                                  WaitUntil(^{ return [t.liveTitle hasPrefix:@"af:"]; }, 5, ^{
+                                  WaitUntil(^{ keep(); return [t.liveTitle hasPrefix:@"af:"]; }, 5, ^{
                                     BOOL address = [t.liveTitle hasPrefix:@"af:Jane Doe|jane@example.com|1 Main St|San Francisco|CA|94110|"];
                                     BOOL card = [t.liveTitle hasSuffix:@"|4111111111111111|Jane Doe|04|31"];
                                     if (!address || !card) std::printf("SELFTEST-AUTOFILL-DEBUG %s\n", t.liveTitle.UTF8String);
