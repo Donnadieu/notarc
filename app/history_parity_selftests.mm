@@ -59,6 +59,18 @@ static void RunPageJS(MainWindowController* w, ArcItem* item, NSString* prefix, 
   });
 }
 
+// Moves the mouse to page point x,y until the page has seen a move (the check's script set window.__moved on its
+// first mousemove), up to 12 tries: a page that just loaded can drop its first input on a busy CI Mac (Dec 16, main's
+// parity run for #268: the first click, a Cmd-click, opened nothing; the next one did). `then` gets whether it did.
+static void MoveUntilSeen(MainWindowController* w, ArcItem* item, int x, int y, int tries, void (^then)(BOOL seen)) {
+  [w movePageMouseForTest:item x:x y:y];
+  RunPageJS(w, item, [NSString stringWithFormat:@"hm%d", tries],
+      @"until(() => window.__moved, 250, v => done(v ? '1' : '0'));", ^(NSString* v) {
+    if ([v isEqualToString:@"1"] || tries <= 1) return then([v isEqualToString:@"1"]);
+    MoveUntilSeen(w, item, x + (tries % 2 ? 1 : -1), y, tries - 1, then);
+  });
+}
+
 // Loads `url` in `item` and calls `then` once the new page is up: it's the shown address, done loading, and its title
 // changed and isn't a test result. (A title change alone can come from the page being left, before the new one
 // commits, and a script run then is lost with the old page: CI's slow Macs hit that.)
@@ -225,12 +237,15 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
           RunPageJS(w, h, @"hr",
               [kRowLinkJS stringByAppendingString:
                   // Both rows there and laid out: the same points twice, 200 ms apart (on CI the list still moved).
-                  @"let last = ''; until(() => { if (!row('Parity Hist Alpha') || !row('Parity Hist Bravo')) return false;"
+                  @" window.__moved = 0; document.addEventListener('mousemove', () => { window.__moved = 1; });"
+                  @" let last = ''; until(() => { if (!row('Parity Hist Alpha') || !row('Parity Hist Bravo')) return false;"
                   @" const v = at('Parity Hist Alpha') + '|' + at('Parity Hist Bravo'); const same = v === last; last = v;"
                   @" return same && !v.includes('0|0'); }, 5000, () => done(last), 200);"],
               ^(NSString* t3) {
             NSArray* f3 = [t3 componentsSeparatedByString:@"|"];
             NSArray* old = [[w currentSpace].unpinned.children copy];
+            MoveUntilSeen(w, h, Field(f3, 0), Field(f3, 1), 12, ^(BOOL moved) {
+            if (!moved) debug(@"clicks the page never saw a mouse move");
             [w clickPageForTest:h x:Field(f3, 0) y:Field(f3, 1) middle:NO command:YES];
             Poll(4, ^BOOL { return NewTabWithURLPrefix(w, @"https://hist-alpha.example/", old) != nil; }, ^(BOOL a) {
               r[@"cmdClick"] = @(a && Field(f3, 0) > 0 && [w shownItem] == h);
@@ -339,6 +354,7 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                   });
                 });
               });
+            });
             });
           });
         });
