@@ -154,6 +154,8 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Double-clicks in the sidebar, as in Arc: on its empty top line they do what macOS's "Double-click a window's title
   bar to" says (zoom, minimise or nothing); on empty space under the tabs they open a new tab. New check:
   SIDEBARDOUBLECLICK.
+- The window can't be made smaller than Arc's (470 x 382 pt), and a saved window smaller than that comes back at it.
+  New check: WINDOWMINSIZE.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

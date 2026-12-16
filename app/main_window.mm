@@ -165,7 +165,8 @@ static NSColor* ColorFromHex(NSString* hex) {
 }
 
 static const CGFloat kToolbarHeight = 38;
-static const CGFloat kSidebarTopStrip = 47;  // the sidebar's top line (window buttons, toggle, back/forward/reload)
+static const CGFloat kSidebarTopStrip = 47;
+static const NSSize kWindowMinSize = {470, 382};  // Arc 1.177's smallest main window (shots/arc/2/window-minimum-size)  // the sidebar's top line (window buttons, toggle, back/forward/reload)
 // How much of the frame's blur the Space colour covers: Arc lets the desktop show through its frame. 0.30.13 covered
 // 84% (themes 90%) of the Sidebar material, whose own tint already hides 80% of the blur: ~3% of the desktop reached
 // the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
@@ -2900,6 +2901,7 @@ static char kSpaceIconFillerKey;
   window.titlebarAppearsTransparent = YES;
   window.titleVisibility = NSWindowTitleHidden;
   window.title = @"NotArc";
+  window.minSize = kWindowMinSize;
   [window center];
   if ((self = [super initWithWindow:window])) {
     window.delegate = self;
@@ -12627,6 +12629,12 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
 static NSString* gTitleBarActionForTest;  // nil: macOS's own setting
 static NSUInteger gTitleBarDoubleClicks;
 + (void)setTitleBarDoubleClickActionForTest:(NSString*)action { gTitleBarActionForTest = [action copy]; }
++ (NSRect)restoredFrameForTest:(NSRect)f {
+  if (f.size.width < 100 || f.size.height < 100) return NSZeroRect;  // not a real frame: keep the default
+  f.size.width = MAX(f.size.width, kWindowMinSize.width);  // never smaller than Arc lets a window be
+  f.size.height = MAX(f.size.height, kWindowMinSize.height);
+  return f;
+}
 - (NSString*)lastTitleBarDoubleClickForTest {
   return [NSString stringWithFormat:@"%lu:%@", (unsigned long)gTitleBarDoubleClicks, _lastTitleBarDoubleClick ?: @""];
 }
@@ -17791,7 +17799,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
       if ([t.itemID isEqualToString:d[@"item"]]) item = t;
     MainWindowController* w = [[MainWindowController alloc] initSecondaryFrom:main space:space];
     NSRect f = [d[@"frame"] isKindOfClass:NSString.class] ? NSRectFromString(d[@"frame"]) : NSZeroRect;
-    if (f.size.width >= 400 && f.size.height >= 300) [w.window setFrame:f display:NO];
+    f = [MainWindowController restoredFrameForTest:f];
+    if (!NSIsEmptyRect(f)) [w.window setFrame:f display:NO];
     if ([d[@"sidebarWidth"] respondsToSelector:@selector(doubleValue)] && [d[@"sidebarWidth"] doubleValue] > 0)
       [w setSidebarWidth:[d[@"sidebarWidth"] doubleValue]];  // its own width
     if ([d[@"sidebarHidden"] respondsToSelector:@selector(boolValue)]) [w applySavedSidebarHidden:[d[@"sidebarHidden"] boolValue]];

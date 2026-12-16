@@ -529,6 +529,8 @@ NSPasteboard* SelfTestPasteboard(void);
 // space below the rows, a new tab (Arc's sidebarDoubleClick). Tests force the setting (nil = macOS's) and read what
 // happened ("zoom", "minimize", "none") without moving the hidden window.
 + (void)setTitleBarDoubleClickActionForTest:(NSString*)action;
+// The frame a saved window comes back at (NSZeroRect: too small to be real, keep the default).
++ (NSRect)restoredFrameForTest:(NSRect)saved;
 - (NSString*)lastTitleBarDoubleClickForTest;
 - (NSPoint)emptySidebarTopPointForTest;        // window coordinates: the top strip between the toggle and back
 - (NSPoint)emptySidebarSpacePointForTest;      // window coordinates: below the last row (NSZeroPoint if none shows)

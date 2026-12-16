@@ -283,8 +283,45 @@ static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(voi
   });
 }
 
+// SELFTEST-WINDOWMINSIZE: Arc's main window can't be made smaller than 470 x 382 pt (measured on Arc 1.177,
+// shots/arc/2/window-minimum-size-*.png), and at that size the sidebar and the page card still fit side by side.
+// Fields: minSize (the window's minimum is Arc's), userClamp (a resize below it stops at it, as dragging the corner
+// does), restoreClamp (a saved frame smaller than it comes back at it), cardFits (at the minimum the card sits right
+// of the sidebar and inside the window), sidebarKept (the sidebar keeps at least Arc's 200 pt minimum width).
+static void RunWindowMinSizeCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  NSRect before = win.frame;
+  NSSize minS = win.minSize;
+  BOOL minSize = fabs(minS.width - 470) < 0.5 && fabs(minS.height - 382) < 0.5;
+  NSSize asked = NSMakeSize(300, 200);
+  NSSize got = [win.delegate respondsToSelector:@selector(windowWillResize:toSize:)]
+                   ? [win.delegate windowWillResize:win toSize:asked]
+                   : asked;
+  got = NSMakeSize(MAX(got.width, minS.width), MAX(got.height, minS.height));  // what AppKit applies on a drag
+  BOOL userClamp = minSize && got.width == 470 && got.height == 382;
+  NSRect restored = [MainWindowController restoredFrameForTest:NSMakeRect(before.origin.x, before.origin.y, 420, 330)];
+  BOOL restoreClamp = restored.size.width == 470 && restored.size.height == 382;
+  [win setFrame:NSMakeRect(before.origin.x, before.origin.y, 470, 382) display:YES];
+  After(0.5, ^{
+    NSRect card = [w pageCardFrame];
+    NSRect content = win.contentView.bounds;
+    CGFloat sidebar = w.sidebarWidth;
+    BOOL cardFits = NSMinX(card) >= sidebar - 1 && NSMaxX(card) <= NSMaxX(content) && card.size.width >= 120 &&
+                    card.size.height >= 300;
+    BOOL sidebarKept = sidebar >= 200;
+    std::printf("SELFTEST-WINDOWMINSIZE minSize=%d userClamp=%d restoreClamp=%d cardFits=%d sidebarKept=%d\n", minSize,
+                userClamp, restoreClamp, cardFits, sidebarKept);
+    if (!(minSize && restoreClamp && cardFits))
+      std::printf("SELFTEST-WINDOWMINSIZE-DEBUG min=%s restored=%s card=%s sidebar=%.0f\n", NSStringFromSize(minS).UTF8String,
+                  NSStringFromRect(restored).UTF8String, NSStringFromRect(card).UTF8String, sidebar);
+    std::fflush(stdout);
+    [win setFrame:before display:YES];
+    After(0.5, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, then); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, then); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -294,6 +331,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"windowminsize"]) {
+    After(3, ^{ RunWindowMinSizeCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"sidebardoubleclick"]) {
