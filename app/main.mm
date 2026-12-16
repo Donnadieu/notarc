@@ -7398,7 +7398,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showSiteSettings:nil];  // toggles closed (animated)
         [w resetSitePermissions:nil];
         BOOL cleared = [w sitePermissionsForOrigin:@"https://example.org"].count == 0;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // The popover closes animated; a busy CI Mac can take longer than a second to finish it (closed=0 there).
+        WaitUntil(^{ return (BOOL)!w.siteSettingsShown; }, 4, ^{
           std::printf("SELFTEST-SITESETTINGS shown=%d rows=%d stored=%d backToAsk=%d closed=%d reset=%d\n", shown, rowsOK, stored,
                       backToAsk, !w.siteSettingsShown, cleared);
         });
