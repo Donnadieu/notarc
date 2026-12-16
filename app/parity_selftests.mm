@@ -404,7 +404,9 @@ static void PollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSStr
 // SELFTEST-EMOJI: emoji show in pages as in Chrome/Arc (Omar, Dec 15: Google Meet's reactions, chat and captions
 // showed no emoji). A page served as meet.google.com, so NotArc's blockers see Meet's real requests. glyph: emoji text
 // has real glyphs (not the missing-glyph box); color: an emoji drawn on a canvas is in colour (Apple Color Emoji);
-// anim: a CSS-animated reaction bubble moves; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
+// anim: a CSS-animated reaction bubble moves over 400 ms of the page's own time (its animation clock); not 400 ms of
+// wall time: on CI, just after start (tabs restoring), a page can draw no frame for that long (once in 60 runs: anim=0,
+// everything else 1), and its clock and animations stand still until it draws again; webp: Meet's animated emoji image (fonts.gstatic.com notoemoji WebP)
 // loads; lottie: Meet's animated emoji data (lottie.json) loads; webgl: WebGL 2 is there; ua: the user agent is a
 // normal Chrome one; brand: the page's client hints name Google Chrome (navigator.userAgentData.brands and the
 // hints: Sec-CH-UA header on the page's request), as Arc's do (Arc sends Chrome's brand list; plain CEF says only "Chromium", and Google's own
@@ -427,8 +429,10 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
 @" const d = c.getImageData(0, 0, 80, 80).data; let col = 0;\n"
 @" for (let i = 0; i < d.length; i += 4) if (d[i+3] > 128 && (Math.abs(d[i]-d[i+1]) > 40 || Math.abs(d[i+1]-d[i+2]) > 40)) col++;\n"
 @" r.color = col > 200 ? 1 : 0;\n"
-@" const b = document.getElementById('bubble'); const y0 = b.getBoundingClientRect().top;\n"
-@" await new Promise(f => setTimeout(f, 400)); r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0;\n"
+@" const b = document.getElementById('bubble'); const y0 = b.getBoundingClientRect().top, t0 = document.timeline.currentTime;\n"
+@" for (let i = 0; i < 30 && document.timeline.currentTime - t0 < 400; i++) await new Promise(f => setTimeout(f, 100));\n"
+@" r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0;\n"
+@" if (!r.anim) r.err = 'anim: page time ' + Math.round(document.timeline.currentTime - t0) + ' ms';\n"
 @" const w = document.getElementById('w'); for (let i = 0; i < 40 && !w.complete; i++) await new Promise(f => setTimeout(f, 100));\n"
 @" r.webp = w.naturalWidth === 512 ? 1 : 0;\n"
 @" try { const j = await (await fetch('https://fonts.gstatic.com/s/e/notoemoji/latest/1f496/lottie.json')).json(); r.lottie = j && j.layers ? 1 : 0; } catch (x) { r.lottie = 0; }\n"
