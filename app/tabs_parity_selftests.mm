@@ -1823,6 +1823,91 @@ static void RunSpaceReorderCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-PEEKLINKS (arc-parity 12, "Which links open in Peek"). Arc's own
+// rules (its Links settings): "Open a Peek window when clicking on links to
+// other sites. Note: This only affects Favorites and Pinned tabs" and "Open a
+// Peek window when clicking on links with Shift held" (any tab). So: a Favorite
+// or Pinned tab leaving its site peeks, the same site stays in the tab, a Today
+// tab never peeks on its own; Shift-click peeks from any tab; each setting off
+// turns its rule off (Shift-click then opens a tab).
+static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *sp = w.currentSpace;
+  [w openInNewTab:@"https://example.com/peek-fav"];
+  ArcItem *fav = [w shownItem];
+  [w moveItemToFavorites:fav];
+  [w openInNewTab:@"https://example.org/peek-pinned"];
+  ArcItem *pin = [w shownItem];
+  [w togglePin:nil];
+  [w openInNewTab:@"https://example.net/peek-today"];
+  ArcItem *today = [w shownItem];
+  After(1.0, ^{
+    NSString *other = @"https://en.wikipedia.org/wiki/Peek";
+    BOOL isFav = [sp.favorites.children containsObject:fav];
+    BOOL isPin = NO;
+    for (ArcItem *i in sp.pinned.children)
+      if (i == pin)
+        isPin = YES;
+    BOOL favOther = [w shouldPeekFromItem:fav toURL:other];
+    BOOL favSame = ![w shouldPeekFromItem:fav
+                                    toURL:@"https://www.example.com/elsewhere"];
+    BOOL pinOther = [w shouldPeekFromItem:pin toURL:other];
+    BOOL todayNo = ![w shouldPeekFromItem:today toURL:other];
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setVolatileDomain:@{
+      kSettingPeekPinnedLinks : @NO
+    }
+                 forName:NSArgumentDomain];
+    BOOL pinOff = ![w shouldPeekFromItem:pin toURL:other] &&
+                  ![w shouldPeekFromItem:fav toURL:other];
+    [d setVolatileDomain:@{} forName:NSArgumentDomain];
+    [w showItem:today];
+    BOOL shiftHandled = [w handleOpenURL:@"https://example.net/peek-shift"
+                             fromBrowser:today.browserId
+                             disposition:CEF_WOD_NEW_WINDOW
+                             userGesture:YES];
+    After(0.6, ^{
+      BOOL shiftPeeks = shiftHandled && [w isPeeking];
+      [w closePeek];
+      After(0.4, ^{
+        [d setVolatileDomain:@{
+          kSettingPeekShiftClick : @NO
+        }
+                     forName:NSArgumentDomain];
+        NSUInteger tabs = sp.unpinned.children.count;
+        BOOL h2 = [w handleOpenURL:@"https://example.net/peek-shift-off"
+                       fromBrowser:today.browserId
+                       disposition:CEF_WOD_NEW_WINDOW
+                       userGesture:YES];
+        [d setVolatileDomain:@{} forName:NSArgumentDomain];
+        After(0.6, ^{
+          BOOL shiftOff =
+              h2 && ![w isPeeking] && sp.unpinned.children.count == tabs + 1;
+          std::printf("SELFTEST-PEEKLINKS setup=%d favOther=%d favSame=%d "
+                      "pinOther=%d todayNo=%d pinOff=%d "
+                      "shiftPeeks=%d shiftOff=%d\n",
+                      isFav && isPin, favOther, favSame, pinOther, todayNo,
+                      pinOff, shiftPeeks, shiftOff);
+          std::fflush(stdout);
+          for (ArcItem *t in [sp.unpinned.children copy])
+            if ([t.url hasPrefix:@"https://example.net/peek-shift"]) {
+              [w showItem:t];
+              [w closeCurrentTab];
+            }
+          [w removeItemFromFavorites:fav pinned:NO];
+          [w showItem:pin];
+          [w togglePin:nil]; // back to Today, then closed below
+          for (ArcItem *t in @[ fav, pin, today ]) {
+            [w showItem:t];
+            if ([w shownItem] == t)
+              [w closeCurrentTab];
+          }
+          done();
+        });
+      });
+    });
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -1852,6 +1937,7 @@ static const struct {
     {"splitgap", RunSplitGapCheck},
     {"spaceedit", RunSpaceEditCheck},
     {"spacereorder", RunSpaceReorderCheck},
+    {"peeklinks", RunPeekLinksCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -1917,6 +2003,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"splitgap" : [NSValue valueWithPointer:(void *)RunSplitGapCheck],
     @"spaceedit" : [NSValue valueWithPointer:(void *)RunSpaceEditCheck],
     @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
+    @"peeklinks" : [NSValue valueWithPointer:(void *)RunPeekLinksCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.
