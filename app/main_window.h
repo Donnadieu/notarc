@@ -44,6 +44,10 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 2 Dark
 NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
+// macOS's Reduce Motion (Accessibility > Display), which turns every NotArc animation off, as in Arc. Tests force it
+// on (1) or off (0); -1 follows macOS again.
+BOOL NotArcReduceMotion(void);
+void SetReduceMotionForTest(int on);
 
 // Self-tests: the stand-in clipboard, one per process (main_window.mm).
 NSPasteboard* SelfTestPasteboard(void);
@@ -417,6 +421,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)showToast:(NSString*)text buttons:(NSArray<NSArray<NSString*>*>*)buttons target:(id)target
          duration:(NSTimeInterval)duration;
 - (void)hideToast;
+- (NSTimeInterval)lastToastFade;  // tests: the last toast's fade-in time (0 with Reduce Motion)
 @property(nonatomic, readonly) NSString* toastText;  // tests: the toast showing, or nil
 // Passwords and autofill (#67, see autofill.h). Edit > AutoFill > Fill Password, NotArc > Passwords...,
 // File > Import Passwords...

@@ -3754,7 +3754,7 @@ static int StartLoopbackPongServer(void) {
   NSRect firstTo = [w favoriteTargetRectForTest:first];
   BOOL slides = first && NSMinX(firstTo) > NSMinX(firstFrom) + 10;
   // With Reduce Motion on (CI's Macs have it on) the tiles jump to their places, so nothing may animate.
-  BOOL animating = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+  BOOL animating = NotArcReduceMotion()
                        ? [mid containsString:@"animating=0"] && NSEqualRects([w favoriteShownRectForTest:first], firstTo)
                        : [mid containsString:@"animating=1"] && !NSEqualRects([w favoriteShownRectForTest:first], firstTo);
   WaitUntil(^{ return NSEqualRects([w favoriteShownRectForTest:first], [w favoriteTargetRectForTest:first]); }, 2, ^{
@@ -3943,7 +3943,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   ArcItem *Y = made[0], *B = made[1], *G = made[2];
   [w showItem:Y];
   [w favoritesGridDisplayForTest];
-  BOOL fades = w.favoritesGlowAnimatingForTest || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  BOOL fades = w.favoritesGlowAnimatingForTest || NotArcReduceMotion();
   BOOL pending = [w faviconColorsForItem:Y] == nil;  // worked out in the background the first time
   WaitUntil(^{ return (BOOL)([w faviconColorsForItem:Y] && [w faviconColorsForItem:B] && [w faviconColorsForItem:G] && !w.favoritesGlowAnimatingForTest); }, 3, ^{
     NSUInteger computed1 = store.computeCount;
@@ -4002,7 +4002,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     [w favoritesGridHoverForTest:nil];
     [w showItem:B];
     [w favoritesGridDisplayForTest];
-    BOOL fadesAgain = w.favoritesGlowAnimatingForTest || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    BOOL fadesAgain = w.favoritesGlowAnimatingForTest || NotArcReduceMotion();
     WaitUntil(^{ return (BOOL)!w.favoritesGlowAnimatingForTest; }, 2, ^{
       CGFloat e2[3], i2[3];
       NSBitmapImageRep* srep = [w favoritesGridSnapshotForTest:YES];
@@ -5102,7 +5102,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-SPACEBAR icons=%d current=%d click=%d header=%d menu=%d\n", barCount, barMarked, barClick, header,
                   menuOK);
       // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page pops.
-      BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+      BOOL reduce = NotArcReduceMotion();
       NSUInteger madeIdx = [w.spaces indexOfObject:made];
       NSUInteger popsBefore = w.cardPopCount;
       [w selectSpaceAtIndex:0];
@@ -5162,7 +5162,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w toggleSidebar:nil];
       BOOL shownAgain = ![w sidebarHidden];
       {  // Visual parity V66: the sidebar slides out / in and the page card follows, on a spring; none with Reduce Motion.
-        BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        BOOL reduce = NotArcReduceMotion();
         NSString* showMotion = w.lastSidebarMotion;
         BOOL ok = reduce ? [hideMotion isEqual:@"none"] && [showMotion isEqual:@"none"]
                          : [hideMotion isEqual:@"slide=1 card=1"] && [showMotion isEqual:@"slide=1 card=1"];
@@ -5182,7 +5182,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w clearToday:nil];
       {  // V65: Clear sends the rows flying to the Library button
         NSString* cm = w.sidebarRowMotion;
-        BOOL flew = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || [cm hasSuffix:@"library=1"];
+        BOOL flew = NotArcReduceMotion() || [cm hasSuffix:@"library=1"];
         std::printf("SELFTEST-CLEARMOTION toLibrary=%d\n", flew);
         if (!flew) std::printf("SELFTEST-CLEARMOTION-DEBUG %s\n", cm.UTF8String);
       }
@@ -5699,7 +5699,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w showItem:a];
       [w closeCurrentTab];
       {  // Visual parity V65: the new row grew in; the closed row squashed away and the row under it slid up.
-        BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        BOOL reduce = NotArcReduceMotion();
         NSString* closeMotion = w.sidebarRowMotion;
         BOOL grew = reduce || [openMotion hasPrefix:@"grow=1 "];
         BOOL shrank = reduce || ([closeMotion containsString:@"ghosts=1"] && ![closeMotion hasPrefix:@"grow=1"]);

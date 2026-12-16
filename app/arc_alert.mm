@@ -2,6 +2,8 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+BOOL NotArcReduceMotion(void);  // main_window.mm: macOS's Reduce Motion (tests can force it)
+
 @interface ArcAlert (Build)
 - (void)buildForAppearance:(NSAppearance*)appearance;  // also used by the render harness
 @end
@@ -296,7 +298,7 @@ static NSTextField* Label(NSString* s, NSFont* font, NSColor* color, CGFloat wid
     _scrim.alphaValue = 0;
     [parent.contentView addSubview:_scrim positioned:NSWindowAbove relativeTo:nil];
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* c) {
-      c.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15;
+      c.duration = NotArcReduceMotion() ? 0 : 0.15;
       self->_scrim.animator.alphaValue = 1;
     }];
     [parent addChildWindow:_panel ordered:NSWindowAbove];

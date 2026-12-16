@@ -1445,7 +1445,7 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 - (BOOL)rowAnimationsOn {
   return self.window && !self.isHiddenOrHasHiddenAncestor && self.animationsAllowed && self.animationsAllowed() &&
-         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion && self.numberOfRows > 0;
+         !NotArcReduceMotion() && self.numberOfRows > 0;
 }
 // Clear and auto-archive: the rows fly to the Library button before they go (call before changing the model).
 - (NSUInteger)flyItemsToLibrary:(NSArray*)items {
@@ -1472,7 +1472,10 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   self.nextRemovalToLibrary = NO;
   BOOL flown = _rowsFlown;  // Clear / auto-archive already sent pictures of these rows to the Library
   _rowsFlown = NO;
-  if (!animate) return reload();
+  if (!animate) {
+    _lastRowMotion = @"none";
+    return reload();
+  }
   NSMutableArray* oldItems = [NSMutableArray array];
   NSMutableArray<NSNumber*>* oldY = [NSMutableArray array];
   NSHashTable* model = [self modelItems];
@@ -2049,7 +2052,7 @@ static NSString* const kFavSpotKey = @"\u00b7spot";
   CGFloat oldH = [self heightForWidth:0];
   change();
   if (landing.itemID && now[kFavSpotKey]) now[landing.itemID] = now[kFavSpotKey];
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  if (NotArcReduceMotion()) {
     _slideFrom = nil;
   } else {
     _slideFrom = now;
@@ -2199,7 +2202,7 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
 - (void)noteShown:(ArcItem*)shown {
   if (shown == _glowItem) return;
   _glowItem = shown;
-  if (!shown || ![_items containsObject:shown] || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  if (!shown || ![_items containsObject:shown] || NotArcReduceMotion()) return;
   _glowStart = CACurrentMediaTime();
   if (!_glowTimer) {
     __weak FavoritesGridView* weakSelf = self;
@@ -2785,6 +2788,8 @@ static char kSpaceIconFillerKey;
   NSString* _siteSettingsOrigin;
   NSTextField* _address;
   NSTimer* _toastTimer;
+  NSTimeInterval _lastToastFade;  // tests: how long the last toast faded in (0 with Reduce Motion)
+  NSPanel* _toastWindow;  // the toast's own child window, so it shows above Chrome-style pages too
   NSString* _lastClosedPeekURL;
   NSView* _sidebar;
   SidebarPillView* _addressPill;
@@ -9195,6 +9200,11 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   if (_loadingGlow.superlayer) [self updateLoadingGlow];
   if (_splitItems.count > 1) [self layoutPanes];
   [_statusBubble hideNow];
+  if (_toastWindow) {  // the toast stays centred on the card
+    NSRect c = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+    NSRect t = _toastWindow.frame;
+    [_toastWindow setFrameOrigin:NSMakePoint(round(NSMidX(c) - t.size.width / 2), NSMinY(c) + 20)];
+  }
 }
 
 // Wraps the tab in a split item at its place in the sidebar (Favorites can't hold splits).
@@ -9978,6 +9988,7 @@ static NSString* SiteOf(NSString* url) {
 
 - (NSString*)lastClosedPeekURL { return _lastClosedPeekURL; }
 - (BOOL)peekToastShown { return _toast != nil; }
+- (NSTimeInterval)lastToastFade { return _lastToastFade; }
 
 - (IBAction)reopenClosedPeek:(id)sender {
   NSString* url = _lastClosedPeekURL;
@@ -10036,10 +10047,33 @@ static NSString* SiteOf(NSString* url) {
   stack.layer.backgroundColor = [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.13 alpha:0.96].CGColor;
   NSSize sz = stack.fittingSize;
   stack.layer.cornerRadius = sz.height / 2;
-  NSRect c = _content.frame;
-  stack.frame = NSMakeRect(NSMidX(c) - sz.width / 2, NSMinY(c) + 20, sz.width, sz.height);
-  stack.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin;
-  [self.window.contentView addSubview:stack positioned:NSWindowAbove relativeTo:nil];
+  // Its own borderless child window, centred 20 pt above the card's bottom: a view in this window sat under
+  // Chrome-style pages, which are child windows. It fades in (Arc's 0.15 s), at once with Reduce Motion.
+  NSRect c = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+  NSPanel* tw = [[NSPanel alloc] initWithContentRect:NSMakeRect(NSMidX(c) - sz.width / 2, NSMinY(c) + 20, sz.width, sz.height)
+                                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+  tw.opaque = NO;
+  tw.backgroundColor = NSColor.clearColor;
+  tw.hasShadow = YES;
+  tw.releasedWhenClosed = NO;
+  tw.becomesKeyOnlyIfNeeded = YES;
+  tw.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
+  stack.frame = NSMakeRect(0, 0, sz.width, sz.height);
+  stack.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  tw.contentView = stack;
+  CGFloat full = self.window.alphaValue;  // hidden test windows stay hidden
+  tw.alphaValue = NotArcReduceMotion() ? full : 0;
+  [self.window addChildWindow:tw ordered:NSWindowAbove];
+  [tw orderFront:nil];
+  _lastToastFade = NotArcReduceMotion() ? 0 : 0.15;
+  if (!NotArcReduceMotion())
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.15;
+      tw.animator.alphaValue = full;
+    }];
+  _toastWindow = tw;
   _toast = stack;
   _toastText = [text copy];
   __weak MainWindowController* weakSelf = self;
@@ -10049,6 +10083,25 @@ static NSString* SiteOf(NSString* url) {
 - (void)hideToast {
   [_toastTimer invalidate];
   _toastTimer = nil;
+  NSPanel* tw = _toastWindow;
+  _toastWindow = nil;
+  if (tw) {
+    void (^gone)(void) = ^{
+      [tw.parentWindow removeChildWindow:tw];
+      [tw orderOut:nil];
+    };
+    if (NotArcReduceMotion() || !tw.isVisible) {
+      gone();
+    } else {
+      [tw.parentWindow removeChildWindow:tw];  // stays put while it fades, but no longer follows the window
+      [NSAnimationContext
+          runAnimationGroup:^(NSAnimationContext* ctx) {
+            ctx.duration = 0.15;
+            tw.animator.alphaValue = 0;
+          }
+          completionHandler:gone];
+    }
+  }
   [_toast removeFromSuperview];
   _toast = nil;
   _toastText = nil;
@@ -11411,7 +11464,13 @@ static NSArray<NSNumber*>* BoostZoomSteps() { return @[ @0.8, @0.9, @1.0, @1.1, 
 
 // Arc slides the sidebar sideways when switching Spaces (next Space comes in from the right), and the page card
 // "pops" (a quick scale-in) when its contents change. Both are skipped when Reduce Motion is on.
-static BOOL ReduceMotion() { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+static int gReduceMotionForTest = -1;
+void SetReduceMotionForTest(int on) { gReduceMotionForTest = on; }
+BOOL NotArcReduceMotion(void) {
+  if (gReduceMotionForTest >= 0) return gReduceMotionForTest == 1;
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+static BOOL ReduceMotion() { return NotArcReduceMotion(); }
 // Visual parity V55: the Space's sidebar pages in with a little spring overshoot (Arc's pager), and the window's theme
 // colours cross-fade from the old Space to the new one.
 static CAMediaTimingFunction* SpringTiming() {  // overshoots a touch past the end, then settles

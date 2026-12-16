@@ -148,6 +148,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   close, pin, duplicate, archive others / above / below, next / previous, Cmd+1-9).
 - The status bubble, as in Arc: pointing at a link shows its address in a small capsule at the page's bottom-left
   (above the page in both page modes), and it goes when the pointer leaves the link. New check: STATUSBUBBLE.
+- Toasts ("Copied URL" with Undo) now show above Chrome-style pages too, fade in and out as in Arc and stay centred
+  on the page when the window resizes. macOS's Reduce Motion now turns off every NotArc animation it should, and tests
+  can force it either way. New checks: TOASTLOOK, REDUCEMOTION.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.
