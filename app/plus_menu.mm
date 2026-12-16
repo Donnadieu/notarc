@@ -7,7 +7,7 @@
 // Live Folder (a NotArc extra Arc doesn't have; its menu opens from the row).
 #import <objc/runtime.h>
 
-#import "app/main_window.h"
+#import "app/plus_menu.h"
 
 namespace {
 const CGFloat kPlusRow = 40, kPlusGap = 16, kPlusPad = 9, kPlusTail = 6, kPlusTailHalf = 7, kPlusRadius = 12;

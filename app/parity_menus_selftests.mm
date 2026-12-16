@@ -5,6 +5,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/plus_menu.h"
 #import "app/arc_import.h"
 #import "app/restore_data.h"
 #import "app/sidebar_store.h"

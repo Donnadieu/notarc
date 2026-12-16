@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import "app/main_window.h"
+#import "app/plus_menu.h"
 #include "app/app_strings.h"
 #import "app/space_manager.h"
 #import "app/arc_alert.h"
