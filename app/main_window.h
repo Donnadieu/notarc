@@ -7,8 +7,6 @@
 #import "app/arc_import.h"
 #import "app/archive_store.h"
 
-@class LibraryEntry;
-
 // URL with tracking parameters (utm_*, fbclid, gclid, ...) removed; other parameters keep their order.
 NSString* CleanLinkURL(NSString* url);
 
@@ -494,7 +492,6 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (ChromePageHost*)chromePageOfShownForTest;
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url;
 - (NSString*)sidebarAddressText;   // tests: the site shown in the sidebar address pill
-- (NSImage*)iconImageForItem:(ArcItem*)item;  // a tab's icon in the sidebar (tests)
 // Developer Mode (#68, per site): View > Turn On/Off Developer Mode for This Site, Site Settings, and the reset.
 - (IBAction)toggleDeveloperMode:(id)sender;
 - (IBAction)resetDeveloperModeSites:(id)sender;
@@ -584,7 +581,6 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (NSString*)librarySectionForTest;
 - (id)libraryPanelForTest;
 - (NSString*)downloadsTrayState;               // tests (V42)
-- (NSArray<LibraryEntry*>*)libraryEntries:(NSString*)sectionID;  // a Library section's rows (tests)
 - (void)closeDownloadsTrayForTest;
 - (NSString*)captureCardState;                  // tests (V46)
 - (NSString*)siteSearchState;                   // tests (V31)

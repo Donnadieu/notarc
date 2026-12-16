@@ -8,6 +8,11 @@
 #import "app/chrome_page.h"
 #import "app/main_window.h"
 
+// Declared here, not in main_window.h, so the test doesn't make every file that includes that header rebuild.
+@interface MainWindowController (HistoryParity)
+- (NSImage*)iconImageForItem:(ArcItem*)item;  // a tab's icon in the sidebar
+@end
+
 // Arc's History is Chromium's own history page (arc://history, the same history-app in Arc 1.177's resources.pak),
 // so these checks drive that page in NotArc the way a person would and compare it with what Arc does. One pass sets up
 // four visited pages and prints three lines: SELFTEST-HISTORYARC, SELFTEST-HISTORYSELECT, SELFTEST-HISTORYLOGO.
@@ -39,21 +44,33 @@ static void Poll(double secs, BOOL (^cond)(void), void (^then)(BOOL ok)) {
   After(0.1, ^{ Poll(secs - 0.1, cond, then); });
 }
 
-// Runs `body` (which ends by calling done(v)) in `item`'s page; `got` gets v, or "" after 8 s.
+// Runs `body` (which ends by calling done(v)) in `item`'s page; `got` gets v, or "" after two tries of 8 s (the second
+// covers a script that landed in a page that was just being replaced).
 static void RunPageJS(MainWindowController* w, ArcItem* item, NSString* prefix, NSString* body, void (^got)(NSString*)) {
   NSString* tag = [prefix stringByAppendingString:@"|"];
-  [w runJS:[NSString stringWithFormat:@"(() => { %@ %@ })()", JSPrelude(prefix), body] inItem:item];
+  NSString* js = [NSString stringWithFormat:@"(() => { %@ %@ })()", JSPrelude(prefix), body];
+  [w runJS:js inItem:item];
   Poll(8, ^BOOL { return [item.liveTitle hasPrefix:tag]; }, ^(BOOL ok) {
-    got(ok ? [item.liveTitle substringFromIndex:tag.length] : @"");
+    if (ok) return got([item.liveTitle substringFromIndex:tag.length]);
+    [w runJS:js inItem:item];
+    Poll(8, ^BOOL { return [item.liveTitle hasPrefix:tag]; }, ^(BOOL again) {
+      got(again ? [item.liveTitle substringFromIndex:tag.length] : @"");
+    });
   });
 }
 
-// Loads `url` in `item` and calls `then` once the new page is up (its title changed, and not a test result).
+// Loads `url` in `item` and calls `then` once the new page is up: it's the shown address, done loading, and its title
+// changed and isn't a test result. (A title change alone can come from the page being left, before the new one
+// commits, and a script run then is lost with the old page: CI's slow Macs hit that.)
 static void LoadAndWait(MainWindowController* w, ArcItem* item, NSString* url, dispatch_block_t then) {
   NSString* old = item.liveTitle ?: @"";
+  NSString* oldURL = item.url ?: @"";
+  NSString* want = [url componentsSeparatedByString:@"?"].firstObject;
   [w loadURL:url inItem:item];
-  Poll(6, ^BOOL {
-    return item.liveTitle.length && ![item.liveTitle isEqualToString:old] && ![item.liveTitle containsString:@"|"];
+  Poll(10, ^BOOL {
+    return !item.loading && [item.url hasPrefix:want] && item.liveTitle.length &&
+           (![item.liveTitle isEqualToString:old] || ![item.url isEqualToString:oldURL]) &&
+           ![item.liveTitle containsString:@"|"];
   }, ^(BOOL) { then(); });
 }
 

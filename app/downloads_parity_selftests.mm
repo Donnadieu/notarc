@@ -6,6 +6,11 @@
 #import "app/library_panel.h"
 #import "app/main_window.h"
 
+// Declared here, not in main_window.h, so the test doesn't make every file that includes that header rebuild.
+@interface MainWindowController (DownloadsParity)
+- (NSArray<LibraryEntry*>*)libraryEntries:(NSString*)sectionID;  // a Library section's rows
+@end
+
 static void After(double secs, dispatch_block_t b) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
 }
