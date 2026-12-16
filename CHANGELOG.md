@@ -4,6 +4,9 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- The sidebar's + menu is Arc's: New Space, New Folder | New Easel, New Note | New Split, New Tab, with Arc's keys, in
+  Arc's panel with a tail at the + (which turns into an x), New Tab selected as it opens, arrows and Return to choose.
+  Option still turns New Folder into New Live Folder. New Boost, New Profile and Split View Below stay in the menu bar.
 - Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), in
   its own CI job (Arc parity), so it stays under its 120 s stop and parts 1-4 keep their 3-core CI Macs to themselves; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
 - New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is

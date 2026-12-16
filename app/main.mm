@@ -7187,17 +7187,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         BOOL signInState = f.children.count == 1 && [f.children[0].url isEqualToString:kLiveFolderGitHubSignInURL] &&
                            [f.children[0].displayTitle containsString:@"Sign in to GitHub"] && [f.liveError containsString:@"GitHub"] &&
                            !f.children[0].liveUnread && !f.liveFilled;
-        {  // Visual parity V25: Arc's + menu, an icon on every row, in Arc's order
+        {  // Visual parity V25: Arc's + menu, an icon on every row, in Arc's order (its 1.177 shot; SELFTEST-CTXPLUS draws it)
           NSMutableArray* titles = [NSMutableArray array];
           BOOL icons = YES;
           for (NSMenuItem* it in [w newItemMenu].itemArray) {
-            if (it.isSeparatorItem) continue;
+            if (it.isSeparatorItem || it.isAlternate) continue;
             [titles addObject:it.title];
             if (!it.image) icons = NO;
           }
           BOOL order = [[titles componentsJoinedByString:@","]
-              isEqual:@"New Tab,New Split View,New Split View Below,New Folder,New Easel,New Note,New Boost,New Live Folder,"
-                      @"New Space...,New Profile..."];
+              isEqual:@"New Space,New Folder,New Easel,New Note,New Split,New Tab"];  // Arc 1.177's, top to bottom
           std::printf("SELFTEST-PLUSMENU icons=%d order=%d\n", icons, order);
           if (!order) std::printf("SELFTEST-PLUSMENU-DEBUG %s\n", [titles componentsJoinedByString:@","].UTF8String);
         }

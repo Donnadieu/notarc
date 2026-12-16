@@ -45,6 +45,7 @@ set(APP_SRCS
   app/tab_cycle.mm
   app/tabs_parity_selftests.h
   app/tabs_parity_selftests.mm
+  app/plus_menu.mm
   app/library_panel.h
   app/library_panel.mm
   app/tab_thumbnails.h

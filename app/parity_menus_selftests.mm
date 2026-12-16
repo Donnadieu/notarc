@@ -5,6 +5,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/plus_menu.h"
 #import "app/arc_import.h"
 #import "app/restore_data.h"
 #import "app/sidebar_store.h"
@@ -674,8 +675,136 @@ static void RunNewTabKeysCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// The window as it looks with its child panels (popovers, menus drawn as panels) over it, as one picture.
+static void MenusShotWithPanels(NSWindow* win, NSString* name) {
+  const char* dir = getenv("NOTARC_SHOTS");
+  if (!dir || !win) return;
+  NSView* v = win.contentView;
+  [win displayIfNeeded];
+  NSBitmapImageRep* page = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+  [v cacheDisplayInRect:v.bounds toBitmapImageRep:page];
+  NSImage* out = [NSImage imageWithSize:v.bounds.size flipped:NO drawingHandler:^BOOL(NSRect r) {
+    [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      [(win.backgroundColor ?: NSColor.windowBackgroundColor) setFill];
+      NSRectFill(r);
+    }];
+    [page drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    for (NSWindow* c in win.childWindows) {
+      if (!c.isVisible) continue;
+      NSView* cv = c.contentView;
+      [c displayIfNeeded];
+      NSBitmapImageRep* cr = [cv bitmapImageRepForCachingDisplayInRect:cv.bounds];
+      [cv cacheDisplayInRect:cv.bounds toBitmapImageRep:cr];
+      NSRect at = NSOffsetRect(c.frame, -win.frame.origin.x, -win.frame.origin.y);
+      [cr drawInRect:at fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+    return YES;
+  }];
+  CGImageRef cg = [out CGImageForProposedRect:nil context:nil hints:nil];
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:cg];
+  NSString* path = [[NSString stringWithUTF8String:dir] stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+// SELFTEST-CTXPLUS: the sidebar's "+" menu, as Arc 1.177 draws it (shots/arc/3/bottom-plus-menu-*.png).
+//   rows: New Space, New Folder | New Easel, New Note | New Split, New Tab, in that order with those two lines;
+//   keys: Easel ^⇧E, Note ^⇧N, Split ^⇧=, Tab ⌘T, none on the others; icons: one on every row;
+//   panel: a panel of its own over the sidebar (not a native menu), from 10 pt in to 9 pt short of the page card (210 pt
+//   in Arc's shot), its body 290 pt tall, with a tail under it pointing at the
+//   + button; rows 40 pt; colors: Arc's white (#FDFDFF) light, its navy (#040627) dark, the selected row and lines in
+//   Arc's lilac (#D2D5FF / #2E3391); selected: New Tab is selected as it opens; cross: the + turns into an x while open;
+//   arrows: Up moves the selection to New Split; enter: Down then Return runs New Tab (the command bar), and the menu
+//   goes; escape: Esc closes it and the + is back; option: holding Option turns New Folder into New Live Folder.
+// "panel=#RRGGBB selected=#RRGGBB line=#RRGGBB" against Arc's, each channel within 4.
+static BOOL MenusColorsNear(NSString* got, NSString* want) {
+  NSArray* g = [got componentsSeparatedByString:@" "];
+  NSArray* w = [want componentsSeparatedByString:@" "];
+  if (g.count != w.count) return NO;
+  for (NSUInteger i = 0; i < g.count; ++i) {
+    NSString* a = [[g[i] componentsSeparatedByString:@"#"] lastObject];
+    NSString* b = [[w[i] componentsSeparatedByString:@"#"] lastObject];
+    if (a.length != 6 || b.length != 6) return NO;
+    for (NSUInteger c = 0; c < 6; c += 2) {
+      unsigned x = 0, y = 0;
+      [[NSScanner scannerWithString:[a substringWithRange:NSMakeRange(c, 2)]] scanHexInt:&x];
+      [[NSScanner scannerWithString:[b substringWithRange:NSMakeRange(c, 2)]] scanHexInt:&y];
+      if (abs((int)x - (int)y) > 4) return NO;
+    }
+  }
+  return YES;
+}
+
+static void RunPlusMenuCheck(MainWindowController* w, void (^done)(void)) {
+  NSArray<NSString*>* rows = [w plusMenuRowsForTest];
+  BOOL rowsOK = [[rows valueForKey:@"description"] isEqual:@[
+    @"New Space||1", @"New Folder||1", @"-", @"New Easel|⌃⇧E|1", @"New Note|⌃⇧N|1", @"-", @"New Split|⌃⇧=|1",
+    @"New Tab|⌘T|1"
+  ]];
+  NSArray* titles = @[], *keys = @[];
+  BOOL icons = YES;
+  for (NSString* r in rows) {
+    if ([r isEqual:@"-"]) continue;
+    NSArray* f = [r componentsSeparatedByString:@"|"];
+    titles = [titles arrayByAddingObject:f[0]];
+    keys = [keys arrayByAddingObject:f[1]];
+    icons = icons && [f[2] isEqual:@"1"];
+  }
+  BOOL order = [titles isEqual:@[ @"New Space", @"New Folder", @"New Easel", @"New Note", @"New Split", @"New Tab" ]];
+  BOOL keysOK = [keys isEqual:@[ @"", @"", @"⌃⇧E", @"⌃⇧N", @"⌃⇧=", @"⌘T" ]];
+  NSButton* plus = [w plusButtonForTest];
+  NSRect pb = [plus convertRect:plus.bounds toView:nil];  // before it turns into an x
+  ArcSpace* space = w.currentSpace;
+  NSString* scheme = space.colorScheme;
+  [w setColorScheme:@"light" forSpace:space];
+  [w showPlusMenuFrom:plus];
+  NSWindow* panel = [w plusMenuPanel];
+  NSRect pf = NSOffsetRect(panel.frame, -w.window.frame.origin.x, -w.window.frame.origin.y);
+  CGFloat tailX = [w plusMenuTailXForTest];  // in window coordinates
+  BOOL shown = panel.isVisible && panel.parentWindow == w.window && ![panel isKindOfClass:NSClassFromString(@"NSPopoverWindow")];
+  BOOL size = NSMinX(pf) == 10 && fabs(NSWidth(pf) - (w.sidebarWidth - 19)) <= 1 &&
+              fabs([w plusMenuBodyHeightForTest] - 290) <= 1;
+  BOOL place = NSMinY(pf) > NSMaxY(pb) && NSMinY(pf) - NSMaxY(pb) < 6 && fabs(tailX - NSMidX(pb)) <= 2;
+  BOOL rowHeight = [w plusMenuRowHeightForTest] == 40;
+  NSString* sel = [w plusMenuSelectedTitle];
+  BOOL selected = [sel isEqual:@"New Tab"];
+  BOOL cross = fabs(fabs(plus.frameCenterRotation) - 45) < 0.5;
+  NSString* lightColors = [w plusMenuColorsForTest];  // "panel=#RRGGBB selected=#RRGGBB line=#RRGGBB"
+  MenusShotWithPanels(w.window, @"plus-menu-light");
+  [w plusMenuKeyForTest:NSUpArrowFunctionKey];
+  BOOL arrows = [[w plusMenuSelectedTitle] isEqual:@"New Split"];
+  [w plusMenuOptionForTest:YES];
+  BOOL option = [[w plusMenuRowTitleAt:1] isEqual:@"New Live Folder"];
+  [w plusMenuOptionForTest:NO];
+  option = option && [[w plusMenuRowTitleAt:1] isEqual:@"New Folder"];
+  [w plusMenuKeyForTest:NSDownArrowFunctionKey];
+  [w plusMenuKeyForTest:'\r'];
+  BOOL enter = w.commandBarWindow.isVisible && !panel.isVisible;
+  [w commandBarHandleSelectorForTest:@selector(cancelOperation:)];
+  BOOL plusBack = fabs(plus.frameCenterRotation) < 0.5;
+  // Dark: Arc's navy panel.
+  [w setColorScheme:@"dark" forSpace:space];
+  [w showPlusMenuFrom:plus];
+  NSString* darkColors = [w plusMenuColorsForTest];
+  MenusShotWithPanels(w.window, @"plus-menu-dark");
+  [w plusMenuKeyForTest:27];
+  BOOL escape = ![w plusMenuPanel].isVisible && fabs(plus.frameCenterRotation) < 0.5;
+  [w setColorScheme:scheme forSpace:space];
+  BOOL colors = MenusColorsNear(lightColors, @"panel=#FDFDFF selected=#D2D5FF line=#D2D5FF") &&
+                MenusColorsNear(darkColors, @"panel=#040627 selected=#2E3391 line=#2E3391");
+  std::printf("SELFTEST-CTXPLUS rows=%d order=%d keys=%d icons=%d panel=%d size=%d place=%d rowHeight=%d colors=%d "
+              "selected=%d cross=%d arrows=%d option=%d enter=%d escape=%d\n", rowsOK, order, keysOK, icons, shown, size,
+              place, rowHeight, colors, selected, cross && plusBack, arrows, option, enter, escape);
+  if (!rowsOK || !shown || !size || !place || !colors || !selected)
+    std::printf("SELFTEST-CTXPLUS-DEBUG rows=%s frame=%s plus=%s sidebar=%.1f tail=%.1f body=%.1f sel=%s light=%s dark=%s\n",
+                [rows componentsJoinedByString:@","].UTF8String, NSStringFromRect(pf).UTF8String,
+                NSStringFromRect(pb).UTF8String, w.sidebarWidth, tailX, [w plusMenuBodyHeightForTest], sel.UTF8String,
+                lightColors.UTF8String, darkColors.UTF8String);
+  std::fflush(stdout);
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, done); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, done); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -688,6 +817,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"keyassign"]) run = RunKeyAssignCheck;
   if ([only isEqualToString:@"findkeys"]) run = RunFindKeysCheck;
   if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
+  if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
