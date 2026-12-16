@@ -1145,7 +1145,11 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
   [w openInNewTab:@"https://example.org/max-selftest" background:YES];
   ArcItem* t = w.currentSpace.unpinned.children.firstObject;
   [w maxLoadItemInBackground:t];
-  WaitUntil(^{ return (BOOL)(t.browserId && [t.liveTitle hasPrefix:@"Example"]); }, 15, ^{
+  // Waits for the page to finish loading, not just for its title: example.org's page ends with a script (/s.js) that
+  // adds five translated paragraphs after the body's first element and moves the first <p> in the body to the top.
+  // On CI (Dec 16) the title came in before that script ran, so it ran on the test's article below: "Hello bold" left
+  // the article (MAX markdown, pageText, askAI, summaryFallback = 0; 9 <p> on the page).
+  WaitUntil(^{ return (BOOL)(t.browserId && [t.liveTitle hasPrefix:@"Example"] && !t.loading); }, 15, ^{
     [w runJS:@"document.body.innerHTML='<article><h1>Max Test</h1><p>Hello <b>bold</b> and <a href=\"/x\">link</a>.</p>"
              @"<ul><li>one</li><li>two<ul><li>nested</li></ul></li></ul><ol><li>first</li></ol>"
              @"<pre><code>let a = 1;\\n  b();</code></pre><blockquote>quoted words</blockquote>"
