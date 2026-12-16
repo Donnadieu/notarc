@@ -6491,7 +6491,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showCommandBarForNewTab:YES];
         NSString* style = w.commandBarStyle;
         [w hideCommandBar];
-        BOOL styled = [style containsString:@"sel=292EC1"] && [style containsString:@"rowClass=CommandRowView"] &&
+        BOOL styled = ([style containsString:@"sel=8F94FF"] || [style containsString:@"sel=4148D7"]) && [style containsString:@"rowClass=CommandRowView"] &&
                       [style containsString:@"divider=1"] && [style containsString:@"placeholder=Search or Enter URL..."] &&
                       [style containsString:@"cell=NSTableCellView"];
         if (!styled) std::printf("SELFTEST-CMDSTYLE-DEBUG %s\n", style.UTF8String);

@@ -175,12 +175,24 @@ static const CGFloat kCommandInfoFooterHeight = 60;
 static const CGFloat kSuggestionRow = 50;  // Arc: 50 pt rows (46 pt pill) under a 64 pt input row
 static const NSUInteger kMaxSuggestions = 8;
 static const NSUInteger kCompactSuggestions = 5;  // Arc's dropdown under the pill (V67)
+// Arc 1.177's big bar lists five rows too (shots/arc/7/bar-*: empty, typed, search and action bars all stop at 5).
+static const NSUInteger kBarRows = 5;
 static const CGFloat kCompactExtraWidth = 92;     // it reaches 92 pt past the pill: 348 pt with Arc's 256 pt pill
 static const CGFloat kCompactInputRow = 50;
 
 // Data source for the command bar's suggestion list (kept separate from the sidebar's outline delegate).
 // Arc: HoveredAndKeyboardSelectedBackground (0.161, 0.18, 0.757), a rounded pill.
-static NSColor* CommandSelectedColor() { return [NSColor colorWithSRGBRed:0.161 green:0.18 blue:0.757 alpha:1]; }
+// Arc 1.177's selected row with no Space theme (shots/arc/7/bar-typed-*): #8f94ff light, #4148d7 dark.
+static NSColor* CommandSelectedColor() {
+  static NSColor* c = [NSColor colorWithName:@"NotArcCommandSelected"
+                             dynamicProvider:^NSColor*(NSAppearance* a) {
+                               BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+                                           NSAppearanceNameDarkAqua;
+                               return dark ? [NSColor colorWithSRGBRed:0x41 / 255.0 green:0x48 / 255.0 blue:0xd7 / 255.0 alpha:1]
+                                           : [NSColor colorWithSRGBRed:0x8f / 255.0 green:0x94 / 255.0 blue:0xff / 255.0 alpha:1];
+                             }];
+  return c;
+}
 // Arc fills the selected row with the Space's own colour, a shade deeper; the default theme uses Arc blue.
 static NSColor* gCommandPillColor;
 @interface CommandRowView : NSTableRowView
@@ -261,6 +273,37 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
 }
 @end
 
+// A menu command's shortcut the way Arc's command bar chip writes it: ⌃⌥⇧⌘ then the key.
+static NSString* ShortcutGlyphs(NSMenuItem* mi) {
+  NSString* k = mi.keyEquivalent;
+  if (!k.length) return @"";
+  NSEventModifierFlags m = mi.keyEquivalentModifierMask;
+  unichar c = [k characterAtIndex:0];
+  if ([NSCharacterSet.uppercaseLetterCharacterSet characterIsMember:c]) m |= NSEventModifierFlagShift;
+  NSDictionary* named = @{@"\r" : @"↩", @"\x7f" : @"⌫", @"\t" : @"⇥", @"\x1b" : @"⎋", @" " : @"Space"};
+  NSString* key = named[k];
+  if (!key) {
+    switch (c) {
+      case NSUpArrowFunctionKey: key = @"↑"; break;
+      case NSDownArrowFunctionKey: key = @"↓"; break;
+      case NSLeftArrowFunctionKey: key = @"←"; break;
+      case NSRightArrowFunctionKey: key = @"→"; break;
+      default: key = k.uppercaseString;
+    }
+  }
+  NSMutableString* out = [NSMutableString string];
+  if (m & NSEventModifierFlagControl) [out appendString:@"⌃"];
+  if (m & NSEventModifierFlagOption) [out appendString:@"⌥"];
+  if (m & NSEventModifierFlagShift) [out appendString:@"⇧"];
+  if (m & NSEventModifierFlagCommand) [out appendString:@"⌘"];
+  [out appendString:key];
+  return out;
+}
+
+// Arc 1.177's rows, in the row's own coordinates (its pill is 9 pt in from the card): icon centred at the card's x
+// 30.5, title from x 51.
+static const CGFloat kCommandRowIconX = 13.5, kCommandRowTitleX = 41;
+
 @interface CommandSuggestionList : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic, copy) NSArray<NSDictionary*>* items;
 @property(nonatomic) BOOL compact;  // the pill's dropdown: title only, 13 pt semibold (Omar's Arc screenshot)
@@ -301,6 +344,15 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
     arrow.layer.cornerRadius = 5;
     arrow.autoresizingMask = NSViewMinXMargin;
     [cell addSubview:arrow];
+    // Arc: an action's shortcut in a small rounded chip at the right (Add Split View: ⌃⇧=).
+    NSTextField* chip = [NSTextField labelWithString:@""];
+    chip.tag = 5;
+    chip.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    chip.alignment = NSTextAlignmentCenter;
+    chip.wantsLayer = YES;
+    chip.layer.cornerRadius = 5;
+    chip.autoresizingMask = NSViewMinXMargin;
+    [cell addSubview:chip];
   }
   static NSDictionary* kinds = @{ @"go" : @"Open", @"tab" : @"Switch to Tab", @"space" : @"Switch Space", @"history" : @"Open",
                                   @"action" : @"Run", @"site" : @"Open", @"search" : @"Search",
@@ -329,12 +381,26 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
     return cell;
   }
   [cell viewWithTag:3].hidden = NO;
-  cell.imageView.frame = NSMakeRect(14, 17, 16, 16);
+  cell.imageView.frame = NSMakeRect(kCommandRowIconX, 15, 16, 16);
   NSColor* secondary = sel ? [NSColor colorWithWhite:1 alpha:0.70] : [NSColor.labelColor colorWithAlphaComponent:0.33];
+  // Arc 1.177 (shots/arc/7/bar-typed-*): 13 pt semibold titles; only history adds " — address" (no https:// or www.);
+  // open tabs, actions, the typed text and search suggestions are their title alone.
   NSMutableAttributedString* a = [[NSMutableAttributedString alloc]
       initWithString:s[@"title"] ?: @""
-          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:14 weight:NSFontWeightMedium], NSForegroundColorAttributeName : primary}];
-  NSString* sub = [s[@"subtitle"] length] ? [@"  —  " stringByAppendingString:s[@"subtitle"]] : @"";
+          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], NSForegroundColorAttributeName : primary}];
+  NSString* rowKind = s[@"kind"];
+  BOOL searchRow = [rowKind isEqual:@"search"] || ([rowKind isEqual:@"go"] && [s[@"subtitle"] isEqual:@"Search"]);
+  NSString* subText = s[@"subtitle"];
+  if ([rowKind isEqual:@"history"]) {
+    NSString* u = s[@"url"] ?: @"";
+    for (NSString* scheme in @[ @"https://", @"http://" ])
+      if ([u hasPrefix:scheme]) u = [u substringFromIndex:scheme.length];
+    if ([u hasPrefix:@"www."]) u = [u substringFromIndex:4];
+    subText = u;
+  } else if ([rowKind isEqual:@"tab"] || [rowKind isEqual:@"action"] || searchRow) {
+    subText = nil;
+  }
+  NSString* sub = subText.length ? [@" — " stringByAppendingString:subText] : @"";
   [a appendAttributedString:[[NSAttributedString alloc] initWithString:sub
                                                             attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13],
                                                                          NSForegroundColorAttributeName : secondary}]];
@@ -344,19 +410,44 @@ static char kSiteExtensionKey;  // site control center: the extension behind a r
   NSString* kind = s[@"kind"];
   if ([kind isEqual:@"go"] && [s[@"subtitle"] isEqual:@"Search"]) kind = @"search";
   BOOL tabRow = [kind isEqual:@"tab"];
-  hint.stringValue = sel || tabRow ? (kinds[kind] ?: @"") : @"";  // Arc keeps "Switch to Tab" on every open-tab row
+  // Arc keeps "Switch to Tab" on every open-tab row (a tab in another Space shows that Space's name); search rows and
+  // actions have nothing there, actions show their shortcut chip instead.
+  hint.stringValue = tabRow ? ([s[@"spaceName"] length] ? s[@"spaceName"] : @"Switch to Tab")
+                   : (sel && !searchRow && ![kind isEqual:@"action"]) ? (kinds[kind] ?: @"") : @"";
+  NSTextField* chip = [cell viewWithTag:5];
+  NSMenuItem* mi = [kind isEqual:@"action"] && [s[@"item"] isKindOfClass:NSMenuItem.class] ? s[@"item"] : nil;
+  NSString* keys = mi ? ShortcutGlyphs(mi) : @"";
+  chip.hidden = !keys.length;
+  chip.stringValue = keys;
+  chip.textColor = sel ? [NSColor colorWithWhite:0 alpha:0.55] : [NSColor.labelColor colorWithAlphaComponent:0.55];
+  chip.layer.backgroundColor = (sel ? NSColor.whiteColor : [NSColor.labelColor colorWithAlphaComponent:0.08]).CGColor;
+  CGFloat cw = keys.length ? ceil(chip.attributedStringValue.size.width) + 14 : 0;
+  chip.frame = NSMakeRect(cell.bounds.size.width - 10 - cw, 14, cw, 20);
   hint.textColor = sel ? [NSColor colorWithWhite:1 alpha:0.85] : secondary;
   arrow.hidden = !tabRow;
-  arrow.contentTintColor = sel ? NSColor.whiteColor : [NSColor.labelColor colorWithAlphaComponent:0.55];
-  arrow.layer.backgroundColor = (sel ? [NSColor colorWithWhite:1 alpha:0.22] : [NSColor.labelColor colorWithAlphaComponent:0.08]).CGColor;
+  // Arc 1.177: on the selected row the arrow's square is solid white and the arrow takes the pill's colour.
+  arrow.contentTintColor = sel ? (gCommandPillColor ?: CommandSelectedColor()) : [NSColor.labelColor colorWithAlphaComponent:0.55];
+  arrow.layer.backgroundColor = (sel ? NSColor.whiteColor : [NSColor.labelColor colorWithAlphaComponent:0.08]).CGColor;
   CGFloat W = cell.bounds.size.width, aw = arrow.hidden ? 0 : 24;
   arrow.frame = NSMakeRect(W - 10 - 24, 13, 24, 24);
   CGFloat hw = hint.stringValue.length ? ceil(hint.attributedStringValue.size.width) + 4 : 0;
   hint.frame = NSMakeRect(W - 14 - aw - (aw ? 4 : 0) - hw, 17, hw, 16);
-  CGFloat right = hw ? NSMinX(hint.frame) - 12 : W - 12;
-  cell.textField.frame = NSMakeRect(42, 16, MAX(40, right - 42), 18);
+  CGFloat right = hw ? NSMinX(hint.frame) - 12 : (cw ? NSMinX(chip.frame) - 12 : W - 12);
+  cell.textField.frame = NSMakeRect(kCommandRowTitleX, 15, MAX(40, right - kCommandRowTitleX), 18);
   NSImage* site = self.iconForSuggestion ? self.iconForSuggestion(s) : nil;
-  cell.imageView.image = site ?: [NSImage imageWithSystemSymbolName:icons[s[@"kind"]] ?: @"globe" accessibilityDescription:nil];
+  // Arc 1.177: a tab with no icon of its own shows a globe; split actions show a split picture, not a generic one.
+  NSString* symbol = icons[s[@"kind"]] ?: @"globe";
+  if (tabRow) symbol = @"globe";
+  if (mi) {
+    static NSDictionary* splitIcons = @{
+      @"addVerticalSplit:" : @"rectangle.split.2x1", @"addLeftSplit:" : @"rectangle.split.2x1",
+      @"addRightSplit:" : @"rectangle.split.2x1", @"addHorizontalSplit:" : @"rectangle.split.1x2",
+      @"addTopSplit:" : @"rectangle.split.1x2", @"addBottomSplit:" : @"rectangle.split.1x2"
+    };
+    symbol = splitIcons[NSStringFromSelector(mi.action)] ?: symbol;
+  }
+  cell.imageView.image = site ?: [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+  cell.imageView.identifier = site ? @"site" : symbol;  // tests read which picture a row shows
   cell.imageView.contentTintColor = sel ? NSColor.whiteColor : [NSColor.labelColor colorWithAlphaComponent:0.55];
   return cell;
 }
@@ -12504,7 +12595,10 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
 
 // Lays the panel out for the current suggestions: field on top, list below, top edge fixed.
 - (NSString*)commandBarStyle {  // tests
-  NSColor* c = [CommandSelectedColor() colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  __block NSColor* c = nil;
+  [(_commandBar.contentView ?: self.window.contentView).effectiveAppearance performAsCurrentDrawingAppearance:^{
+    c = [(gCommandPillColor ?: CommandSelectedColor()) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  }];
   NSTableRowView* rv = _suggestionTable.numberOfRows ? [_suggestionTable rowViewAtRow:0 makeIfNecessary:YES] : nil;
   NSTableCellView* first = _suggestionTable.numberOfRows ? [_suggestionTable viewAtColumn:0 row:0 makeIfNecessary:YES] : nil;
   NSTextField* hint = [first viewWithTag:3];
@@ -12583,8 +12677,11 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
 }
 
 - (void)refreshSuggestions {
-  [self fetchSearchSuggestions:_commandField.stringValue];
-  NSArray* items = [self commandSuggestionsFor:_commandField.stringValue];
+  // What was typed: the field minus an inline completion after it (the list is for "exam", not "example.org").
+  NSString* fieldText = _commandField.stringValue;
+  NSString* typed = _commandTyped.length && [fieldText hasPrefix:_commandTyped] ? _commandTyped : fieldText;
+  [self fetchSearchSuggestions:typed];
+  NSArray* items = [self commandSuggestionsFor:typed];
   // Arc's dropdown under the pill, opened on the current address: the current page first, then what the empty bar
   // offers (recent tabs, actions, top sites), not matches for the address itself (Omar's Arc screenshot, Nov 11).
   if (_commandCompact && _shown.url.length && [_commandField.stringValue isEqualToString:_shown.url]) {
@@ -12596,12 +12693,14 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   }
   // Arc's dropdown under the pill lists at most five rows (Omar's Arc 1.169 screenshot).
   if (_commandCompact && items.count > kCompactSuggestions) items = [items subarrayWithRange:NSMakeRange(0, kCompactSuggestions)];
+  if (!_commandCompact && items.count > kBarRows) items = [items subarrayWithRange:NSMakeRange(0, kBarRows)];
   _suggestionList.items = items;
   [_suggestionTable reloadData];
   if (_suggestionList.items.count) [_suggestionTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
   // Arc: centred over the window, about a fifth of the way down; up to 680 pt wide; 60 pt input row with a 20 pt
   // font, then 40 pt rows with 8 pt of padding.
-  CGFloat listH = _suggestionList.items.count * kSuggestionRow + (_suggestionList.items.count ? 16 : 0);
+  // Arc 1.177: 4 pt between the divider and the first row, 9 pt under the last (a 5-row bar is 327 pt tall).
+  CGFloat listH = _suggestionList.items.count * kSuggestionRow + (_suggestionList.items.count ? 13 : 0);
   CGFloat footH = _commandInfoFooter.hidden ? 0 : kCommandInfoFooterHeight;
   CGFloat h = 64 + listH + footH;
   NSRect f = self.window.frame;
@@ -12650,7 +12749,6 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   _commandIcon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
   _commandIcon.contentTintColor = NSColor.labelColor;
   // Arc: a globe once the field holds an address (typed or inline-completed), the magnifier for a search.
-  NSString* fieldText = _commandField.stringValue;
   BOOL address = fieldText.length && [fieldText rangeOfString:@" "].location == NSNotFound &&
                  ([fieldText containsString:@"."] || [fieldText containsString:@"://"] || [fieldText hasPrefix:@"localhost"]);
   _commandIcon.image = [NSImage imageWithSystemSymbolName:address ? @"globe" : @"magnifyingglass" accessibilityDescription:nil];
@@ -12675,8 +12773,9 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   [_commandBar.contentView.effectiveAppearance performAsCurrentDrawingAppearance:^{
     self->_commandInfoFooter.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
   }];
-  _suggestionScroll.frame = NSMakeRect(8, 8 + footH, W - 16, MAX(0, listH - 16));
-  _suggestionTable.tableColumns.firstObject.width = W - 16;
+  // Rows (and the selected pill) 9 pt in from each side of the card.
+  _suggestionScroll.frame = NSMakeRect(9, 9 + footH, W - 18, MAX(0, listH - 13));
+  _suggestionTable.tableColumns.firstObject.width = W - 18;
   _suggestionScroll.hidden = listH == 0;
   _commandDivider.frame = NSMakeRect(0, h - 64, W, 1);
   if (inPlace) _commandScrim.hidden = YES;
@@ -12738,6 +12837,9 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
     if (mi.action == @selector(newTab:) || mi.action == @selector(openLocation:)) continue;  // we're already here
     double m = MatchScore(q, mi.title, nil);
     if (m <= 0) continue;
+    // Arc lists only what can be done now (outside a split: Add Split View, not Close this Split Pane). NotArc's own
+    // commands say so in -validateMenuItem:; AppKit's (Font, Writing Tools...) judge by a focus the bar doesn't have.
+    if ((!mi.target || mi.target == self) && [self respondsToSelector:mi.action] && ![(id<NSMenuItemValidation>)self validateMenuItem:mi]) continue;
     [out addObject:@{ @"kind" : @"action", @"title" : mi.title, @"subtitle" : menu.title ?: @"",
                       @"key" : [@"action:" stringByAppendingString:NSStringFromSelector(mi.action)], @"item" : mi,
                       @"score" : @(m + 0.5) }];
@@ -12812,7 +12914,7 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
         [ranked addObject:@{ @"kind" : @"tab", @"title" : t.displayTitle ?: url, @"subtitle" :
                                sp == _space ? HostOf(url) : [NSString stringWithFormat:@"%@ · %@", HostOf(url), sp.title],
                              @"key" : [@"tab:" stringByAppendingString:t.itemID ?: url], @"item" : t, @"space" : sp,
-                             @"score" : @(m + bonus) }];
+                             @"spaceName" : sp == _space ? @"" : (sp.title ?: @""), @"score" : @(m + bonus) }];
       }
       double m = MatchScore(q, sp.title, nil);
       if (m > 0 && sp != _space)
@@ -12840,20 +12942,40 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
   }];
   NSString* resolved = ResolveCommandBarInput(text) ?: text;
   BOOL looksURL = ![resolved containsString:@"?q="] && ![resolved containsString:@"search?"];
+  // Arc 1.177 (shots/arc/7/bar-typed-*): a strong local match is the top hit, first and selected ("exam": the
+  // example.org tab, whose address the field completes; "split": Add Split View); then the typed text itself; then
+  // the other local results, open tabs, Spaces and actions before history; the engine's suggestions only fill what's
+  // left. Strong: the address starts with the text, or the title or one of its words does.
+  NSDictionary* top = nil;
+  for (NSDictionary* d in sorted) {
+    NSString* url = [d[@"kind"] isEqual:@"tab"] ? ((ArcItem*)d[@"item"]).url : d[@"url"];
+    NSString* title = [d[@"kind"] isEqual:@"tab"] ? (((ArcItem*)d[@"item"]).displayTitle ?: d[@"title"]) : d[@"title"];
+    if (MatchScore(q, title, url) >= 4) {
+      top = d;
+      break;
+    }
+  }
+  if (top) [out addObject:top];
   [out addObject:@{ @"kind" : @"go", @"title" : text, @"subtitle" : looksURL ? resolved : @"Search", @"key" : @"go", @"text" : text }];
+  NSMutableArray<NSDictionary*>* later = [NSMutableArray array];
+  for (NSDictionary* d in sorted) {
+    if (d == top) continue;
+    if ([d[@"kind"] isEqual:@"history"]) [later addObject:d];
+    else if (out.count < kMaxSuggestions) [out addObject:d];
+  }
+  for (NSDictionary* d in later) {
+    if (out.count >= kMaxSuggestions) break;
+    [out addObject:d];
+  }
   NSString* typed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   if (_searchSuggestions.count && [_suggestQuery isEqualToString:typed]) {
     NSUInteger added = 0;
     for (NSString* s in _searchSuggestions) {
-      if (added >= 3) break;
+      if (added >= 3 || out.count >= kMaxSuggestions) break;
       if ([s.lowercaseString isEqualToString:q]) continue;
       [out addObject:@{ @"kind" : @"search", @"title" : s, @"subtitle" : @"Search", @"key" : @"go", @"text" : s }];
       ++added;
     }
-  }
-  for (NSDictionary* d in sorted) {
-    if (out.count >= kMaxSuggestions) break;
-    [out addObject:d];
   }
   // Max (#58): "Ask ChatGPT" for typed questions, last so it never pushes tabs or history down.
   if (!urlOnly)
@@ -12945,7 +13067,11 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
   }
   if (site) {
     _siteCapsule.stringValue = [@"Search " stringByAppendingString:site[@"name"]];
-    NSColor* pill = gCommandPillColor ?: [NSColor colorWithSRGBRed:0.161 green:0.18 blue:0.757 alpha:1];
+    __block NSColor* pill = gCommandPillColor;
+    if (!pill)
+      [_commandField.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        pill = [CommandSelectedColor() colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      }];
     _siteCapsule.textColor = NSColor.whiteColor;
     _siteCapsule.layer.backgroundColor = pill.CGColor;
     CGFloat w = ceil(_siteCapsule.attributedStringValue.size.width) + 18;
@@ -13188,6 +13314,7 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
       NSString* fill = s[@"url"] ?: ([s[@"kind"] isEqual:@"tab"] ? ((ArcItem*)s[@"item"]).url : s[@"text"] ?: s[@"title"]);
       if (fill.length) {
         _commandField.stringValue = fill;
+        _commandTyped = fill;
         textView.selectedRange = NSMakeRange(fill.length, 0);
         [self refreshSuggestions];
       }
@@ -14181,7 +14308,9 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     return [[self currentURL] hasPrefix:@"http"];
   if (mi.action == @selector(revealCurrentTabInSidebar:)) return _shown != nil;
   if (mi.action == @selector(savePageAs:)) return [self canRunChromeCommand:"IDC_SAVE_PAGE"];
-  if (mi.action == @selector(separatePageFromSplit:)) return [_splitItems containsObject:_shown];
+  if (mi.action == @selector(separatePageFromSplit:) || mi.action == @selector(closeSplitPane:) ||
+      mi.action == @selector(toggleMaximizePane:))
+    return [_splitItems containsObject:_shown];  // only in a split, as in Arc
   if (mi.action == @selector(sharePage:) || mi.action == @selector(copyCurrentURLAsQuote:)) return [self currentURL].length > 0;
   if (mi.action == @selector(useSelectionToFind:)) return _shown.browserId != 0;
   if (mi.action == @selector(openTaskManager:)) return [self canRunChromeCommand:"IDC_TASK_MANAGER"];
