@@ -510,7 +510,10 @@ static void RunCommandLookCheck(MainWindowController* w, void (^done)(void)) {
       NSWindow* bar = [w commandBarWindow];
       NSRect wf = w.window.frame, bf = bar.frame;
       CGFloat left = NSMinX(bf) - NSMinX(wf), top = NSMaxY(wf) - NSMaxY(bf);
-      BOOL place = fabs(NSWidth(bf) - 764) <= 1 && fabs(left - 258) <= 1 && fabs(top - 270) <= 2;
+      // At Arc's 1280x876: 764 wide, x 258, top 270. A smaller screen (CI's is 674 pt tall) keeps the proportions.
+      CGFloat wantW = round(MIN(764, MAX(480, NSWidth(wf) * 764.0 / 1280))), wantTop = round(NSHeight(wf) * 270.0 / 876);
+      BOOL place = fabs(NSWidth(bf) - wantW) <= 1 && fabs(left - (NSWidth(wf) - wantW) / 2) <= 1 && fabs(top - wantTop) <= 2 &&
+                   (NSHeight(wf) != 876 || fabs(top - 270) <= 2) && (NSWidth(wf) != 1280 || fabs(left - 258) <= 1);
       NSView* card = bar.contentView.subviews.firstObject;
       [card updateLayer];
       BOOL radius = fabs(card.layer.cornerRadius - 12) < 0.5;
