@@ -10602,10 +10602,11 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   if (name.length) [self renameProfile:dir to:name];
 }
 
-// Space menu > Profile: pick the Space's profile, or make / rename one (Arc: "Edit Space profile").
+// Space menu > Set Profile (Arc, shots/arc/4/set-profile-submenu-*): each profile, the Space's own ticked, a line, then
+// New Profile…. Profiles are renamed in Settings > Profiles, as in Arc.
 - (NSMenuItem*)profileMenuItem {
-  NSMenuItem* top = [[NSMenuItem alloc] initWithTitle:@"Profile" action:nil keyEquivalent:@""];
-  top.submenu = [[NSMenu alloc] initWithTitle:@"Profile"];
+  NSMenuItem* top = [[NSMenuItem alloc] initWithTitle:@"Set Profile" action:nil keyEquivalent:@""];
+  top.submenu = [[NSMenu alloc] initWithTitle:@"Set Profile"];
   for (NSString* dir in [self profileDirectories]) {
     NSMenuItem* i = [top.submenu addItemWithTitle:[self nameOfProfile:dir] action:@selector(assignProfileFromMenu:) keyEquivalent:@""];
     i.target = self;
@@ -10614,7 +10615,6 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   }
   [top.submenu addItem:NSMenuItem.separatorItem];
   [top.submenu addItemWithTitle:@"New Profile..." action:@selector(newProfileForSpace:) keyEquivalent:@""].target = self;
-  [top.submenu addItemWithTitle:@"Rename Profile..." action:@selector(renameCurrentProfile:) keyEquivalent:@""].target = self;
   return top;
 }
 
@@ -15727,6 +15727,49 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (!mgr->SetCookie(url.UTF8String, c, new SetCB(mgr, cb)) && cb) cb(NO);
 }
 // Tests: every cookie (HttpOnly included) the current Space would send to `url`, with its fields.
+- (void)testSetCookie:(NSString*)name forURL:(NSString*)url inSpace:(ArcSpace*)space done:(void (^)(BOOL))done {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:space];
+  auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
+  if (!mgr) return done(NO);
+  CefCookie c;
+  CefString(&c.name) = name.UTF8String;
+  CefString(&c.value) = "1";
+  CefString(&c.domain) = [NSURL URLWithString:url].host.UTF8String;
+  CefString(&c.path) = "/";
+  class SetDone : public CefSetCookieCallback {
+   public:
+    explicit SetDone(void (^b)(BOOL)) : b_([b copy]) {}
+    void OnComplete(bool ok) override {
+      void (^b)(BOOL) = b_;
+      dispatch_async(dispatch_get_main_queue(), ^{ b(ok); });
+    }
+    void (^b_)(BOOL);
+    IMPLEMENT_REFCOUNTING(SetDone);
+  };
+  if (!mgr->SetCookie(url.UTF8String, c, new SetDone(done))) done(NO);
+}
+- (void)testCookieNamesForURL:(NSString*)url inSpace:(ArcSpace*)space done:(void (^)(NSArray<NSString*>*))done {
+  CefRefPtr<CefRequestContext> ctx = [self contextForSpace:space];
+  auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
+  if (!mgr) return done(@[]);
+  class NamesVisitor : public CefCookieVisitor {
+   public:
+    explicit NamesVisitor(void (^b)(NSArray*)) : b_([b copy]), out_([NSMutableArray array]) {}
+    ~NamesVisitor() override {
+      void (^b)(NSArray*) = b_;
+      NSArray* out = out_;
+      dispatch_async(dispatch_get_main_queue(), ^{ b(out); });
+    }
+    bool Visit(const CefCookie& c, int, int, bool&) override {
+      [out_ addObject:[NSString stringWithUTF8String:CefString(&c.name).ToString().c_str()]];
+      return true;
+    }
+    void (^b_)(NSArray*);
+    NSMutableArray* out_;
+    IMPLEMENT_REFCOUNTING(NamesVisitor);
+  };
+  if (!mgr->VisitUrlCookies(url.UTF8String, true, new NamesVisitor(done))) done(@[]);
+}
 - (void)testCookieDetailsForURL:(NSString*)url done:(void (^)(NSArray<NSDictionary*>*))done {
   CefRefPtr<CefRequestContext> ctx = [self contextForSpace:_space];
   auto mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;

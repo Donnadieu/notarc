@@ -12,6 +12,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   Incognito Window | Save Link As…, Copy Link Address), an image's (Open Image in New Tab, Save Image As…, Capture Image…,
   Copy Image, Copy Image Address, Search Google for Image) and selected text's (Look Up, Search, Copy, Print…, Speech).
   Save Link As… and Save Image As… ask where to save; Inspect opens Developer Tools on what was clicked.
+- The Space menu's profile item is Arc's "Set Profile": each profile with the Space's own ticked, a line, then New
+  Profile… (profiles are renamed in Settings > Profiles, as in Arc). Check PROFILESETS also proves each profile keeps
+  its own sign-ins.
 - The Space theme editor is laid out as Arc's: a 356 x 506 popover whose dotted pad fills the top with automatic /
   light / dark centred above "Tap to pick a color for this space" and - / + below; Arc's single colours first, with
   arrows that stop at the ends; a thick grey intensity wave (its knob once there's a colour) and a dotted-ring grain

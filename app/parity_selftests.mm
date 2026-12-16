@@ -930,7 +930,8 @@ static void RunMenuCmds2Check(MainWindowController* w, void (^done)(void)) {
           NSMenu* pm = [w lastPoppedMenuForTest];
           NSInteger ticked = 0;
           for (NSMenuItem* i in pm.itemArray) if (i.state == NSControlStateValueOn) ++ticked;
-          BOOL changeProfile = pm.itemArray.count >= 4 && ticked == 1 &&
+          BOOL changeProfile = pm.itemArray.count >= 3 && ticked == 1 &&  // profiles | New Profile… (Arc)
+                               
                                [[pm.itemArray valueForKey:@"title"] containsObject:@"New Profile..."];
           // File > New Profile is on NotArc's command (the name prompt is modal, so it isn't run here).
           NSMenuItem* np = nil;

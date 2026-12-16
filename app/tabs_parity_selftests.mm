@@ -2170,6 +2170,97 @@ static void RunThemeEditorCheck(MainWindowController *w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-PROFILESETS (arc-parity 4, "Profiles: create, rename, assign Space;
+// per-profile sign-ins"). Arc (shots/arc/4/set-profile-submenu-*): the Space
+// menu's "Set Profile ▸" lists each profile with the Space's own ticked, a
+// line, then New Profile…; picking a profile moves the Space onto it, and each
+// profile keeps its own sign-ins (a cookie set in one isn't seen in another).
+// Making and renaming profiles is SELFTEST-PROFILES.
+static void RunProfileSetsCheck(MainWindowController *w, void (^done)(void)) {
+  ArcSpace *start = w.currentSpace;
+  NSString *home = start.profileDirectory;
+  ArcSpace *sp = [w createSpaceNamed:@"Profile Space"];
+  NSString *prof = [w createProfileNamed:@"Second Profile"];
+  NSMenuItem *set = [w profileMenuItem];
+  NSArray<NSMenuItem *> *items = set.submenu.itemArray;
+  BOOL title = [set.title isEqual:@"Set Profile"] &&
+               [w.spaceMenuTitles containsObject:@"Set Profile"];
+  NSUInteger nprof = w.profileDirectories.count;
+  BOOL rows = items.count == nprof + 2 && items[nprof].isSeparatorItem &&
+              [items.lastObject.title isEqual:@"New Profile..."] &&
+              items.lastObject.action == @selector(newProfileForSpace:);
+  NSInteger ticked = 0;
+  for (NSMenuItem *i in items)
+    ticked += i.state == NSControlStateValueOn;
+  BOOL tick = ticked == 1 &&
+              [[items[[w.profileDirectories indexOfObject:home]]
+                  valueForKey:@"state"] integerValue] == NSControlStateValueOn;
+  NSMenuItem *pick = nil;
+  for (NSMenuItem *i in items)
+    if ([i.representedObject isEqual:prof])
+      pick = i;
+  [NSApp sendAction:pick.action to:pick.target from:pick];
+  BOOL assigned = [sp.profileDirectory isEqual:prof];
+  NSString *url = @"https://example.com/";
+  NSString *name =
+      [NSString stringWithFormat:@"notarc_profile_%u", arc4random()];
+  // Wait for both profiles' cookie stores to start, then sign in on one.
+  After(2.0, ^{
+    [w testSetCookie:name
+              forURL:url
+             inSpace:sp
+                done:^(BOOL ok) {
+                  [w testCookieNamesForURL:url
+                                   inSpace:sp
+                                      done:^(NSArray<NSString *> *mine) {
+                                        [w testCookieNamesForURL:url
+                                                         inSpace:start
+                                                            done:^(NSArray<
+                                                                   NSString *>
+                                                                       *other) {
+                                                              BOOL own =
+                                                                  ok &&
+                                                                  [mine
+                                                                      containsObject:
+                                                                          name];
+                                                              BOOL separate =
+                                                                  own &&
+                                                                  ![other
+                                                                      containsObject:
+                                                                          name];
+                                                              std::printf(
+                                                                  "SELFTEST-"
+                                                                  "PROFILESETS "
+                                                                  "title=%d "
+                                                                  "rows=%d "
+                                                                  "tick=%d "
+                                                                  "assigned=%d "
+                                                                  "own=%d "
+                                                                  "separate=%"
+                                                                  "d\n",
+                                                                  title, rows,
+                                                                  tick,
+                                                                  assigned, own,
+                                                                  separate);
+                                                              std::fflush(
+                                                                  stdout);
+                                                              [w assignSpace:sp
+                                                                   toProfile:
+                                                                       home];
+                                                              [w deleteSpace:
+                                                                      sp];
+                                                              if ([w.spaces
+                                                                      containsObject:
+                                                                          start])
+                                                                [w switchToSpace:
+                                                                        start];
+                                                              done();
+                                                            }];
+                                      }];
+                }];
+  });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2203,6 +2294,7 @@ static const struct {
     {"spaceslide", RunSpaceSlideCheck},
     {"spaceicon", RunSpaceIconCheck},
     {"themeeditor", RunThemeEditorCheck},
+    {"profilesets", RunProfileSetsCheck},
 };
 
 // Runs check i and the ones after it; prints how long each took
@@ -2272,6 +2364,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"spaceslide" : [NSValue valueWithPointer:(void *)RunSpaceSlideCheck],
     @"spaceicon" : [NSValue valueWithPointer:(void *)RunSpaceIconCheck],
     @"themeeditor" : [NSValue valueWithPointer:(void *)RunThemeEditorCheck],
+    @"profilesets" : [NSValue valueWithPointer:(void *)RunProfileSetsCheck],
   };
   // NOTARC_SELFTEST_ONLY may list several of these, comma-separated; they run
   // one after another.
