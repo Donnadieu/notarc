@@ -414,8 +414,63 @@ static void RunLoadingBarCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-SIDEBARWIDTH: Arc 1.177's sidebar widths (arcvm/sec3.json, shots/arc/3/sidebar-width-*): a new window's
+// sidebar is 228 pt, dragging its edge stops at 164 and 500 pt, and dragging well past the minimum collapses it (as
+// Cmd+S does), keeping the width it had for when it comes back.
+// Fields: defaultW, minW, maxW, collapses, keepsWidth.
+static void RunSidebarWidthCheck(MainWindowController* w, void (^done)(void)) {
+  NSRect before = w.window.frame;
+  CGFloat start = w.sidebarWidth;
+  [w.window setFrame:NSMakeRect(before.origin.x, before.origin.y, 1400, MAX(before.size.height, 800)) display:YES];
+  BOOL defaultW = kSidebarDefaultWidth == 228;
+  [w setSidebarWidth:300];
+  [w dragSidebarEdgeForTest:-120];  // to 180
+  [w dragSidebarEdgeForTest:-40];   // to 140: stops at the minimum
+  CGFloat wmin = w.sidebarWidth;
+  [w dragSidebarEdgeForTest:600];
+  CGFloat wmax = w.sidebarWidth;
+  BOOL minW = fabs(wmin - 164) < 0.5, maxW = fabs(wmax - 500) < 0.5;
+  // The top row at the minimum: Arc drops the sidebar toggle and reload into a "..." button so back, forward and
+  // "..." fit right of the window buttons (shots/arc/3/sidebar-width-min-light.png); at the default all four show.
+  [w setSidebarWidth:164];
+  NSString* navMin = [w navButtonsLayoutForTest];
+  [w setSidebarWidth:228];
+  NSString* navDefault = [w navButtonsLayoutForTest];
+  BOOL (^fits)(NSString*, CGFloat) = ^BOOL(NSString* layout, CGFloat width) {
+    CGFloat lastMax = 70;  // the zoom button ends at 72
+    for (NSString* part in [layout componentsSeparatedByString:@" "]) {
+      NSArray* xs = [[part componentsSeparatedByString:@"@"].lastObject componentsSeparatedByString:@"-"];
+      if (xs.count != 2 || [xs[0] doubleValue] < lastMax || [xs[1] doubleValue] > width) return NO;
+      lastMax = [xs[1] doubleValue];
+    }
+    return layout.length > 0;
+  };
+  BOOL names = [navMin componentsSeparatedByString:@" "].count == 3;
+  BOOL compactTop = [navMin hasPrefix:@"back@"] && [navMin containsString:@"forward@"] && [navMin containsString:@"more@"] &&
+                    ![navMin containsString:@"toggle@"] && ![navMin containsString:@"reload@"] && names && fits(navMin, 164);
+  BOOL fullTop = [navDefault hasPrefix:@"toggle@"] && [navDefault containsString:@"reload@"] &&
+                 ![navDefault containsString:@"more@"] && fits(navDefault, 228);
+  [w setSidebarWidth:260];
+  BOOL wasHidden = w.sidebarHidden;
+  [w dragSidebarEdgeForTest:-200];  // well past the minimum
+  BOOL collapses = !wasHidden && w.sidebarHidden;
+  if (w.sidebarHidden) [w toggleSidebar:nil];
+  After(0.6, ^{
+    BOOL keepsWidth = fabs(w.sidebarWidth - 260) < 0.5;
+    std::printf("SELFTEST-SIDEBARWIDTH defaultW=%d minW=%d maxW=%d collapses=%d keepsWidth=%d compactTop=%d fullTop=%d\n",
+                defaultW, minW, maxW, collapses, keepsWidth, compactTop, fullTop);
+    if (!(minW && maxW && collapses && keepsWidth && compactTop && fullTop))
+      std::printf("SELFTEST-SIDEBARWIDTH-DEBUG default=%.0f min=%.0f max=%.0f after=%.0f navMin=[%s] navDefault=[%s]\n",
+                  kSidebarDefaultWidth, wmin, wmax, w.sidebarWidth, navMin.UTF8String, navDefault.UTF8String);
+    std::fflush(stdout);
+    [w setSidebarWidth:start];
+    [w.window setFrame:before display:YES];
+    After(0.5, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, then); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, then); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -425,6 +480,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"sidebarwidth"]) {
+    After(3, ^{ RunSidebarWidthCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"loadingbar"]) {

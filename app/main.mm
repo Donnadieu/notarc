@@ -2267,7 +2267,7 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
   CGFloat start = w.sidebarWidth;
   NSMutableArray<NSDictionary*>* L = [NSMutableArray array];
   NSMutableArray<NSNumber*>* widths = [NSMutableArray array];
-  for (NSNumber* x in @[ @220, @(kSidebarDefaultWidth), @340 ]) {
+  for (NSNumber* x in @[ @220, @273, @340 ]) {  // 273: the width Arc's dots were measured at (34 pt apart)
     [w setSidebarWidth:x.doubleValue];
     [widths addObject:@(w.sidebarWidth)];
     [L addObject:[w spaceBarLayoutForTest]];
@@ -2404,7 +2404,8 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
   CGFloat wmax = w.sidebarWidth;
   NSString* maxState = w.sidebarLayoutState;
   a = edgeOf(w);
-  [w dragInWindowForTest:w.window fromScreen:a toScreen:NSMakePoint(a.x - 1000, a.y)];
+  // To just past the minimum (well past it collapses the sidebar, as in Arc: SELFTEST-SIDEBARWIDTH).
+  [w dragInWindowForTest:w.window fromScreen:a toScreen:NSMakePoint(a.x - (wmax - kSidebarMinWidth) - 30, a.y)];
   CGFloat wmin = w.sidebarWidth;
   NSString* minState = w.sidebarLayoutState;
   BOOL limits = fabs(wmax - kSidebarMaxWidth) < 0.5 && fabs(wmin - kSidebarMinWidth) < 0.5;
@@ -5234,9 +5235,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     SelfTestSlot(44, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL before = w.sidebarHidden;
-      // Arc layout: 273 pt sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
+      // Arc layout: the default sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
       NSRect wb = w.window.contentView.bounds, cf = w.pageCardFrame;
-      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == 273 && cf.origin.y == 9 &&
+      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == w.sidebarWidth && cf.origin.y == 9 &&
                     NSMaxX(wb) - NSMaxX(cf) == 9 && NSMaxY(wb) - NSMaxY(cf) == 10 && w.pageCardRadius == 8;
       // Arc sidebar top: 36 pt address pill, 8 pt from the left, 46 pt below the window top, showing the site.
       NSRect pf = w.sidebarAddressFrame;
@@ -5705,8 +5706,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         BOOL shrank = reduce || ([closeMotion containsString:@"ghosts=1"] && ![closeMotion hasPrefix:@"grow=1"]);
         std::printf("SELFTEST-ROWMOTION grow=%d closeShrinks=%d\n", grew, shrank);
         NSString* metrics = w.layoutMetricsForTest;  // V63/V64: Arc's type and measurements, read from the live layout
-        NSString* want = @"sidebar=273 inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
-                         @"tab=14-medium space=13-semibold address=13-regular command=18";
+        NSString* want = [NSString stringWithFormat:@"sidebar=%.0f inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
+                         @"tab=14-medium space=13-semibold address=13-regular command=18", kSidebarDefaultWidth];
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
         NSString* drag = w.dragLookForTest;  // V21: Arc's drop line, lifted pill, folder lights up, page drop splits

@@ -68,7 +68,9 @@
 #include "include/cef_cookie.h"
 #include "include/cef_urlrequest.h"
 
-const CGFloat kSidebarDefaultWidth = 273, kSidebarMinWidth = 200, kSidebarMaxWidth = 400;  // Arc's (see main_window.h)
+// Arc 1.177: a new window's sidebar is 228 pt; its edge drags between 164 and 500 pt (arcvm/sec3.json).
+const CGFloat kSidebarDefaultWidth = 228, kSidebarMinWidth = 164, kSidebarMaxWidth = 500;
+static const CGFloat kNavCompactBelow = 214;  // the toggle (81-107) and back (W - 103) would come within 4 pt
 
 // The width the sidebar opens at: the main window's last one (kept in the settings), else Arc's default.
 static CGFloat SavedSidebarWidth() {
@@ -2662,6 +2664,8 @@ static char kSpaceIconFillerKey;
   NSView* _commandScrim;
   NSButton* _navBack;
   NSButton* _navReload;  // Arc: turns into Stop (an X) while the page loads
+  NSButton* _navToggle;
+  NSButton* _navMore;    // Arc's "..." in a narrow sidebar: the toggle and reload
   NSView* _peekScrim;
   NSBox* _updateBanner;
   NSDictionary* _siteSearch;
@@ -2748,6 +2752,7 @@ static char kSpaceIconFillerKey;
   NSButton* _mediaReopen;         // V79: brings the floating video back
   CGFloat _sidebarWidth;          // Arc: drag the sidebar's right edge (kSidebarMinWidth-kSidebarMaxWidth), per window
   CGFloat _sidebarWidthAtDragStart;
+  BOOL _sidebarCollapsedByDrag;  // this drag already collapsed the sidebar
   SidebarEdgeView* _sidebarEdge;
   NSButton* _mediaClose;          // V79: stops the sound and removes the player
   NSPopover* _volumePopover;      // V78: Arc's Adjust Tab Volume
@@ -3183,17 +3188,26 @@ static char kSpaceIconFillerKey;
     b.bordered = NO;
     b.contentTintColor = SidebarIconColor();
     b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
-    BOOL right = ![n[1] isEqual:@"toggleSidebar:"];  // back / forward / reload stay at the right end
-    b.frame = NSMakeRect([n[2] doubleValue] + (right ? _sidebarWidth - kSidebarDefaultWidth : 0), 1, 26, 26);
-    if (right) b.autoresizingMask = NSViewMinXMargin;
+    b.frame = NSMakeRect([n[2] doubleValue], 1, 26, 26);  // placed by layoutNavButtons
     if ([n[1] isEqual:@"goBack:"]) _navBack = b;
     if ([n[1] isEqual:@"goForward:"]) _navForward = b;
     if ([n[1] isEqual:@"reloadPage:"]) {
       _navReload = b;
       b.image.accessibilityDescription = @"Reload";
     }
+    if ([n[1] isEqual:@"toggleSidebar:"]) _navToggle = b;
     [_sidebarNav addSubview:b];
   }
+  // Arc: in a narrow sidebar the toggle and reload go into a "..." button after forward.
+  _navMore = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                                target:self action:@selector(showNavOverflowMenu:)];
+  _navMore.bordered = NO;
+  _navMore.contentTintColor = SidebarIconColor();
+  _navMore.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+  _navMore.toolTip = @"More";
+  _navMore.frame = NSMakeRect(0, 1, 26, 26);
+  [_sidebarNav addSubview:_navMore];
+  [self layoutNavButtons];
   [sidebar addSubview:_sidebarNav];
   _addressPill = [[SidebarPillView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 82, _sidebarWidth - 17, 36)];
   _addressPill.wantsLayer = YES;
@@ -3315,12 +3329,21 @@ static char kSpaceIconFillerKey;
   __weak MainWindowController* weakEdgeOwner = self;
   _sidebarEdge.began = ^{
     MainWindowController* me = weakEdgeOwner;
-    if (me) me->_sidebarWidthAtDragStart = me->_sidebarWidth;
+    if (me) {
+      me->_sidebarWidthAtDragStart = me->_sidebarWidth;
+      me->_sidebarCollapsedByDrag = NO;
+    }
   };
   _sidebarEdge.moved = ^(CGFloat dx) {
     MainWindowController* me = weakEdgeOwner;
-    if (!me) return;
+    if (!me || me->_sidebarCollapsedByDrag) return;
     CGFloat w = me->_sidebarWidthAtDragStart + dx;
+    if (w < kSidebarMinWidth - 60 && !me.sidebarHidden) {  // Arc: dragging well past the minimum collapses it (Cmd+S)
+      me->_sidebarCollapsedByDrag = YES;
+      [me setSidebarWidth:me->_sidebarWidthAtDragStart];  // it comes back at the width it had
+      [me toggleSidebar:nil];
+      return;
+    }
     if (fabs(w - kSidebarDefaultWidth) < 5) w = kSidebarDefaultWidth;  // Arc snaps to its default width
     [me setSidebarWidth:w];
   };
@@ -5917,8 +5940,41 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   [self layoutSidebar];
   [self layoutMediaCard];
   [self layoutPillButtons];
+  [self layoutNavButtons];
   [self layoutContentArea];
   [self positionWindowButtons];
+}
+// The sidebar's top row, as Arc 1.177 lays it out (shots/arc/2/window-buttons-*, shots/arc/3/sidebar-width-min-*): the
+// toggle 81 pt in, back / forward / reload at the right end, 34 pt apart. When the sidebar is too narrow for the toggle
+// and back not to touch, the toggle and reload go into a "..." button: back, forward and "..." at the right end.
+- (void)layoutNavButtons {
+  if (!_sidebarNav) return;
+  CGFloat W = _sidebarWidth > 0 ? _sidebarWidth : NSWidth(_sidebar.frame);
+  BOOL compact = W < kNavCompactBelow;
+  _navToggle.hidden = compact;
+  _navReload.hidden = compact;
+  _navMore.hidden = !compact;
+  _navToggle.frame = NSMakeRect(81, 1, 26, 26);
+  if (compact) {
+    _navBack.frame = NSMakeRect(W - 87, 2, 24, 24);  // Arc's centres: W - 75, W - 50, W - 18
+    _navForward.frame = NSMakeRect(W - 62, 2, 24, 24);
+    _navMore.frame = NSMakeRect(W - 30, 2, 24, 24);
+    _navReload.frame = NSMakeRect(W - 35, 1, 26, 26);  // hidden, but kept inside the sidebar
+  } else {
+    _navBack.frame = NSMakeRect(W - 103, 1, 26, 26);
+    _navForward.frame = NSMakeRect(W - 69, 1, 26, 26);
+    _navReload.frame = NSMakeRect(W - 35, 1, 26, 26);
+  }
+}
+- (IBAction)showNavOverflowMenu:(id)sender {
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@""];
+  BOOL loading = _shown.loading;
+  [m addItemWithTitle:self.sidebarHidden ? @"Show Sidebar" : @"Hide Sidebar" action:@selector(toggleSidebar:) keyEquivalent:@""];
+  [m addItemWithTitle:loading ? @"Stop" : @"Reload This Page" action:loading ? @selector(stopLoadingPage:) : @selector(reloadPage:)
+        keyEquivalent:@""];
+  for (NSMenuItem* i in m.itemArray) i.target = self;
+  NSButton* b = (NSButton*)sender;
+  [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(b.bounds) + 4) inView:b];
 }
 // The width is kept per window: the main window's in the settings (the next launch opens at it, and so do new
 // windows), the others' in Windows.json.
@@ -5967,7 +6023,8 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
     if (NSMaxX(f) > listRight + 1) { [bad addObject:[NSString stringWithFormat:@"row%ld(%.0f>%.0f)", (long)r, NSMaxX(f), listRight]]; break; }
   }
   NSView* back = _navBack;  // Arc keeps back / forward / reload at the right end
-  if (back && fabs(NSMaxX([back convertRect:back.bounds toView:_sidebar]) - (W - 77)) > 1.5) [bad addObject:@"navRight"];
+  CGFloat backRight = _navMore.hidden ? W - 77 : W - 63;  // Arc's narrow row: back, forward, "..." (layoutNavButtons)
+  if (back && fabs(NSMaxX([back convertRect:back.bounds toView:_sidebar]) - backRight) > 1.5) [bad addObject:@"navRight"];
   if (!_sidebar.hidden && NSMinX(_content.frame) < W - 0.5) [bad addObject:@"card"];
   return [NSString stringWithFormat:@"fits=%d width=%.0f bad=%@", bad.count == 0, W, [bad componentsJoinedByString:@","]];
 }
@@ -12669,6 +12726,26 @@ static NSUInteger gTitleBarDoubleClicks;
   if (y > NSMaxY(visible) - 4) return NSZeroPoint;
   return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
 }
+- (NSString*)navButtonsLayoutForTest {
+  NSMutableArray* parts = [NSMutableArray array];
+  NSArray* views = [_sidebarNav.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
+  }];
+  for (NSView* v in views) {
+    if (![v isKindOfClass:NSButton.class] || v.hidden) continue;
+    SEL a = ((NSButton*)v).action;
+    NSString* name = a == @selector(toggleSidebar:) ? @"toggle" : a == @selector(goBack:) ? @"back"
+                   : a == @selector(goForward:) ? @"forward" : (a == @selector(reloadPage:) || a == @selector(stopLoadingPage:)) ? @"reload"
+                   : a == @selector(showNavOverflowMenu:) ? @"more" : nil;
+    if (name) [parts addObject:[NSString stringWithFormat:@"%@@%.0f-%.0f", name, NSMinX(v.frame), NSMaxX(v.frame)]];
+  }
+  return [parts componentsJoinedByString:@" "];
+}
+- (void)dragSidebarEdgeForTest:(CGFloat)dx {
+  if (_sidebarEdge.began) _sidebarEdge.began();
+  if (_sidebarEdge.moved) _sidebarEdge.moved(dx);
+  if (_sidebarEdge.ended) _sidebarEdge.ended();
+}
 - (NSRect)loadingBarFrameForTest {
   NSView* bar = _loadingBarView;
   if (!bar.superview || bar.hidden) return NSZeroRect;
@@ -14705,7 +14782,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     // Arc's dropdown (measured at 1x from Omar's screenshot): its top-left on the pill's, 348 pt wide (the pill plus
     // 92), a 50 pt input row with the site's icon and the address in 13 pt, then 50 pt rows, 8 pt padding below.
     NSRect pill = [self.window convertRectToScreen:[_addressPill convertRect:_addressPill.bounds toView:nil]];
-    W = round(MIN(NSWidth(pill) + kCompactExtraWidth, NSMaxX(f) - NSMinX(pill) - 8));
+    W = round(MIN(MAX(348, NSWidth(pill) + kCompactExtraWidth), NSMaxX(f) - NSMinX(pill) - 8));  // Arc 1.177: ~350 at 228
     listH = _suggestionList.items.count * kSuggestionRow + (_suggestionList.items.count ? 8 : 0);
     h = kCompactInputRow + listH;
     [_commandBar setFrame:NSMakeRect(NSMinX(pill), NSMaxY(pill) - h, W, h) display:YES];

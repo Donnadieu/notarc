@@ -541,6 +541,11 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: the loading bar's frame in window coordinates (NSZeroRect when it isn't showing), the reload button's
 // symbol name ("arrow.clockwise" or "xmark") and what it does, and whether the tab row shows a spinner.
 - (NSRect)loadingBarFrameForTest;
+// Tests: drag the sidebar's right edge by dx as a user would (press, move, release).
+- (void)dragSidebarEdgeForTest:(CGFloat)dx;
+// Tests: the sidebar's top-row buttons that show, left to right, as "name@minX-maxX" (toggle, back, forward, reload,
+// more), in sidebar coordinates.
+- (NSString*)navButtonsLayoutForTest;
 - (NSString*)reloadButtonStateForTest;
 - (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)
