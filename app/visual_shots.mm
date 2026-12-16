@@ -533,6 +533,8 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       capture(sub, [arg stringByAppendingString:@"-submenu"]);
     } else if ([cmd isEqual:@"js"]) {  // run a script in the shown tab
       if (c.shownItem) [c runJS:arg inItem:c.shownItem];
+    } else if ([cmd isEqual:@"status"]) {  // status <url>: the status bubble, as pointing at a link to <url> shows it
+      [c browser:c.shownBrowserIdForTest statusText:arg ?: @""];
     } else if ([cmd isEqual:@"poll-media"]) {
       [c pollMediaNow];
     } else if ([cmd isEqual:@"load"]) {

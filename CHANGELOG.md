@@ -146,6 +146,8 @@ or later. From 0.5.0 on, NotArc updates itself.
   is on. New check: TODAYTIDY.
 - Closing the bottom tab selects the one above it, as in Arc (it jumped to the top). New check: TABBASICS (new tab,
   close, pin, duplicate, archive others / above / below, next / previous, Cmd+1-9).
+- The status bubble, as in Arc: pointing at a link shows its address in a small capsule at the page's bottom-left
+  (above the page in both page modes), and it goes when the pointer leaves the link. New check: STATUSBUBBLE.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

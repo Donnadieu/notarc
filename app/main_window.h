@@ -22,6 +22,7 @@ NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a 
 @class EaselObject;
 @class ExtensionPopup;
 @class ChromePageHost;
+@class StatusBubble;
 @class NotArcExtension;
 @class ArcExtensionCopy;
 NSInteger UnreadCountFromTitle(NSString* title);
@@ -515,6 +516,10 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)selectTabAtIndex:(NSUInteger)index;
 - (BOOL)sidebarHidden;   // tests
 - (NSRect)pageCardFrame;   // tests: the rounded page card, in window content coordinates
+// The status bubble (the hovered link's address at the card's bottom-left): CEF's status text for a browser.
+- (void)browser:(int)browserId statusText:(NSString*)text;
+- (int)shownBrowserIdForTest;
+- (StatusBubble*)statusBubbleForTest;
 - (CGFloat)pageCardRadius;
 - (NSString*)pageCardEdgeStyle;  // tests: border alpha and shadow opacity of the page card (#122)
 - (NSString*)pageFitState;       // tests: "edge=1 page=1 window=1 glow=1 card=WxH chrome=0|1 | debug"

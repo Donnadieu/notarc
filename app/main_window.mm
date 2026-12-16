@@ -15,6 +15,7 @@
 #import "app/library_panel.h"
 #import "app/arc_history.h"
 #import "app/chrome_page.h"
+#import "app/status_bubble.h"
 #import "app/arc_extensions.h"
 #import "app/extensions.h"
 #import "app/extension_popup.h"
@@ -2747,6 +2748,7 @@ static char kSpaceIconFillerKey;
   NSUndoManager* _undo;
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
+  StatusBubble* _statusBubble;       // the hovered link's address at the card's bottom-left
   NSSearchField* _findField;
   NSString* _findSeed;
   NSMenu* _lastPoppedMenu;  // tests: a menu a command would have shown
@@ -4077,7 +4079,7 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
                                      port:port names:list];
   });
   _client->set_status_callback([weakSelf](int browserId, const std::string& text) {
-    [OwnerOf(browserId, weakSelf) maxLinkHovered:[NSString stringWithUTF8String:text.c_str()] ?: @"" browser:browserId];
+    [OwnerOf(browserId, weakSelf) browser:browserId statusText:[NSString stringWithUTF8String:text.c_str()] ?: @""];
   });
   _client->set_autofill_callback([weakSelf](int browserId, const std::string& nonce, const std::string& origin,
                                             bool mainFrame, const std::string& json) {
@@ -4338,6 +4340,7 @@ static NSString* const kPiPExitJS =
   _shown.lastActiveAt = [NSDate date];  // the tab we leave was active until now
   BOOL switched = item != _shown;
   _shown = item;
+  if (switched) [_statusBubble hideNow];  // the old page's link address doesn't stay over the new page
   ArcSpace* owner = [self spaceOwningItem:item];
   // The Space's last-shown tab (restored at launch) follows the main window only; other windows keep their own.
   if (item.itemID && [self isMainWindowController] && ![owner.shownItemID isEqualToString:item.itemID]) {
@@ -9191,6 +9194,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   if (_cardEdge && !NSEqualRects(_cardEdge.frame, _content.frame)) _cardEdge.frame = _content.frame;
   if (_loadingGlow.superlayer) [self updateLoadingGlow];
   if (_splitItems.count > 1) [self layoutPanes];
+  [_statusBubble hideNow];
 }
 
 // Wraps the tab in a split item at its place in the sidebar (Favorites can't hold splits).
@@ -12517,6 +12521,22 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
 
 - (BOOL)sidebarHidden { return [self sidebarCollapsed]; }
 - (NSRect)pageCardFrame { return _content.frame; }
+// Arc keeps Chromium's status bubble: pointing at a link shows its address in a small capsule at the page's
+// bottom-left. Only the shown page's links count (a background tab's status never shows).
+- (void)browser:(int)browserId statusText:(NSString*)text {
+  [self maxLinkHovered:text browser:browserId];
+  if (!_statusBubble) _statusBubble = [StatusBubble new];
+  BOOL onScreen = browserId == _shown.browserId;
+  for (ArcItem* pane in _splitItems) onScreen = onScreen || pane.browserId == browserId;
+  if (!onScreen) return;
+  NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+  [_statusBubble showURL:text inCard:card parent:self.window];
+}
+- (int)shownBrowserIdForTest { return _shown.browserId; }
+- (StatusBubble*)statusBubbleForTest {
+  if (!_statusBubble) _statusBubble = [StatusBubble new];
+  return _statusBubble;
+}
 - (CGFloat)pageCardRadius { return _content.layer.cornerRadius; }
 - (NSString*)pageCardEdgeStyle {  // tests: "border=<alpha> shadow=<opacity>" after the window has drawn
   CGFloat a = _content.layer.borderWidth > 0 ? CGColorGetAlpha(_content.layer.borderColor) : 0;
