@@ -812,6 +812,8 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSView*)pageDropPaneForTest;  // arc-parity 6: "tile WxH" over Favorites, "row WxH" over the list, "" otherwise
 - (BOOL)spaceTitleEditingForTest;      // arc-parity 4: the Space title is being renamed in place
 - (NSTextView*)spaceTitleEditorForTest;
+- (NSButton*)spaceTitleDoneForTest;        // Arc's "Done" while renaming (nil when not shown)
+- (CGFloat)spaceTitleFillAlphaForTest;     // the title row's fill while renaming
 - (ArcAlert*)deleteSpaceAlert:(ArcSpace*)space;  // Arc's delete-Space confirmation
 - (void)moveSpaceFromIndex:(NSUInteger)from toIndex:(NSUInteger)to;
 - (NSView*)spaceIconsViewForTest;                      // arc-parity 6: the Space icons (a drag destination)
