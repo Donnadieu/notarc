@@ -1292,6 +1292,14 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   return t.length ? t : (pageTitle ?: @"");
 }
 
+// A sidebar row's pill: selected (Arc's TabCellBackgroundSelected) or hovered, light or dark.
+static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
+  // Light: Arc 1.177 measured (shots/arc/3/tab-row-hover-light): selected white ~75%, hovered black ~5% (was white 85%
+  // and 50%, a guess). Dark: Arc's colour assets.
+  if (selected) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.20] : [NSColor colorWithWhite:1 alpha:0.75];
+  if (hovered) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.12] : [NSColor colorWithWhite:0 alpha:0.05];
+  return nil;
+}
 @interface SidebarRowView : NSTableRowView
 - (CGFloat)todayLineEnd;  // where the Today line stops (before Clear / Tidy while they show)
 - (NSRect)pillRect;  // the row's rounded pill (the Today header's: its bottom 41 pt, "+ New Tab")
@@ -1339,6 +1347,9 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 - (NSColor*)fill {
   BOOL dark = IsDark(self);
+  if (!self.pressed && !(self.selected && self.multi) && !self.targetForDropOperation && !self.dropTarget &&
+      (self.selected || self.hovered))
+    return SidebarRowFill(dark, self.selected, self.hovered);
   if (self.pressed)  // Arc: TabCellBackgroundPressed
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.065]
                 : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.065];
@@ -12992,6 +13003,19 @@ static NSString* InkSizeOfButton(NSButton* b) {
   CGFloat inset = l.cell ? [l.cell titleRectForBounds:l.bounds].origin.x : 2;
   d[@"titleX"] = @([l convertPoint:NSMakePoint(inset, 0) toView:sb].x);
   d[@"titleFont"] = FontLookForTest(l.font);
+  d[@"titleText"] = l.stringValue ?: @"";
+  d[@"titleEnd"] = @([l convertPoint:NSMakePoint(NSWidth(l.bounds), 0) toView:sb].x);
+  d[@"fades"] = @([l respondsToSelector:@selector(fadesForTest)] && [(id)l fadesForTest]);
+  d[@"truncates"] = @(l.lineBreakMode == NSLineBreakByTruncatingTail);
+  auto rgba = ^NSString*(NSColor* c) {
+    NSColor* q = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return q ? [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.2f", q.redComponent * 255, q.greenComponent * 255, q.blueComponent * 255,
+                                          q.alphaComponent]
+             : @"none";
+  };
+  d[@"fills"] = [NSString stringWithFormat:@"light sel=%@ hov=%@ dark sel=%@ hov=%@", rgba(SidebarRowFill(NO, YES, NO)),
+                                           rgba(SidebarRowFill(NO, NO, YES)), rgba(SidebarRowFill(YES, YES, NO)),
+                                           rgba(SidebarRowFill(YES, NO, YES))];
   d[@"close"] = close && !close.hidden ? top(close, [close hoverSquareForTest]) : @"hidden";
   d[@"cross"] = close ? [close crossLookForTest] : @"";
   if (row + 1 < _outline.numberOfRows) d[@"pitch"] = @(NSMinY([_outline rectOfRow:row + 1]) - NSMinY([_outline rectOfRow:row]));

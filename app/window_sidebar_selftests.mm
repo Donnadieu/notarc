@@ -778,7 +778,7 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
 // icons), centred on the pill; the title 14 pt regular from x 45 (rendered and diffed against Arc's pixels: 14 regular
 // differs by 1,081, 13 semibold by 74,570); under the pointer a cross (10 pt) whose 22 x 22 hover square is centred at
 // x 201.5 on the pill's middle.
-// Fields: pitch, pill, favicon, title, close, cross.
+// Fields: pitch, pill, favicon, title, close, cross, fade (the long-title ending), fills.
 static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
   CGFloat start = w.sidebarWidth;
   [w setSidebarWidth:228];
@@ -787,6 +787,12 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
   [w openInNewTab:@"about:blank" background:YES];
   [w openInNewTab:@"about:blank" background:YES];
   After(0.5, ^{
+    ArcItem* longItem = sp.unpinned.children.count > before ? sp.unpinned.children.lastObject : nil;
+    longItem.title = @"A long page title that runs well past the end of the row";  // as a user rename
+    longItem.renamed = YES;
+    [w reloadSidebarItemForTest:longItem];
+  });
+  After(1.0, ^{
     ArcItem* item = sp.unpinned.children.count > before ? sp.unpinned.children.firstObject : nil;
     NSDictionary* A = item ? [w tabRowStateForTest:item hovered:YES closeHovered:YES] : @{};
     [w tabRowStateForTest:item hovered:NO closeHovered:NO];
@@ -803,9 +809,28 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
     BOOL close = cl.count == 4 && fabs([cl[0] doubleValue] + [cl[2] doubleValue] / 2 - 201.5) <= 0.5 && [cl[2] doubleValue] == 22 &&
                  [cl[3] doubleValue] == 22 && fabs([cl[1] doubleValue] + 11 - pillMid) <= 0.5;
     BOOL cross = [A[@"cross"] isEqual:@"13 bold 0.57"];
-    std::printf("SELFTEST-TABROW pitch=%d pill=%d favicon=%d title=%d close=%d cross=%d\n", pitch, pillOK, favicon, title, close,
-                cross);
-    if (!(pitch && pillOK && favicon && title && close && cross))
+    // A long title ends in "..." inside the pill (Arc 1.177's sidebar-whole-* "Keepi...", and Omar's Arc 1.169
+    // screenshot), and with the cross shown never runs under its square.
+    ArcItem* longItem = nil;
+    for (ArcItem* t in sp.unpinned.children)
+      if (t.renamed && [t.title hasPrefix:@"A long page title"]) longItem = t;
+    NSDictionary* L = longItem ? [w tabRowStateForTest:longItem hovered:NO closeHovered:NO] : @{};
+    NSDictionary* LH = longItem ? [w tabRowStateForTest:longItem hovered:YES closeHovered:NO] : @{};
+    [w tabRowStateForTest:longItem hovered:NO closeHovered:NO];
+    NSArray* lc = [LH[@"close"] componentsSeparatedByString:@","];
+    BOOL fade = ![L[@"fades"] boolValue] && [L[@"truncates"] boolValue] && [L[@"titleEnd"] doubleValue] <= 220 &&
+                lc.count == 4 && [LH[@"titleEnd"] doubleValue] <= [lc[0] doubleValue] + 0.5;
+    // Arc 1.177's pills (shots/arc/3/tab-row-hover-*): light selected white ~75%, hovered black ~5%; dark (Arc's colour
+    // assets) 20% / 12% of Arc's near-white.
+    BOOL fills = [A[@"fills"] isEqual:@"light sel=255,255,255,0.75 hov=0,0,0,0.05 dark sel=250,251,255,0.20 hov=250,251,255,0.12"];
+    std::printf("SELFTEST-TABROW pitch=%d pill=%d favicon=%d title=%d close=%d cross=%d fade=%d fills=%d\n", pitch, pillOK,
+                favicon, title, close, cross, fade, fills);
+    if (!fade || !fills)
+      std::printf("SELFTEST-TABROW-DEBUG fills=%s long=%s/%s/%s hovered=%s/%s close=%s\n", [A[@"fills"] UTF8String],
+                  [[L[@"fades"] description] UTF8String], [[L[@"truncates"] description] UTF8String],
+                  [[L[@"titleEnd"] description] UTF8String], [[LH[@"fades"] description] UTF8String],
+                  [[LH[@"titleEnd"] description] UTF8String], [LH[@"close"] description].UTF8String);
+    if (!(pitch && pillOK && favicon && title && close && cross && fade && fills))
       std::printf("SELFTEST-TABROW-DEBUG %s\n", [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
     std::fflush(stdout);
     while (sp.unpinned.children.count > before) [w closeSidebarTab:sp.unpinned.children.firstObject];
