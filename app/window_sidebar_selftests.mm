@@ -11,6 +11,18 @@ static void After(double seconds, dispatch_block_t block) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
 
+// `overlay` is a child of the main window and in front of the shown tab's page window (Chrome-style pages are child
+// windows too, attached again on every tab switch). With plain pages, being a child is enough.
+static BOOL AbovePage(MainWindowController* w, NSWindow* overlay) {
+  NSArray* kids = w.window.childWindows;
+  NSUInteger at = [kids indexOfObject:overlay];
+  if (!overlay || overlay.parentWindow != w.window || at == NSNotFound || !overlay.isVisible) return NO;
+  NSWindow* page = w.chromePageOfShownForTest.pageWindow;
+  if (!page) return YES;
+  NSUInteger p = [kids indexOfObject:page];
+  return p == NSNotFound || p < at;
+}
+
 // SELFTEST-STATUSBUBBLE: pointing at a link shows its address in a small capsule at the page card's bottom-left, as
 // in Arc (Chromium's status bubble), above the page in both page modes, and it goes when the pointer leaves the link.
 // Fields: shown (a link's address shows), text (https:// kept, as Chromium shows it), plainHttp ("http://" and a lone
@@ -34,9 +46,7 @@ static void RunStatusBubbleCheck(MainWindowController* w, void (^done)(void)) {
                         NSMinY(f) - NSMinY(card) <= 12 && NSMaxX(f) < NSMaxX(card) && f.size.height >= 16 && f.size.height <= 30;
       NSArray* kids = w.window.childWindows;
       NSUInteger at = [kids indexOfObject:bubble.window];
-      BOOL above = shown && bubble.window.parentWindow == w.window && at != NSNotFound;
-      for (NSUInteger i = 0; above && i < kids.count; ++i)
-        if (i > at && [NSStringFromClass([kids[i] class]) rangeOfString:@"Cef"].location != NSNotFound) above = NO;
+      BOOL above = shown && AbovePage(w, bubble.window);
       NSString* firstText = bubble.text ?: @"-";
       [w browser:bid statusText:@"http://plain.example/"];
       BOOL plainHttp = [bubble.text isEqualToString:@"plain.example"] &&
@@ -150,9 +160,7 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
   After(0.6, ^{
     NSArray* kids = w.window.childWindows;
     NSUInteger at = [kids indexOfObject:tw];
-    BOOL abovePage = tw && tw != w.window && tw.parentWindow == w.window && at != NSNotFound && tw.isVisible;
-    for (NSUInteger i = 0; abovePage && i < kids.count; ++i)
-      if (i > at && [NSStringFromClass([kids[i] class]) rangeOfString:@"Cef"].location != NSNotFound) abovePage = NO;
+    BOOL abovePage = tw && tw != w.window && AbovePage(w, tw);
     NSRect card = [w.window convertRectToScreen:[w pageCardFrame]];
     NSView* capsule = undo.superview;  // the capsule holds the buttons
     NSRect cap = capsule.window ? [capsule.window convertRectToScreen:[capsule convertRect:capsule.bounds toView:nil]] : NSZeroRect;
@@ -171,6 +179,11 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
     [w showToast:@"Copied URL" buttons:@[] target:nil duration:1.0];
     After(1.8, ^{
       BOOL autoHide = w.toastText == nil && !([w toastButtonTitled:@"Undo"].window.isVisible);
+      [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:3];
+      BrowserClient::SetTestResponse("https://toast-switch.example/", "<html><title>Switch</title><body>s</body></html>");
+      [w openInNewTab:@"https://toast-switch.example/"];
+      After(1.5, ^{
+      BOOL afterSwitch = AbovePage(w, [w toastButtonTitled:@"Undo"].window);
       SetReduceMotionForTest(1);
       [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:1.0];
       NSWindow* tw2 = [w toastButtonTitled:@"Undo"].window;
@@ -178,12 +191,14 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
       SetReduceMotionForTest(-1);
       w.window.appearance = nil;
       [w hideToast];
-      std::printf("SELFTEST-TOASTLOOK chromePages=%d abovePage=%d place=%d dark=%d fadeIn=%d button=%d autoHide=%d "
-                  "noFadeReduced=%d\n", ChromePagesEnabled(), abovePage, place, dark, fadeIn, button, autoHide,
-                  noFadeReduced);
+      BrowserClient::SetTestResponse("https://toast-switch.example/", "");
+      std::printf("SELFTEST-TOASTLOOK chromePages=%d abovePage=%d afterSwitch=%d place=%d dark=%d fadeIn=%d button=%d "
+                  "autoHide=%d noFadeReduced=%d\n", ChromePagesEnabled(), abovePage, afterSwitch, place, dark, fadeIn,
+                  button, autoHide, noFadeReduced);
       if (!(abovePage && place && fadeIn && autoHide)) std::printf("SELFTEST-TOASTLOOK-DEBUG %s\n", debug.UTF8String);
       std::fflush(stdout);
       done();
+      });
     });
   });
 }
