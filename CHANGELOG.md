@@ -7,6 +7,14 @@ or later. From 0.5.0 on, NotArc updates itself.
 - The sidebar's + menu is Arc's: New Space, New Folder | New Easel, New Note | New Split, New Tab, with Arc's keys, in
   Arc's panel with a tail at the + (which turns into an x), New Tab selected as it opens, arrows and Return to choose.
   Option still turns New Folder into New Live Folder. New Boost, New Profile and Split View Below stay in the menu bar.
+- Check PEEKLINKS: Arc's Peek rules in one place (a Favorite or Pinned tab leaving its site peeks, the same site and
+  Today tabs don't, Shift-click peeks from any tab, each setting turns its rule off).
+- Spaces as in Arc: Rename Space edits the name in place in the sidebar title (Return keeps it, Escape puts it back);
+  Delete Space asks in Arc's words ("Delete your Work Space?" / "This will archive all the tabs and folders inside
+  it."); Space icons in the switcher drag sideways to reorder the Spaces. Checks: SPACEEDIT, SPACEREORDER.
+- Arc's last drags: a sidebar tab dropped outside every window opens it in a new window (same size, cascaded), as
+  Move to New Window does; split panes sit 10 pt apart (was 6), the gap being the divider, as in Arc. Checks: TABOUT,
+  SPLITGAP, and FILEONPAGE (a Finder file over the page goes to the page itself, which opens it in the tab).
 - Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), in
   its own CI job (Arc parity), so it stays under its 120 s stop and parts 1-4 keep their 3-core CI Macs to themselves; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
 - New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is

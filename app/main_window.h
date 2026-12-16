@@ -806,8 +806,14 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)sidebarDragLookForTest;
 - (NSDictionary*)pageDropPreviewFactsForTest;  // arc-parity 6: the card and drop pane while a tab is held over the page
 - (NSView*)pageDropViewForTest;
+// A sidebar tab dropped outside every window (arc-parity 6): its new window, or nil when it wasn't outside.
+- (MainWindowController*)tabDragEndedOutside:(ArcItem*)item atScreenPoint:(NSPoint)p;
 - (void)pageDragLeftForTest;
 - (NSView*)pageDropPaneForTest;  // arc-parity 6: "tile WxH" over Favorites, "row WxH" over the list, "" otherwise
+- (BOOL)spaceTitleEditingForTest;      // arc-parity 4: the Space title is being renamed in place
+- (NSTextView*)spaceTitleEditorForTest;
+- (ArcAlert*)deleteSpaceAlert:(ArcSpace*)space;  // Arc's delete-Space confirmation
+- (void)moveSpaceFromIndex:(NSUInteger)from toIndex:(NSUInteger)to;
 - (NSView*)spaceIconsViewForTest;                      // arc-parity 6: the Space icons (a drag destination)
 - (NSPoint)spaceIconPointForTest:(NSUInteger)index;    // window point at a Space icon's center
 - (NSString*)spaceIconDragTipForTest;                  // the name tip shown while a drag hovers an icon
