@@ -57,6 +57,7 @@
 #include "include/cef_version.h"
 #import "app/parity_selftests.h"
 #include "app/app_strings.h"
+#import "app/tabs_parity_selftests.h"
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
@@ -1446,7 +1447,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     NSString* want = [NSString stringWithFormat:@"card=1 emoji=1 name=1 profiles=%lu swatches=9",
                                                 (unsigned long)w.profileDirectories.count + 2];
     [w fillNewSpaceCard:@"SelfTest Card Space" emoji:@"\U0001F9EA" swatch:3];
-    [[w newSpaceCardForTest] dismissWithResponse:NSAlertFirstButtonReturn];
+    [w finishNewSpaceForTest:YES];
     ArcSpace* made = w.currentSpace;
     BOOL created = made != before && w.spaces.count == count + 1 && [made.title isEqual:@"SelfTest Card Space"] &&
                    [made.iconEmoji isEqual:@"\U0001F9EA"] && [made.themeColors.firstObject isEqual:@"#F25E6B"] &&
@@ -1454,8 +1455,8 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     [w deleteSpace:made];
     [w switchToSpace:before];
     [w newSpace:nil];
-    [[w newSpaceCardForTest] dismissWithResponse:NSAlertSecondButtonReturn];
-    BOOL cancelled = w.spaces.count == count && w.currentSpace == before && [w newSpaceCardForTest] == nil;
+    [w finishNewSpaceForTest:NO];
+    BOOL cancelled = w.spaces.count == count && w.currentSpace == before && ![[w newSpacePanelFactsForTest][@"shown"] boolValue];
     std::printf("SELFTEST-NEWSPACE card=%d created=%d cancelled=%d\n", [look isEqual:want], created, cancelled);
     if (![look isEqual:want]) std::printf("SELFTEST-NEWSPACE-DEBUG %s\n", look.UTF8String);
   }
@@ -4306,6 +4307,13 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     });
     return;
   }
+  // Arc parity checks for Spaces, tabs, dragging, Little Arc and Peek (app/tabs_parity_selftests.mm), one at a time.
+  if (RunTabsParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
+        std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
+        std::fflush(stdout);
+        [self.window closeAllBrowsers];
+      }))
+    return;
   // Arc parity checks (app/parity_selftests.mm), one at a time: NOTARC_SELFTEST_ONLY=historypage, ...
   if (RunParitySelfTest(self.window, NSProcessInfo.processInfo.environment[@"NOTARC_SELFTEST_ONLY"], ^{
         std::printf("SELFTEST-REALPROFILE %s\n", TestIsolationReport().UTF8String);
@@ -5655,9 +5663,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                          @"tab=14-medium space=13-semibold address=13-regular command=18";
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
-        NSString* drag = w.dragLookForTest;  // V21: gap opens, lifted pill, folder lights up, page drop splits
-        std::printf("SELFTEST-DRAGLOOK arcStyle=%d\n", [drag isEqual:@"gap=1 lifted=1 folderHighlight=1 pageSplit=1"]);
-        if (![drag isEqual:@"gap=1 lifted=1 folderHighlight=1 pageSplit=1"])
+        NSString* drag = w.dragLookForTest;  // V21: Arc's drop line, lifted pill, folder lights up, page drop splits
+        std::printf("SELFTEST-DRAGLOOK arcStyle=%d\n", [drag isEqual:@"dropLine=1 lifted=1 folderHighlight=1 pageSplit=1"]);
+        if (![drag isEqual:@"dropLine=1 lifted=1 folderHighlight=1 pageSplit=1"])
           std::printf("SELFTEST-DRAGLOOK-DEBUG %s | %s\n", drag.UTF8String, w.dragLookDebugForTest.UTF8String);
         if (!grew || !shrank) std::printf("SELFTEST-ROWMOTION-DEBUG open=%s close=%s\n", openMotion.UTF8String, closeMotion.UTF8String);
       }

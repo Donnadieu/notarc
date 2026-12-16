@@ -119,6 +119,38 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
 - (void)step;
 @end
 
+// A sidebar tab "held" at a window point, for shots of drag previews (no real mouse).
+@interface VisualDragInfo : NSObject <NSDraggingInfo>
+@property(nonatomic, strong) NSPasteboard* pasteboard;
+@property(nonatomic, weak) NSWindow* window;
+@property(nonatomic) NSPoint loc;
+@end
+@implementation VisualDragInfo
+@synthesize animatesToDestination, numberOfValidItemsForDrop, draggingFormation, springLoadingHighlight;
+- (NSWindow*)draggingDestinationWindow { return self.window; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationMove; }
+- (NSPoint)draggingLocation { return self.loc; }
+- (NSPoint)draggedImageLocation { return self.loc; }
+- (NSImage*)draggedImage { return nil; }
+- (NSPasteboard*)draggingPasteboard { return self.pasteboard; }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 0; }
+- (void)slideDraggedImageTo:(NSPoint)p {}
+- (NSArray<NSString*>*)namesOfPromisedFilesDroppedAtDestination:(NSURL*)u { return @[]; }
+- (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)o forView:(NSView*)v classes:(NSArray*)c
+                            searchOptions:(NSDictionary*)s usingBlock:(void (^)(NSDraggingItem*, NSInteger, BOOL*))b {}
+- (void)resetSpringLoading {}
+@end
+static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
+  VisualDragInfo* d = [VisualDragInfo new];
+  d.pasteboard = [NSPasteboard pasteboardWithName:@"io.github.donnadieu.notarc.visual.drag"];
+  [d.pasteboard clearContents];
+  [d.pasteboard setString:item.itemID forType:@"io.github.donnadieu.notarc.sidebar-item"];
+  d.window = win;
+  d.loc = loc;
+  return d;
+}
+
 @implementation VisualPlan
 - (void)after:(double)sec {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -208,6 +240,24 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
       if (c.shownItem) [c setItem:c.shownItem loadingForTest:![arg isEqual:@"0"]];
     } else if ([cmd isEqual:@"inactive"]) {
       [c sidebarDimmedForTest:![arg isEqual:@"0"]];
+    } else if ([cmd isEqual:@"drop-line"]) {  // drop-line <Today index>: Arc's drop line, as mid-drag
+      [c showSidebarDropLineForTest:c.currentSpace.unpinned index:arg.integerValue];
+    } else if ([cmd isEqual:@"drop-pinned"]) {  // drop-pinned <Pinned index>: the drop line in Pinned
+      [c showSidebarDropLineForTest:c.currentSpace.pinned index:arg.integerValue];
+    } else if ([cmd isEqual:@"drop-into-folder"]) {  // drop-into-folder <name>: a folder holding Today's first tab, open,
+      ArcItem* f = [c createFolderNamed:arg.length ? arg : @"Folder"];  // with the line on its lower half (first child)
+      ArcItem* t = c.currentSpace.unpinned.children.firstObject;
+      if (t) [c moveItem:t toParent:f index:0];
+      if (![c folderExpanded:f]) [c toggleFolder:f];
+      [c showSidebarDropLineForTest:f index:0];
+    } else if ([cmd isEqual:@"new-space"]) {  // Arc's "Create a Space" panel in the sidebar
+      [c newSpace:nil];
+    } else if ([cmd isEqual:@"new-space-name"]) {
+      [c typeNewSpaceNameForTest:arg];
+    } else if ([cmd isEqual:@"new-space-end"]) {
+      [c finishNewSpaceForTest:NO];
+    } else if ([cmd isEqual:@"drop-line-end"]) {
+      [c endSidebarDropForTest];
     } else if ([cmd isEqual:@"hover-today"]) {
       SEL s = NSSelectorFromString(@"setSidebarHoverRow:");
       NSOutlineView* ov = [c valueForKey:@"_outline"];
@@ -338,6 +388,9 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
     } else if ([cmd isEqual:@"hover"]) {
       ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
       [c hoverSidebarItem:t];
+    } else if ([cmd isEqual:@"rename"]) {  // rename <tab>: its name edited in place, as after a double-click on it
+      ArcItem* t = FindTab(c.currentSpace, arg);
+      if (t) [c clickSidebarItemForTest:t atCellPoint:NSMakePoint(80, 20) clicks:2];
     } else if ([cmd isEqual:@"pill-hover"]) {  // show the address pill's hover row (V69)
       [c setPillHoveredForTest:arg.length == 0 || arg.boolValue];
     } else if ([cmd isEqual:@"fake-extension"] && args.count >= 2) {  // fake-extension <name> <#hex>: a lettered icon
@@ -444,6 +497,31 @@ static ArcItem* FindTab(ArcSpace* space, NSString* text) {
       [c pressMiniPlayerControl:arg];
     } else if ([cmd isEqual:@"shot"]) {
       ShootWindow(c, [self.outDir stringByAppendingPathComponent:[arg stringByAppendingString:@".png"]]);
+    } else if ([cmd isEqual:@"split-preview"]) {  // split-preview: Today's first tab held over the page's right half
+      ArcItem* t = nil;
+      for (ArcItem* it in c.currentSpace.unpinned.children)
+        if (!t && it != [c shownItem] && !it.isFolder && !it.isSplit && it.url.length) t = it;
+      NSView<NSDraggingDestination>* card = (NSView<NSDraggingDestination>*)[c pageDropViewForTest];
+      NSRect full = [card convertRect:card.bounds toView:nil];
+      if (t) [card draggingEntered:VisualDragOf(t, c.window, NSMakePoint(NSMaxX(full) - 80, NSMidY(full)))];
+    } else if ([cmd isEqual:@"split-preview-end"]) {
+      [c pageDragLeftForTest];
+    } else if ([cmd isEqual:@"fav-into"]) {  // fav-into: Today's first tab held over the Favorites grid's right end
+      ArcItem* t = c.currentSpace.unpinned.children.firstObject;
+      NSView<NSDraggingDestination>* grid = (NSView<NSDraggingDestination>*)[c favoritesGridView];
+      if (t) [grid draggingEntered:VisualDragOf(t, c.window, [grid convertPoint:NSMakePoint(NSWidth(grid.bounds) - 10, 20) toView:nil])];
+    } else if ([cmd isEqual:@"fav-into-end"]) {
+      [(NSView<NSDraggingDestination>*)[c favoritesGridView] draggingExited:nil];
+    } else if ([cmd isEqual:@"lifted-stack"]) {  // lifted-stack <name>: the first two Today rows' drag image (Arc's stack)
+      NSOutlineView* ov = [c valueForKey:@"_outline"];
+      ArcItem* first = c.currentSpace.unpinned.children.firstObject;
+      NSImage* img = first ? [c liftedDragImageForTestRow:[ov rowForItem:first] badge:2] : nil;
+      CGImageRef cg = [img CGImageForProposedRect:NULL context:nil hints:nil];
+      NSData* png = cg ? [[[NSBitmapImageRep alloc] initWithCGImage:cg] representationUsingType:NSBitmapImageFileTypePNG
+                                                                                        properties:@{}]
+                       : nil;
+      NSString* path = [self.outDir stringByAppendingPathComponent:[arg stringByAppendingString:@".png"]];
+      std::printf("VISUAL lifted-stack %s %s\n", arg.UTF8String, [png writeToFile:path atomically:YES] ? "ok" : "failed");
     } else if ([cmd isEqual:@"sidebar"]) {
       NSString* p = [self.outDir stringByAppendingPathComponent:[arg stringByAppendingString:@".png"]];
       std::printf("VISUAL sidebar %s %s\n", arg.UTF8String, [c writeSidebarSnapshot:p] ? "ok" : "failed");

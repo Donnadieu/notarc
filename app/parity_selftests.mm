@@ -16,6 +16,7 @@
 #import "app/welcome.h"
 #import "app/note_editor.h"
 #import "app/parity_menus_selftests.h"
+#import "app/tabs_parity_selftests.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -1042,7 +1043,7 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
-      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); });
+      RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, ^{ RunTabsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); }); });
     });
     return YES;
   }

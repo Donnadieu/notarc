@@ -43,6 +43,8 @@ set(APP_SRCS
   app/space_manager.h
   app/space_manager.mm
   app/tab_cycle.mm
+  app/tabs_parity_selftests.h
+  app/tabs_parity_selftests.mm
   app/library_panel.h
   app/library_panel.mm
   app/tab_thumbnails.h

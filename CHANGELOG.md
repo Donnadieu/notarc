@@ -25,6 +25,23 @@ or later. From 0.5.0 on, NotArc updates itself.
 - View > Exit (Esc), as in Arc: Esc closes a Peek, takes a page out of its own full screen, or leaves focus mode.
   With none of them, or while typing in a field, Esc goes to the page as before. The Services menu is back in the
   NotArc menu (it was dropped while empty at launch). 121 of Arc's 123 menu commands. New check: EXITCMD.
+- Arc's Favorites and split drags: a tab held over Favorites turns into a lifted tile the size of its spot (and a
+  Favorite held over the list turns back into a row); two Favorites are 102 x 47 with Arc's 8 pt gap (was 9). A tab
+  held over the page now shrinks the page to its half and shows Arc's drop pane with a black card holding the tab's
+  icon and title, instead of a tinted overlay. New checks: FAVINTO, SPLITPREVIEW.
+- More of Arc's dragging: a link dragged from a page onto the sidebar opens as a tab at the drop line, named from the
+  link (a Finder file adds nothing there); several selected rows lift as a stack with a red count badge and land
+  together, in order; a tab held over another Space's icon shows "Name ⌃N", springs the sidebar to that Space after
+  half a second and drops at the line there (dropped on the icon, it goes to the top of that Space's Today). Space icon
+  tips now read "Name ⌃N". New checks: DRAGLINK, MULTIDRAG, SPACEDROP, SPACEKEYS (Ctrl+1-9, Cmd+Opt+arrows).
+- New Space works as in Arc: the sidebar itself becomes "Create a Space" (name with an icon well, Profile, Choose a
+  Theme, then Create Space, dimmed until there's a name, and Cancel); it was a sheet over the window. Return creates,
+  Esc cancels. New check: NEWSPACEFLOW.
+- Auto-archive reads as Arc's: Settings > General "Archive tabs after" with 12 hours (default), 24 hours, 7 days or 30
+  days. A 6-hour or Never setting saved before stays as it was. New check: AUTOARCHIVE.
+- Dragging tabs in the sidebar matches Arc: a folder row never lights up; on its upper half the tab lands before the
+  folder, on its lower half it goes in as the first child, with the drop line at that spot. A tab dragged from Today
+  into Pinned is pinned as with Cmd+D (its address becomes the pinned one). New checks: DRAGPIN, DRAGFOLDER.
 - History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
   history") beside NotArc's mark instead of Chromium's logo, and Arc's own addresses work: arc://history (and any
   arc:// page) opens Chromium's page underneath. Delete browsing data opens in a NotArc tab; it opened a bare Chromium
@@ -67,6 +84,21 @@ or later. From 0.5.0 on, NotArc updates itself.
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
   of the page again. With Chrome-style pages, the next tab's page covered its right side. New check: FLOATABOVE.
+- Pinned tabs, as in Arc: a pinned tab that left its pinned page shows a slash between its icon and its name, and a
+  click on its icon (“Back to Pinned URL”) takes it back. The row's close button says what it does (“Archive this tab”
+  on Today, “Close and Keep Pinned” on Pinned) and Clear says “Clear Today tabs”. New checks: PINNEDAWAY, ROWTIPS.
+- Double-click a tab to rename it in its row, as in Arc; the row menu's Rename does the same (no more dialog).
+  New check: TABRENAME.
+- The command bar has Arc's Close All Folders and Reveal All Folders, for every folder in the Space, nested ones too,
+  plus Arc's Duplicate current tab and Rename current item (Arc's other words find them too: "copy current tab",
+  "show all folders"). New checks: FOLDERSALL, CMDTABACTIONS.
+- Tabs > Reveal Tab in Sidebar opens every folder around the tab, nested ones too, as in Arc. New check: REVEALTAB.
+- Dragging a tab in the sidebar looks like Arc: no gap opens and no row moves; a thin line with a small ring marks
+  where it will land (lavender in light mode, near white in dark), indented inside folders. New check: DRAGLINE.
+- Hovering the Today divider shows Arc's “Tidy” button (tooltip “Organize Today Tabs”) left of Clear while Tidy Tabs
+  is on. New check: TODAYTIDY.
+- Closing the bottom tab selects the one above it, as in Arc (it jumped to the top). New check: TABBASICS (new tab,
+  close, pin, duplicate, archive others / above / below, next / previous, Cmd+1-9).
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

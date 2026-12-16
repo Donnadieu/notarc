@@ -83,10 +83,12 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)spaceSwitchMotion;  // V55 tests: "push=1 spring=1 crossfade=1"
 - (NSString*)lastSidebarMotion;  // V66 tests: "slide=1 card=1" or "none"
 - (NSString*)dragLookDebugForTest;
-- (NSString*)dragLookForTest;   // V21 tests: "gap=1 lifted=1 folderHighlight=1 pageSplit=1"
+- (NSString*)dragLookForTest;   // V21 tests: "dropLine=1 lifted=1 folderHighlight=1 pageSplit=1"
 - (NSString*)sidebarRowMotion;   // V65 tests: "grow=N slideUp=N ghosts=N library=0|1"
-- (ArcAlert*)newSpaceCardForTest;
 - (void)fillNewSpaceCard:(NSString*)name emoji:(NSString*)emoji swatch:(NSUInteger)swatch;
+- (NSDictionary*)newSpacePanelFactsForTest;            // arc-parity 4: what the New Space panel shows
+- (void)typeNewSpaceNameForTest:(NSString*)name;       // as typing in its name field
+- (void)finishNewSpaceForTest:(BOOL)create;            // Create Space / Cancel
 - (void)closeThemePicker;
 - (float)themeGrainOpacity;
 - (BOOL)swipeSpacesBy:(NSInteger)step;
@@ -786,6 +788,32 @@ NSPasteboard* SelfTestPasteboard(void);
 // the tab comes back at the same place in the sidebar and leaves the Archive.
 @property(nonatomic, readonly) NSUndoManager* sidebarUndoManager;
 - (IBAction)undoCloseTab:(id)sender;  // works even while a web page has focus (its own Cmd+Z edits text)
+// Arc parity, sections 4-6, 11, 12 (app/tabs_parity_selftests.mm).
+- (NSDictionary*)sidebarRowFactsForItem:(ArcItem*)item;  // tests: slash, iconTip, closeTip, clearTip, title, rects
+- (void)clickSidebarItemForTest:(ArcItem*)item atCellPoint:(NSPoint)point clicks:(NSInteger)clicks;
+- (ArcItem*)sidebarEditingItemForTest;                  // the row whose name is being edited, or nil
+- (void)finishSidebarEditForTest:(NSString*)text;       // nil = cancel
+- (void)setTodayHeaderHoveredForTest:(BOOL)hovered;
+- (NSString*)revealDebugForTest;  // the outline's selected row and the shown tab's row
+- (NSDictionary*)todayHeaderFactsForTest;
+// Arc's drop line while a tab is dragged in the list (arc-parity 6): validate a drop of the drag's item at
+// parent/index as AppKit would, read the feedback shown (line, ring, rgb, dark, gapStyle, targetRowLit), end it.
+- (NSDragOperation)validateSidebarDropForTest:(id<NSDraggingInfo>)info parent:(ArcItem*)parent index:(NSInteger)index;
+- (NSDictionary*)sidebarDropFactsForTest;
+- (void)endSidebarDropForTest;
+- (void)updateFavoritesGrid;
+- (NSView*)favoritesGridView;
+- (NSString*)sidebarDragLookForTest;
+- (NSDictionary*)pageDropPreviewFactsForTest;  // arc-parity 6: the card and drop pane while a tab is held over the page
+- (NSView*)pageDropViewForTest;
+- (void)pageDragLeftForTest;
+- (NSView*)pageDropPaneForTest;  // arc-parity 6: "tile WxH" over Favorites, "row WxH" over the list, "" otherwise
+- (NSView*)spaceIconsViewForTest;                      // arc-parity 6: the Space icons (a drag destination)
+- (NSPoint)spaceIconPointForTest:(NSUInteger)index;    // window point at a Space icon's center
+- (NSString*)spaceIconDragTipForTest;                  // the name tip shown while a drag hovers an icon
+- (NSImage*)liftedDragImageForTestRow:(NSInteger)row badge:(NSUInteger)count;  // tests: the lifted row
+- (NSPoint)sidebarWindowPointForItem:(ArcItem*)item fraction:(CGFloat)f;  // tests: f of the row down from its top
+- (void)showSidebarDropLineForTest:(ArcItem*)parent index:(NSInteger)index;  // visual shots              // tidy* and clear* of the Today divider
 @end
 
 NSString* ResolveCommandBarInput(NSString* input);  // URL as-is (https added) or a search URL

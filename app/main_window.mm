@@ -658,10 +658,98 @@ static NSImage* SpaceDotImage(CGFloat diameter) {
   cache[@(diameter)] = dot;
   return dot;
 }
+// Arc (arc-parity 6, shots/arc/6/tab-onto-space-icon-*): a tab dragged over a Space's icon shows that Space's name
+// and key ("Work ⌃2"); after a short hover the sidebar springs to that Space and the tab can be dropped at the line
+// there. Dropped on the icon itself, it goes to the top of that Space's Today.
+@protocol SpaceDotsDropOwner
+- (BOOL)canDropOnSpaceIcon:(id<NSDraggingInfo>)info;
+- (void)springLoadSpaceAtIndex:(NSUInteger)index;
+- (BOOL)dropDraggedItems:(id<NSDraggingInfo>)info onSpaceAtIndex:(NSUInteger)index;
+- (NSUInteger)currentSpaceIndex;
+@end
+static const NSTimeInterval kSpaceSpringDelay = 0.5;
+
 @interface SpaceDotsView : NSView
+@property(nonatomic, weak) id<SpaceDotsDropOwner> owner;
+@property(nonatomic, strong) NSTextField* dragTip;  // the hovered Space's name and key, during a drag (not a subview)
+@property(nonatomic) NSInteger hoverIndex;          // -1: none
 - (void)layoutDots;
+- (NSInteger)dotIndexAt:(NSPoint)windowPoint;
 @end
 @implementation SpaceDotsView
+- (instancetype)initWithFrame:(NSRect)f {
+  if ((self = [super initWithFrame:f])) {
+    _hoverIndex = -1;
+    [self registerForDraggedTypes:@[ @"io.github.donnadieu.notarc.sidebar-item" ]];
+  }
+  return self;
+}
+- (NSInteger)dotIndexAt:(NSPoint)windowPoint {
+  NSPoint p = [self convertPoint:windowPoint fromView:nil];
+  for (NSButton* b in self.subviews)
+    if (NSPointInRect(p, NSInsetRect(b.frame, -2, -4))) return b.tag;
+  return -1;
+}
+- (void)showDragTipFor:(NSInteger)index {
+  NSButton* dot = nil;
+  for (NSButton* b in self.subviews)
+    if (b.tag == index) dot = b;
+  if (!dot || !self.superview) {
+    [self hideDragTip];
+    return;
+  }
+  if (!self.dragTip) {
+    NSTextField* t = [NSTextField labelWithString:@""];
+    t.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    t.alignment = NSTextAlignmentCenter;
+    t.textColor = NSColor.whiteColor;
+    t.wantsLayer = YES;
+    t.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:0.92].CGColor;
+    t.layer.cornerRadius = 6;
+    self.dragTip = t;
+  }
+  self.dragTip.stringValue = dot.toolTip ?: @"";
+  NSSize s = self.dragTip.intrinsicContentSize;
+  NSRect d = [self.superview convertRect:dot.frame fromView:self];
+  CGFloat w = s.width + 14;
+  self.dragTip.frame = NSMakeRect(round(NSMidX(d) - w / 2), NSMaxY(d) + 4, w, s.height + 6);
+  if (self.dragTip.superview != self.superview) [self.superview addSubview:self.dragTip positioned:NSWindowAbove relativeTo:nil];
+}
+- (void)hideDragTip { [self.dragTip removeFromSuperview]; }
+- (void)springFired:(NSNumber*)index {
+  if (index.integerValue != self.hoverIndex) return;
+  [self.owner springLoadSpaceAtIndex:(NSUInteger)index.integerValue];
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return [self draggingUpdated:info]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info {
+  if (![self.owner canDropOnSpaceIcon:info]) return NSDragOperationNone;
+  NSInteger i = [self dotIndexAt:info.draggingLocation];
+  if (i != self.hoverIndex) {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(springFired:) object:@(self.hoverIndex)];
+    self.hoverIndex = i;
+    if (i >= 0 && (NSUInteger)i != [self.owner currentSpaceIndex])
+      [self performSelector:@selector(springFired:) withObject:@(i) afterDelay:kSpaceSpringDelay
+                    inModes:@[ NSRunLoopCommonModes, NSEventTrackingRunLoopMode ]];
+  }
+  if (i < 0) {
+    [self hideDragTip];
+    return NSDragOperationNone;
+  }
+  [self showDragTipFor:i];
+  return NSDragOperationMove;
+}
+- (void)endHover {
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(springFired:) object:@(self.hoverIndex)];
+  self.hoverIndex = -1;
+  [self hideDragTip];
+}
+- (void)draggingExited:(id<NSDraggingInfo>)info { [self endHover]; }
+- (void)draggingEnded:(id<NSDraggingInfo>)info { [self endHover]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+  NSInteger i = [self dotIndexAt:info.draggingLocation];
+  [self endHover];
+  return i >= 0 && [self.owner dropDraggedItems:info onSpaceAtIndex:(NSUInteger)i];
+}
 - (void)setFrameSize:(NSSize)s {
   [super setFrameSize:s];
   [self layoutDots];
@@ -982,6 +1070,7 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @property(nonatomic) BOOL pressed;
 @property(nonatomic) BOOL separatorAbove;  // Arc's hairline between Pinned and Today
 @property(nonatomic) BOOL newTabRow;       // Today header: hairline, then a "+ New Tab" pill at the bottom
+@property(nonatomic) BOOL dropTarget;      // a tab dragged in the list will land inside this folder
 @end
 @implementation SidebarRowView
 - (void)setHovered:(BOOL)hovered {
@@ -1026,7 +1115,7 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   if (self.selected && self.multi)
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.10] : [NSColor colorWithWhite:0 alpha:0.10];
   if (self.selected) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.20] : [NSColor colorWithWhite:1 alpha:0.85];
-  if (self.targetForDropOperation)  // V21: a folder under a dragged tab lights up (SidebarItemHoveredBackground)
+  if (self.targetForDropOperation || self.dropTarget)  // V21: a folder under a dragged tab lights up
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.15] : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.10];
   if (self.hovered) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.12] : [NSColor colorWithWhite:1 alpha:0.50];
   return nil;
@@ -1056,7 +1145,11 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   [super setTargetForDropOperation:t];
   self.needsDisplay = YES;
 }
-- (BOOL)dropHighlightShown { return self.targetForDropOperation && [self fill] != nil; }  // tests (V21)
+- (void)setDropTarget:(BOOL)t {
+  _dropTarget = t;
+  self.needsDisplay = YES;
+}
+- (BOOL)dropHighlightShown { return (self.targetForDropOperation || self.dropTarget) && [self fill] != nil; }  // tests
 // The row view includes the 2 pt gap between rows; the pill itself is 36 pt, as in Arc.
 - (NSRect)pillRect {
   if (self.newTabRow) {  // the bottom kRowPitch of the header row
@@ -1101,6 +1194,34 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 // Arc doesn't indent top-level tabs under the Pinned/Today headers; only folder contents are indented.
 // Visual parity V65: a new tab's row grows in from nothing, a closed one shrinks away while the rows below slide up,
 // and an archived one flies toward the Library button. Done here, around every reload, so each path gets it.
+// Arc's drop indicator in the sidebar list (arc-parity 6, shots/arc/6): a 2 pt line with a 7 pt ring at its left
+// end, light lavender in light mode and near white in dark mode. Never takes clicks.
+// Arc's "Create a Space" panel in the sidebar (arc-parity 4): laid out top-down.
+@interface NewSpacePanelView : NSView
+@end
+@implementation NewSpacePanelView
+- (BOOL)isFlipped { return YES; }
+@end
+
+@interface SidebarDropLineView : NSView
+@end
+@implementation SidebarDropLineView
+- (BOOL)isFlipped { return YES; }
+- (NSView*)hitTest:(NSPoint)p { return nil; }
++ (NSColor*)colorForDark:(BOOL)dark {
+  return dark ? [NSColor colorWithSRGBRed:235 / 255.0 green:236 / 255.0 blue:252 / 255.0 alpha:1]
+              : [NSColor colorWithSRGBRed:202 / 255.0 green:204 / 255.0 blue:246 / 255.0 alpha:1];
+}
+- (void)drawRect:(NSRect)dirty {
+  [[SidebarDropLineView colorForDark:IsDark(self)] set];
+  NSRect b = self.bounds;
+  NSRectFill(NSMakeRect(0, NSMidY(b) - 1, NSWidth(b), 2));
+  NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(0.75, NSMidY(b) - 2.75, 5.5, 5.5)];
+  ring.lineWidth = 1.5;
+  [ring stroke];
+}
+@end
+
 @interface SidebarOutlineView : NSOutlineView
 @property(nonatomic, copy) BOOL (^animationsAllowed)(void);
 @property(nonatomic, copy) NSPoint (^libraryPoint)(void);  // the Library button, in this view's coordinates
@@ -1108,13 +1229,58 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @property(nonatomic, readonly) NSString* lastRowMotion;    // tests: "grow=N slideUp=N ghosts=N library=0|1"
 - (BOOL)isGrowing:(id)item;
 - (NSUInteger)flyItemsToLibrary:(NSArray*)items;
+@property(nonatomic, readonly) SidebarDropLineView* dropLine;  // shown while a list drag is over a spot
+- (void)showDropLineAtY:(CGFloat)y from:(CGFloat)x0 to:(CGFloat)x1;
+- (void)showDropOnRow:(NSInteger)row;  // a folder row lights up; no line
+- (void)hideDropFeedback;
+- (NSInteger)dropOnRow;  // tests: the row lit as the drop target (-1: none)
 @end
 @implementation SidebarOutlineView {
   NSHashTable* _growing;
+  SidebarDropLineView* _dropLine;
+  NSInteger _dropOnRow;
   NSString* _lastRowMotion;
   BOOL _rowsFlown;
 }
 - (NSString*)lastRowMotion { return _lastRowMotion ?: @""; }
+- (SidebarDropLineView*)dropLine { return _dropLine; }
+- (NSInteger)dropOnRow { return _dropOnRow; }
+- (void)showDropLineAtY:(CGFloat)y from:(CGFloat)x0 to:(CGFloat)x1 {
+  [self showDropOnRow:-1];
+  if (!_dropLine) _dropLine = [[SidebarDropLineView alloc] initWithFrame:NSZeroRect];
+  if (_dropLine.superview != self) [self addSubview:_dropLine positioned:NSWindowAbove relativeTo:nil];
+  NSRect f = NSMakeRect(x0, y - 3.5, MAX(0, x1 - x0), 7);
+  if (!NSEqualRects(f, _dropLine.frame)) _dropLine.frame = f;
+  _dropLine.hidden = NO;
+  _dropLine.needsDisplay = YES;
+}
+- (void)showDropOnRow:(NSInteger)row {
+  if (row >= 0) _dropLine.hidden = YES;
+  [self enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* rv, NSInteger r) {
+    if ([rv isKindOfClass:SidebarRowView.class] && ((SidebarRowView*)rv).dropTarget && r != row)
+      ((SidebarRowView*)rv).dropTarget = NO;
+  }];
+  NSTableRowView* target = row >= 0 && row < self.numberOfRows ? [self rowViewAtRow:row makeIfNecessary:YES] : nil;
+  if ([target isKindOfClass:SidebarRowView.class]) ((SidebarRowView*)target).dropTarget = YES;
+  _dropOnRow = row;
+}
+- (void)hideDropFeedback {
+  _dropLine.hidden = YES;
+  [self showDropOnRow:-1];
+}
+// The list draws its own drop feedback (feedback style None), so it clears it itself.
+- (void)draggingExited:(id<NSDraggingInfo>)info {
+  [super draggingExited:info];
+  [self hideDropFeedback];
+}
+- (void)draggingEnded:(id<NSDraggingInfo>)info {
+  [super draggingEnded:info];
+  [self hideDropFeedback];
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)info {
+  [super concludeDragOperation:info];
+  [self hideDropFeedback];
+}
 - (BOOL)isGrowing:(id)item { return [_growing containsObject:item]; }
 
 // Every item the data source holds now (expanded or not), to tell which rows a reload is about to drop.
@@ -1368,10 +1534,22 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @property(nonatomic, weak) MainWindowController* owner;
 @property(nonatomic, strong) NSView* preview;
 @end
+// Arc (arc-parity 6, shots/arc/6/tab-onto-page-*): while a tab is held over the page, the page's card already shrinks
+// to its half of the split (10 pt gap), and the other half shows a drop pane (an outlined, otherwise empty card) with
+// a black card in its middle holding the tab's icon and title. The pane is a drop target too.
+@interface PageDropPaneView : NSView
+@property(nonatomic, weak) MainWindowController* owner;
+@property(nonatomic, strong) NSView* card;
+@property(nonatomic, strong) NSImageView* icon;
+@property(nonatomic, strong) NSTextField* title;
+@end
 
 @interface MainWindowController ()
 - (BOOL)canDropOnPage:(id<NSDraggingInfo>)info;
 - (BOOL)dropOnPage:(id<NSDraggingInfo>)info side:(NSInteger)side;
+- (NSDragOperation)pageDragMoved:(id<NSDraggingInfo>)info;
+- (void)pageDragLeft;
+- (BOOL)pageDragDropped:(id<NSDraggingInfo>)info;
 - (void)favoriteClicked:(ArcItem*)item;
 - (void)favoriteHovered:(ArcItem*)item rect:(NSRect)rect;
 - (NSMenu*)sidebarMenuForItem:(ArcItem*)item;
@@ -1388,8 +1566,9 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 @end
 
 // Arc's Favorites: a grid of icon tiles above the Space (rows of up to 4, balanced: 6 favorites = 2 rows of 3).
-// Tiles are 47 pt tall, 8 pt apart, radius 10, 10% white; the open favorite is brighter.
-constexpr CGFloat kFavTileHeight = 47, kFavRowGap = 8, kFavColGap = 9, kFavRadius = 10;
+// Tiles are 47 pt tall, 8 pt apart both ways (two Favorites: 102 + 8 + 102 = 212 pt, measured in Arc, arc-parity 6),
+// radius 10, 10% white; the open favorite is brighter.
+constexpr CGFloat kFavTileHeight = 47, kFavRowGap = 8, kFavColGap = 8, kFavRadius = 10;
 // Unread count a page puts in its title, as Gmail ("Inbox (12) - ..."), Slack/LinkedIn/X ("(3) ..."),
 // Outlook ("Mail - 5 unread") do. 0 = none. Arc shows it as a badge on the Favorite's tile.
 NSInteger UnreadCountFromTitle(NSString* title) {
@@ -1417,6 +1596,19 @@ NSInteger UnreadCountFromTitle(NSString* title) {
 // still opens the site.
 constexpr CGFloat kFavDragThreshold = 4;  // points the pointer moves before a press becomes a drag
 constexpr double kFavSlideSeconds = 0.18;
+// Arc (arc-parity 6, shots/arc/6/into-favorites-2-*, favorite-out-to-today-*): a tab dragged over Favorites turns into
+// a lifted tile the size of its drop spot; a Favorite dragged over the list turns into a row. Tests read the last look.
+static NSString* gSidebarDragLook = @"";
+static void SetDragImage(id<NSDraggingInfo> info, NSView* view, NSImage* img, NSString* look) {
+  if (!img) return;
+  NSPoint p = [view convertPoint:info.draggingLocation fromView:nil];
+  NSRect frame = NSMakeRect(round(p.x - img.size.width / 2), round(p.y - img.size.height / 2), img.size.width, img.size.height);
+  [info enumerateDraggingItemsWithOptions:0 forView:view classes:@[ NSPasteboardItem.class ] searchOptions:@{}
+                               usingBlock:^(NSDraggingItem* d, NSInteger idx, BOOL* stop) {
+    if (idx == 0) [d setDraggingFrame:frame contents:img];
+  }];
+  gSidebarDragLook = [NSString stringWithFormat:@"%@ %.0fx%.0f", look, img.size.width, img.size.height];
+}
 static NSString* const kFavSpotKey = @"\u00b7spot";
 
 @interface FavoritesGridView : NSView <NSViewToolTipOwner, NSDraggingSource>
@@ -1835,14 +2027,22 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
   }
   NSUInteger others = _items.count - ([_items containsObject:dragged] ? 1 : 0);
   NSInteger slot = [self slotNearest:[self convertPoint:info.draggingLocation fromView:nil] count:others + 1];
-  if (dragged != _dragItem || slot != _dropIndex)
+  BOOL newSpot = dragged != _dragItem || slot != _dropIndex;
+  if (newSpot)
     [self changeSlots:^{
       self.dragItem = dragged;
       self.dropIndex = slot;
     } landing:nil];
+  if (newSpot || ![gSidebarDragLook hasPrefix:@"tile"]) {
+    NSSize tile = [self tileRect:(NSUInteger)slot count:others + 1].size;
+    SetDragImage(info, self, [self liftedImageFor:dragged size:tile], @"tile");
+  }
   return NSDragOperationMove;
 }
-- (void)draggingExited:(id<NSDraggingInfo>)info { [self leaveDrag]; }
+- (void)draggingExited:(id<NSDraggingInfo>)info {
+  [self leaveDrag];
+  gSidebarDragLook = @"";  // AppKit puts the source's own image back when the drag leaves
+}
 - (void)draggingEnded:(id<NSDraggingInfo>)info {  // a tab from the list dropped elsewhere or cancelled over the grid
   if (!_ownDrag) [self leaveDrag];
 }
@@ -1904,18 +2104,49 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
   self.preview.frame = r;
   [self addSubview:self.preview positioned:NSWindowAbove relativeTo:nil];
 }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-  if (![self.owner canDropOnPage:info]) return NSDragOperationNone;
-  [self showPreview:[self sideFor:info]];
-  return NSDragOperationMove;
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return [self.owner pageDragMoved:info]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { return [self.owner pageDragMoved:info]; }
+- (void)draggingExited:(id<NSDraggingInfo>)info { [self.owner pageDragLeft]; }
+- (void)draggingEnded:(id<NSDraggingInfo>)info { [self.owner pageDragLeft]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info { return [self.owner pageDragDropped:info]; }
+@end
+
+@implementation PageDropPaneView
+- (instancetype)initWithFrame:(NSRect)f {
+  if ((self = [super initWithFrame:f])) {
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = kCardRadius;
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.45].CGColor;
+    self.layer.backgroundColor = NSColor.clearColor.CGColor;
+    _card = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 164, 250)];
+    _card.wantsLayer = YES;
+    _card.layer.cornerRadius = 18;
+    _card.layer.backgroundColor = NSColor.blackColor.CGColor;
+    _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(74, 136, 16, 16)];
+    _title = [NSTextField labelWithString:@""];
+    _title.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+    _title.textColor = NSColor.whiteColor;
+    _title.alignment = NSTextAlignmentCenter;
+    _title.lineBreakMode = NSLineBreakByTruncatingTail;
+    _title.frame = NSMakeRect(10, 100, 144, 16);
+    [_card addSubview:_icon];
+    [_card addSubview:_title];
+    [self addSubview:_card];
+    [self registerForDraggedTypes:@[ @"io.github.donnadieu.notarc.sidebar-item" ]];
+  }
+  return self;
 }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { return [self draggingEntered:info]; }
-- (void)draggingExited:(id<NSDraggingInfo>)info { [self.preview removeFromSuperview]; }
-- (void)draggingEnded:(id<NSDraggingInfo>)info { [self.preview removeFromSuperview]; }
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
-  [self.preview removeFromSuperview];
-  return [self.owner dropOnPage:info side:[self sideFor:info]];
+- (void)layout {
+  [super layout];
+  _card.frame = NSMakeRect(round(NSMidX(self.bounds) - 82), round(NSMidY(self.bounds) - 125), 164, 250);
 }
+- (NSView*)hitTest:(NSPoint)p { return nil; }  // never takes clicks; drags reach it as a registered destination
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return [self.owner pageDragMoved:info]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { return [self.owner pageDragMoved:info]; }
+- (void)draggingExited:(id<NSDraggingInfo>)info { [self.owner pageDragLeft]; }
+- (void)draggingEnded:(id<NSDraggingInfo>)info { [self.owner pageDragLeft]; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info { return [self.owner pageDragDropped:info]; }
 @end
 
 NSInteger PageDropSide(NSPoint p, NSSize s) { return [PageDropView sideForPoint:p inSize:s]; }
@@ -2033,6 +2264,9 @@ static __weak MainWindowController* gMainWindow;
 static __weak MainWindowController* gFrontWindow;  // the browser window last in front (links from other apps open there)
 static NSMutableArray<MainWindowController*>* gWindows;
 static BOOL gQuitting = NO;  // quitting closes every window, but the other windows should come back next launch
+
+@interface MainWindowController () <SpaceDotsDropOwner>
+@end
 
 @implementation MainWindowController {
   NSMutableArray<ArcSpace*>* _spaces;
@@ -2168,7 +2402,10 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   ArcItem* _hoverItem;
   NSTimer* _hoverTimer;
   NSPopover* _themePopover;  // Arc's theme picker (V52)
-  ArcAlert* _newSpaceCard;   // Arc's New Space card (V54)
+  NSView* _newSpacePanel;
+  NSInteger _pageDropSide;      // a tab held over the page: 1 + the side it would split to (0 = none)
+  NSRect _pageCardFullFrame;    // the card's frame before it shrank for the drop preview
+  PageDropPaneView* _pageDropPane;    // Arc's "Create a Space" panel, in the sidebar itself (V54, arc-parity 4)
   WelcomeView* _welcome;     // first-launch welcome (V56, V57)
   NSDictionary* _newSpaceFields;
   NSUInteger _newSpaceSwatch;
@@ -2524,9 +2761,11 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   _outline.delegate = self;
   _outline.target = self;
   _outline.action = @selector(sidebarClicked:);
-  [_outline registerForDraggedTypes:@[ kSidebarItemPasteboardType ]];
-  // V21: rows slide apart to open a gap where the dragged tab will land, as in Arc.
-  _outline.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleGap;
+  _outline.doubleAction = @selector(sidebarDoubleClicked:);
+  // Arc: links dragged from a page land as tabs at the drop line (files from Finder don't; see sidebarDropLink:).
+  [_outline registerForDraggedTypes:@[ kSidebarItemPasteboardType, NSPasteboardTypeURL, NSPasteboardTypeFileURL ]];
+  // Arc (shots/arc/6): no gap opens and no row moves while a tab is dragged; the list draws Arc's drop line itself.
+  _outline.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleNone;
   [_outline addTrackingArea:[[NSTrackingArea alloc]
                                 initWithRect:NSZeroRect
                                      options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
@@ -2625,6 +2864,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   [_spaceBar addSubview:plus];
   // From the Library icon's centre to the "+" button's centre, so the dots stay centred between them at any width.
   _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 30)];
+  _spaceIcons.owner = self;
   _spaceIcons.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width; it lays the dots out again
   _spaceBar.autoresizingMask = NSViewWidthSizable;
   [_spaceBar addSubview:_spaceIcons];
@@ -2726,6 +2966,14 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   }
   _sidebarScroll.hidden = _libraryShown;
   _spaceHeader.alphaValue = _libraryShown ? 0 : 1;
+  // Arc's "Create a Space" takes the whole sidebar under the top bar: no address pill, Favorites, title or tabs.
+  BOOL creating = _newSpacePanel && !_newSpacePanel.hidden;
+  _addressPill.hidden = creating;
+  if (creating) {
+    _newSpacePanel.frame = NSMakeRect(8, 42, w, MAX(0, H - 40 - 42));
+    _favGrid.hidden = _sidebarScroll.hidden = _library.hidden = YES;
+    _spaceHeader.alphaValue = 0;
+  }
 }
 
 - (void)updateFavoritesGrid {
@@ -3901,6 +4149,7 @@ static NSString* OriginKey(NSString* origin);
     NSInteger hr = [_outline rowForItem:_space.unpinned];
     NSTableCellView* cell = hr >= 0 ? [_outline viewAtColumn:0 row:hr makeIfNecessary:NO] : nil;
     [cell viewWithTag:83].hidden = !todayHover || _space.unpinned.children.count == 0;
+    [cell viewWithTag:85].hidden = [cell viewWithTag:83].hidden || !MaxFeatureOn(kSettingMaxTidyTabs);  // Tidy
   }
 }
 - (void)pressSidebarItem:(ArcItem*)item down:(BOOL)down {  // tests
@@ -3910,19 +4159,174 @@ static NSString* OriginKey(NSString* origin);
 }
 // Single click on a folder opens or closes it, as in Arc.
 - (void)sidebarClicked:(id)sender {
-  NSInteger row = _outline.clickedRow;
+  [self sidebarClickAtRow:_outline.clickedRow windowPoint:NSApp.currentEvent.locationInWindow clicks:1
+                     mods:NSApp.currentEvent.modifierFlags];
+}
+- (void)sidebarClickAtRow:(NSInteger)row windowPoint:(NSPoint)windowPoint clicks:(NSInteger)clicks
+                     mods:(NSEventModifierFlags)rawMods {
   ArcItem* a = row >= 0 ? [_outline itemAtRow:row] : nil;
-  NSEventModifierFlags mods = NSApp.currentEvent.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
-                                                                  NSEventModifierFlagShift | NSEventModifierFlagControl);
+  NSEventModifierFlags mods = rawMods & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                                         NSEventModifierFlagShift | NSEventModifierFlagControl);
   if (a.url.length && mods == (NSEventModifierFlagCommand | NSEventModifierFlagOption)) {  // Arc: Cmd+Opt+click = Little Arc
     [self openLittleWindow:[self itemCurrentURL:a] ?: a.url];
     return;
   }
+  if (clicks >= 2) {  // Arc: "Double-click to rename" a tab
+    if (a.url.length || a.noteID || a.easelID) [self beginInlineRenameOfItem:a];
+    return;
+  }
+  if ([self pinnedItemIsAway:a]) {  // Arc: the icon of a pinned tab that left its URL goes back there
+    NSTableCellView* cell = [_outline viewAtColumn:0 row:row makeIfNecessary:NO];
+    NSPoint cp = cell ? [cell convertPoint:windowPoint fromView:nil] : NSMakePoint(-100, -100);
+    if (NSPointInRect(cp, NSInsetRect(cell.imageView.frame, -4, -6))) {
+      [self resetPinnedItem:a];
+      return;
+    }
+  }
   if (a.isFolder) [self toggleFolder:a];
   if (a && a == _space.unpinned) {  // the "+ New Tab" row
-    NSPoint p = [_outline convertPoint:NSApp.currentEvent.locationInWindow fromView:nil];
+    NSPoint p = [_outline convertPoint:windowPoint fromView:nil];
     NSRect rr = [_outline rectOfRow:row];
     if (p.y >= NSMaxY(rr) - kRowPitch) [self newTab:nil];
+  }
+}
+// Tests: what a row shows (read from its views) and a click on it at a point of its cell.
+- (NSDictionary*)sidebarRowFactsForItem:(ArcItem*)item {
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  NSView* slash = nil;
+  for (NSView* v in cell.subviews)
+    if ([v.identifier isEqual:@"pinnedSlash"]) slash = v;
+  NSButton* close = [cell viewWithTag:81];
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  NSTableCellView* header = hr >= 0 ? [_outline viewAtColumn:0 row:hr makeIfNecessary:YES] : nil;
+  NSButton* clear = [header viewWithTag:83];
+  return @{
+    @"slash" : @(slash && !slash.hidden), @"iconTip" : cell.imageView.toolTip ?: @"", @"closeTip" : close.toolTip ?: @"",
+    @"clearTip" : clear.toolTip ?: @"", @"title" : cell.textField.stringValue ?: @"",
+    @"titleX" : @(cell.textField.frame.origin.x), @"titleRect" : [NSValue valueWithRect:cell.textField.frame],
+    @"iconRect" : [NSValue valueWithRect:cell.imageView.frame],
+    @"iconRectInOutline" : [NSValue valueWithRect:cell ? [cell convertRect:cell.imageView.frame toView:_outline] : NSZeroRect],
+    @"rowRect" : [NSValue valueWithRect:row >= 0 ? [_outline rectOfRow:row] : NSZeroRect],
+    @"rowShown" : @(row >= 0 && !cell.hidden && cell.alphaValue > 0.9 && NSHeight([_outline rectOfRow:row]) >= kRowHeight),
+    @"selected" : @(row >= 0 && [_outline isRowSelected:row]),
+    @"rowVisible" : @(row >= 0 && NSContainsRect(_outline.visibleRect, NSInsetRect([_outline rectOfRow:row], 0, 1)))
+  };
+}
+- (void)clickSidebarItemForTest:(ArcItem*)item atCellPoint:(NSPoint)point clicks:(NSInteger)clicks {
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  if (!cell) return;
+  [self sidebarClickAtRow:row windowPoint:[cell convertPoint:point toView:nil] clicks:clicks mods:0];
+}
+// The row field being edited: the window's field editor works for a text field inside the sidebar.
+- (NSTextField*)sidebarEditingField {
+  id fr = self.window.firstResponder;
+  if (![fr isKindOfClass:NSTextView.class] || ![(NSTextView*)fr isFieldEditor]) return nil;
+  id field = [(NSTextView*)fr delegate];
+  return [field isKindOfClass:NSTextField.class] && [field isDescendantOf:_outline] ? field : nil;
+}
+- (NSString*)revealDebugForTest {
+  return [NSString stringWithFormat:@"selectedRow=%ld shownRow=%ld shown=%@ editing=%d library=%d", (long)_outline.selectedRow,
+                                    (long)[_outline rowForItem:_shown], _shown.url ?: @"-", _outline.currentEditor != nil,
+                                    _libraryShown];
+}
+- (NSDragOperation)validateSidebarDropForTest:(id<NSDraggingInfo>)info parent:(ArcItem*)parent index:(NSInteger)index {
+  return [self outlineView:_outline validateDrop:info proposedItem:parent proposedChildIndex:index];
+}
+- (NSDictionary*)sidebarDropFactsForTest {
+  NSMutableDictionary* f = [@{
+    @"gapStyle" : @(_outline.draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleGap),
+    @"dark" : @(IsDark(_outline)), @"line" : @NO, @"targetRowLit" : @NO
+  } mutableCopy];
+  for (NSInteger r = 0; r < _outline.numberOfRows; ++r) {
+    NSTableRowView* rv = [_outline rowViewAtRow:r makeIfNecessary:NO];
+    if ([rv isKindOfClass:SidebarRowView.class] && [(SidebarRowView*)rv dropHighlightShown]) f[@"targetRowLit"] = @YES;
+  }
+  f[@"dropOnRow"] = @([(SidebarOutlineView*)_outline dropOnRow]);
+  SidebarDropLineView* line = ((SidebarOutlineView*)_outline).dropLine;
+  if (line && !line.hidden && line.superview == _outline) {
+    NSRect b = line.frame;
+    f[@"line"] = @YES;
+    f[@"lineRect"] = [NSValue valueWithRect:NSMakeRect(NSMinX(b), NSMidY(b) - 1, NSWidth(b), 2)];
+    f[@"ringRect"] = [NSValue valueWithRect:NSMakeRect(NSMinX(b), NSMidY(b) - 3.5, 7, 7)];
+    NSColor* c = [[SidebarDropLineView colorForDark:IsDark(_outline)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    f[@"rgb"] = @[ @(lround(c.redComponent * 255)), @(lround(c.greenComponent * 255)), @(lround(c.blueComponent * 255)) ];
+  }
+  return f;
+}
+- (void)showSidebarDropLineForTest:(ArcItem*)parent index:(NSInteger)index {  // visual shots
+  [self showSidebarDropFeedback:(SidebarOutlineView*)_outline parent:parent index:index];
+}
+- (NSPoint)sidebarWindowPointForItem:(ArcItem*)item fraction:(CGFloat)f {
+  NSInteger row = [_outline rowForItem:item];
+  if (row < 0) return NSZeroPoint;
+  NSRect r = [_outline rectOfRow:row];
+  return [_outline convertPoint:NSMakePoint(NSMidX(r), NSMinY(r) + f * NSHeight(r)) toView:nil];
+}
+- (void)endSidebarDropForTest {
+  gSidebarDragLook = @""; [(SidebarOutlineView*)_outline hideDropFeedback]; }
+- (void)setTodayHeaderHoveredForTest:(BOOL)hovered {
+  _todayHeaderHovered = hovered;
+  [_outline reloadItem:_space.unpinned];
+}
+- (NSDictionary*)todayHeaderFactsForTest {
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  NSTableCellView* header = hr >= 0 ? [_outline viewAtColumn:0 row:hr makeIfNecessary:YES] : nil;
+  NSButton* clear = [header viewWithTag:83];
+  NSButton* tidy = [header viewWithTag:85];
+  return @{
+    @"clearShown" : @(clear && !clear.hidden), @"clearMinX" : @(NSMinX(clear.frame)),
+    @"tidyShown" : @(tidy && !tidy.hidden), @"tidyTitle" : tidy.title ?: @"", @"tidyTip" : tidy.toolTip ?: @"",
+    @"tidyMaxX" : @(NSMaxX(tidy.frame)), @"tidyAction" : tidy.action ? NSStringFromSelector(tidy.action) : @""
+  };
+}
+- (ArcItem*)sidebarEditingItemForTest {
+  NSTextField* field = [self sidebarEditingField];
+  NSInteger row = field ? [_outline rowForView:field] : -1;
+  return row >= 0 ? [_outline itemAtRow:row] : nil;
+}
+- (void)finishSidebarEditForTest:(NSString*)text {
+  NSText* editor = [self sidebarEditingField] ? (NSText*)self.window.firstResponder : nil;
+  if (!editor) return;
+  if (text) {
+    editor.string = text;
+    [self.window makeFirstResponder:_outline];  // ends editing: the field sends its end-editing note
+  } else {
+    [(NSTextField*)editor.delegate abortEditing];
+    [_outline reloadData];
+  }
+}
+- (void)sidebarDoubleClicked:(id)sender {
+  [self sidebarClickAtRow:_outline.clickedRow windowPoint:NSApp.currentEvent.locationInWindow clicks:2
+                     mods:NSApp.currentEvent.modifierFlags];
+}
+static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the #fragment or a trailing slash
+  NSRange r = [u rangeOfString:@"#"];
+  if (r.location != NSNotFound) u = [u substringToIndex:r.location];
+  return [u hasSuffix:@"/"] ? [u substringToIndex:u.length - 1] : u;
+}
+- (BOOL)pinnedItemIsAway:(ArcItem*)a {
+  if (!a.url.length || !a.pinnedURL.length || a.isSplit) return NO;
+  ArcItem* section = [self sectionContaining:a];
+  if (!section || section == _space.unpinned || section == _space.favorites) return NO;
+  return ![PinnedURLKey([self itemCurrentURL:a] ?: a.url) isEqualToString:PinnedURLKey(a.pinnedURL)];
+}
+// Arc renames a tab or folder in its row (double-click, or the row menu's Rename), never in a dialog.
+- (void)beginInlineRenameOfItem:(ArcItem*)a {
+  NSInteger row = [_outline rowForItem:a];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  if (!cell || a.isSection) return;
+  cell.textField.editable = YES;
+  cell.textField.delegate = self;
+  cell.textField.stringValue = a.displayTitle ?: @"";
+  [_outline editColumn:0 row:row withEvent:nil select:YES];
+  if (![self sidebarEditingField]) [self.window makeFirstResponder:cell.textField];
+  NSTextView* editor = (NSTextView*)[self sidebarEditingField].currentEditor;
+  if (editor) {  // edit on the row itself: no black field box behind the name
+    editor.drawsBackground = NO;
+    editor.insertionPointColor = cell.textField.textColor;
+    [editor selectAll:nil];
   }
 }
 - (void)toggleFolder:(ArcItem*)folder {
@@ -4029,8 +4433,22 @@ static NSString* OriginKey(NSString* origin);
   cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45]
                                     : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
+  // Arc: a pinned tab that left its pinned URL shows a slash between its icon and its title; its icon goes back
+  // there ("Back to Pinned URL").
+  BOOL away = [self pinnedItemIsAway:a];
+  NSView* pslash = nil;
+  for (NSView* v in cell.subviews)
+    if ([v.identifier isEqual:@"pinnedSlash"]) pslash = v;
+  if (away && !pslash) {
+    pslash = [[SplitSlashView alloc] initWithFrame:NSMakeRect(30, 11.5, 8, 18)];
+    pslash.identifier = @"pinnedSlash";
+    pslash.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    [cell addSubview:pslash];
+  }
+  pslash.hidden = !away;
+  cell.imageView.toolTip = away ? @"Back to Pinned URL" : nil;
   NSRect lf = cell.textField.frame;
-  lf.origin.x = 37;
+  lf.origin.x = away ? 44 : 37;
   lf.origin.y = 11.5;
   lf.size.width = cell.bounds.size.width - lf.origin.x - 8 - (countWidth ? countWidth + 26 : 0);
   cell.textField.frame = lf;
@@ -4052,6 +4470,11 @@ static NSString* OriginKey(NSString* origin);
     [cell addSubview:close];
   }
   close.applies = !a.isSection && !a.isFolder && !newTab && (a.url.length || a.isSplit || a.noteID || a.easelID);
+  if (close.applies) {  // Arc's tooltips: what the button does in this section
+    ArcItem* section = [self sectionContaining:a];
+    close.toolTip = section == _space.unpinned ? @"Archive this tab"
+                    : section == _space.pinned ? @"Close and Keep Pinned" : @"Close Tab";
+  }
   close.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
   close.hidden = YES;
   // Arc keeps the site icon on a tab that plays sound and adds a speaker button at the row's right; a click mutes it.
@@ -4144,7 +4567,7 @@ static NSString* OriginKey(NSString* origin);
     clear.imagePosition = NSImageLeading;
     clear.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightSemibold];
     clear.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-    clear.toolTip = @"Archive Today's tabs";
+    clear.toolTip = @"Clear Today tabs";  // Arc's tooltip
     clear.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     [cell addSubview:clear];
   }
@@ -4159,6 +4582,31 @@ static NSString* OriginKey(NSString* origin);
     cf.origin = NSMakePoint(cell.bounds.size.width - 8 - cf.size.width, cell.bounds.size.height - 10 - cf.size.height / 2 - 1);
     clear.frame = cf;
     clear.hidden = !newTab || !_todayHeaderHovered || _space.unpinned.children.count == 0;
+  }
+  // Arc: "Tidy" (tooltip "Organize Today Tabs") sits left of Clear while Tidy Tabs is on.
+  NSButton* tidy = [cell viewWithTag:85];
+  if (newTab && clear && !tidy) {
+    tidy = [NSButton buttonWithTitle:@"Tidy" target:self action:NSSelectorFromString(@"tidyTodayTabs:")];
+    tidy.tag = 85;
+    tidy.bordered = NO;
+    tidy.image = [NSImage imageWithSystemSymbolName:@"wand.and.stars" accessibilityDescription:nil];
+    tidy.imagePosition = NSImageLeading;
+    tidy.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightSemibold];
+    tidy.toolTip = @"Organize Today Tabs";  // Arc's tooltip
+    tidy.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    [cell addSubview:tidy];
+  }
+  if (tidy) {
+    NSColor* dim = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    tidy.contentTintColor = dim;
+    tidy.attributedTitle = [[NSAttributedString alloc]
+        initWithString:@"Tidy"
+            attributes:@{NSForegroundColorAttributeName : dim, NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
+    [tidy sizeToFit];
+    NSRect tf = tidy.frame;
+    tf.origin = NSMakePoint(NSMinX(clear.frame) - 6 - tf.size.width, NSMinY(clear.frame));
+    tidy.frame = tf;
+    tidy.hidden = clear.hidden || !MaxFeatureOn(kSettingMaxTidyTabs);
   }
   if (!toMain.hidden) toMain.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
   NSImage* image = nil;
@@ -8487,6 +8935,82 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 // Drag to split (#37): a tab dragged from the sidebar onto the page joins the shown page in a split, on the side it was
 // dropped (0 right, 1 left, 2 bottom, 3 top). The tab moves into the split (Arc combines them); a Favorite stays a
 // Favorite and its page opens in the new pane instead.
+// The drop pane's half of the full card (window coordinates), with Arc's 10 pt gap between the halves.
+- (NSRect)pageDropPaneRectForSide:(NSInteger)side {
+  NSRect f = _pageCardFullFrame;
+  const CGFloat gap = 10;
+  CGFloat hw = floor((NSWidth(f) - gap) / 2), hh = floor((NSHeight(f) - gap) / 2);
+  switch (side) {
+    case 0: return NSMakeRect(NSMaxX(f) - hw, NSMinY(f), hw, NSHeight(f));
+    case 1: return NSMakeRect(NSMinX(f), NSMinY(f), hw, NSHeight(f));
+    case 2: return NSMakeRect(NSMinX(f), NSMinY(f), NSWidth(f), hh);
+    default: return NSMakeRect(NSMinX(f), NSMaxY(f) - hh, NSWidth(f), hh);
+  }
+}
+- (void)setPageDropSide:(NSInteger)side item:(ArcItem*)item {
+  NSInteger want = side >= 0 ? side + 1 : 0;
+  if (want == _pageDropSide) return;
+  _pageDropSide = want;
+  if (want && !_pageDropPane) {
+    _pageDropPane = [[PageDropPaneView alloc] initWithFrame:NSZeroRect];
+    _pageDropPane.owner = self;
+  }
+  if (want) {
+    _pageDropPane.icon.image = [self iconImageForItem:item];
+    _pageDropPane.title.stringValue = item.displayTitle ?: @"";
+    if (_pageDropPane.superview != _content.superview)
+      [_content.superview addSubview:_pageDropPane positioned:NSWindowAbove relativeTo:_content];
+  } else {
+    [_pageDropPane removeFromSuperview];
+  }
+  [self layoutContentArea];
+  [_pageDropPane layoutSubtreeIfNeeded];
+}
+- (NSDragOperation)pageDragMoved:(id<NSDraggingInfo>)info {
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pageDragLeftNow) object:nil];
+  if (![self canDropOnPage:info]) {
+    [self setPageDropSide:-1 item:nil];
+    return NSDragOperationNone;
+  }
+  NSRect f = _pageDropSide ? _pageCardFullFrame : _content.frame;
+  NSPoint p = info.draggingLocation;
+  [self setPageDropSide:PageDropSide(NSMakePoint(p.x - NSMinX(f), p.y - NSMinY(f)), f.size) item:[self draggedItem:info]];
+  return NSDragOperationMove;
+}
+// Leaving the card for the pane (or back) isn't leaving: wait a moment before the card grows back.
+- (void)pageDragLeft {
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pageDragLeftNow) object:nil];
+  [self performSelector:@selector(pageDragLeftNow) withObject:nil afterDelay:0.08
+                inModes:@[ NSRunLoopCommonModes, NSEventTrackingRunLoopMode ]];
+}
+- (void)pageDragLeftNow { [self setPageDropSide:-1 item:nil]; }
+- (BOOL)pageDragDropped:(id<NSDraggingInfo>)info {
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pageDragLeftNow) object:nil];
+  NSInteger side = _pageDropSide - 1;
+  if (side < 0) {
+    NSRect f = _content.frame;
+    NSPoint p = info.draggingLocation;
+    side = PageDropSide(NSMakePoint(p.x - NSMinX(f), p.y - NSMinY(f)), f.size);
+  }
+  [self setPageDropSide:-1 item:nil];
+  return [self dropOnPage:info side:side];
+}
+- (NSDictionary*)pageDropPreviewFactsForTest {
+  return @{
+    @"side" : @(_pageDropSide - 1),
+    @"card" : [NSValue valueWithRect:_content.frame],
+    @"full" : [NSValue valueWithRect:_pageCardFullFrame],
+    @"pane" : [NSValue valueWithRect:_pageDropPane.superview ? _pageDropPane.frame : NSZeroRect],
+    @"inner" : [NSValue valueWithRect:_pageDropPane.superview ? _pageDropPane.card.frame : NSZeroRect],
+    @"title" : _pageDropPane.superview ? _pageDropPane.title.stringValue : @"",
+    @"icon" : @(_pageDropPane.icon.image != nil),
+    @"outline" : @(_pageDropPane.layer.borderWidth == 1)
+  };
+}
+- (NSView*)pageDropViewForTest { return _content; }
+- (void)pageDragLeftForTest { [self pageDragLeftNow]; }
+- (NSView*)pageDropPaneForTest { return _pageDropPane; }
+
 - (BOOL)canDropOnPage:(id<NSDraggingInfo>)info {
   ArcItem* item = [self draggedItem:info];
   return item && _shown && item != _shown && item.url.length && !item.isFolder && !item.isSplit && !_shown.noteID &&
@@ -9266,7 +9790,8 @@ static ArcItem* NewSection(NSString* title) {
     }
     b.bordered = NO;
     b.tag = (NSInteger)i++;
-    b.toolTip = sp.title ?: @"Space";
+    b.toolTip = i <= 9 ? [NSString stringWithFormat:@"%@ \u2303%lu", sp.title ?: @"Space", (unsigned long)i]
+                       : (sp.title ?: @"Space");  // Arc: "Work ⌃2" (i is already the 1-based place here)
     b.identifier = current ? @"current" : nil;
     b.accessibilityLabel = sp.title ?: @"Space";
     [_spaceIcons addSubview:b];
@@ -9276,6 +9801,68 @@ static ArcItem* NewSection(NSString* title) {
   [_spaceIcons layoutDots];
 }
 - (void)spaceIconClicked:(NSButton*)sender { [self selectSpaceAtIndex:(NSUInteger)sender.tag]; }
+- (NSUInteger)currentSpaceIndex { return [_spaces indexOfObject:_space]; }
+- (BOOL)canDropOnSpaceIcon:(id<NSDraggingInfo>)info { return [self draggedItem:info] != nil; }
+- (void)springLoadSpaceAtIndex:(NSUInteger)index {
+  if (index < _spaces.count && _spaces[index] != _space) [self selectSpaceAtIndex:index];
+}
+// The Space (current or not) whose lists hold item.
+- (ArcSpace*)spaceHoldingItem:(ArcItem*)item {
+  for (ArcSpace* sp in _spaces)
+    for (ArcItem* section in [self sectionsOfSpace:sp])
+      if ([self itemWithID:item.itemID under:section]) return sp;
+  return nil;
+}
+// A tab dragged from another Space (the sidebar sprang here mid-drag): it leaves that Space and its page (each Space's
+// profile has its own pages) and lands at the top of this Space's Today, ready to be placed.
+- (BOOL)adoptItemFromOtherSpace:(ArcItem*)item {
+  ArcSpace* from = [self spaceHoldingItem:item];
+  if (!from || from == _space || item.isSection) return NO;
+  BOOL removed = NO;
+  for (ArcItem* section in [self sectionsOfSpace:from]) removed = removed || RemoveItem(section, item);
+  if (!removed) return NO;
+  NSMutableArray<ArcItem*>* stack = [NSMutableArray arrayWithObject:item];
+  while (stack.count) {
+    ArcItem* t = stack.lastObject;
+    [stack removeLastObject];
+    [self unloadItem:t];
+    [stack addObjectsFromArray:t.children];
+  }
+  [_space.unpinned.children insertObject:item atIndex:0];
+  if (item.pinnedURL) [self clearPinnedURLs:item];  // pinned there, a Today tab here until it's placed
+  [_outline reloadData];
+  for (ArcItem* section in [self sectionsOfSpace:_space]) [_outline expandItem:section];
+  [self scheduleSave];
+  return YES;
+}
+- (BOOL)dropDraggedItems:(id<NSDraggingInfo>)info onSpaceAtIndex:(NSUInteger)index {
+  if (index >= _spaces.count) return NO;
+  NSArray<ArcItem*>* items = [self draggedItems:info];
+  if (!items.count) return NO;
+  ArcSpace* to = _spaces[index];
+  BOOL any = NO;
+  if (to == _space) {  // already sprang here: to the top of Today
+    for (ArcItem* it in items.reverseObjectEnumerator) {
+      if ([self spaceHoldingItem:it] != _space) any = [self adoptItemFromOtherSpace:it] || any;
+      else any = [self moveItem:it toParent:_space.unpinned index:0] || any;
+    }
+  } else {
+    for (ArcItem* it in items.reverseObjectEnumerator)
+      if ([self spaceHoldingItem:it] == _space) any = [self moveItem:it toSpace:to pinned:NO] || any;
+  }
+  if (any) [self updateFavoritesGrid];
+  return any;
+}
+- (NSView*)spaceIconsViewForTest { return _spaceIcons; }
+- (NSPoint)spaceIconPointForTest:(NSUInteger)index {
+  for (NSButton* b in _spaceIcons.subviews)
+    if ((NSUInteger)b.tag == index) return [_spaceIcons convertPoint:NSMakePoint(NSMidX(b.frame), NSMidY(b.frame)) toView:nil];
+  return NSZeroPoint;
+}
+- (NSString*)spaceIconDragTipForTest {
+  NSTextField* t = _spaceIcons.dragTip;
+  return t.superview && !t.hidden ? t.stringValue : @"";
+}
 - (NSArray<NSString*>*)spaceBarIcons {  // tests: "*Title" for the current Space
   NSMutableArray* out = [NSMutableArray array];
   for (NSButton* b in _spaceIcons.subviews)
@@ -10474,26 +11061,98 @@ static CAMediaTimingFunction* SpringTiming() {  // overshoots a touch past the e
 static NSArray<NSString*>* NewSpaceSwatches() {
   return @[ @"", @"#F29BBB", @"#A6729D", @"#F25E6B", @"#FF3C19", @"#F2D66D", @"#73E59C", @"#7EB8D6", @"#66678A" ];
 }
+// Arc (arc-parity 4, shots/arc/4/new-space-form-*.png): New Space turns the sidebar into a "Create a Space" panel:
+// a short title and line, the name field with an icon well at its left, the profile row, "Choose a Theme", and at the
+// bottom "Create Space" (dimmed until there's a name) over "Cancel". Return creates, Esc cancels.
+static NSView* NewSpaceRow(NSRect frame, BOOL dark, CGFloat alpha) {
+  NSView* row = [[NSView alloc] initWithFrame:frame];
+  row.wantsLayer = YES;
+  row.layer.cornerRadius = 8;
+  row.layer.backgroundColor = (dark ? [NSColor colorWithWhite:0 alpha:alpha] : [NSColor colorWithWhite:1 alpha:alpha]).CGColor;
+  return row;
+}
+static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
+  NSColor* c = dark ? [NSColor colorWithSRGBRed:0.26 green:0.31 blue:0.93 alpha:1]
+                    : [NSColor colorWithSRGBRed:0.36 green:0.42 blue:0.96 alpha:1];
+  return enabled ? c : [c colorWithAlphaComponent:0.55];
+}
 - (IBAction)newSpace:(id)sender {
-  if (_newSpaceCard.isShown) return;
-  ArcAlert* card = [ArcAlert new];
-  card.messageText = @"New Space";
-  card.informativeText = @"Each Space has its own tabs, theme and icon. Spaces in the same profile share logins.";
-  const CGFloat W = 340;
-  NSView* box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, 132)];
+  if (_newSpacePanel && !_newSpacePanel.hidden) {
+    [self.window makeFirstResponder:_newSpaceFields[@"name"]];
+    return;
+  }
+  if ([self sidebarCollapsed]) [self toggleSidebar:nil];
+  [self hideLibrary];
+  [_newSpacePanel removeFromSuperview];
+  BOOL dark = IsDark(_sidebar);
+  NSColor* text = dark ? NSColor.whiteColor : NSColor.blackColor;
+  CGFloat W = NSWidth(_sidebar.bounds) - 17;
+  NewSpacePanelView* panel = [[NewSpacePanelView alloc] initWithFrame:NSMakeRect(8, 42, W, 600)];
+  panel.autoresizingMask = NSViewWidthSizable;
+  CGFloat y = 30;
+  NSImageView* art = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"rectangle.on.rectangle.angled"
+                                                                   accessibilityDescription:nil]];
+  art.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:34 weight:NSFontWeightRegular];
+  art.contentTintColor = [text colorWithAlphaComponent:0.55];
+  art.frame = NSMakeRect((W - 60) / 2, y, 60, 46);
+  art.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin;
+  y += 58;
+  NSTextField* title = [NSTextField labelWithString:@"Create a Space"];
+  title.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+  title.textColor = text;
+  title.alignment = NSTextAlignmentCenter;
+  title.frame = NSMakeRect(0, y, W, 22);
+  title.autoresizingMask = NSViewWidthSizable;
+  y += 30;
+  NSTextField* sub = [NSTextField wrappingLabelWithString:@"Separate your tabs for life, work, projects, and more."];
+  sub.font = [NSFont systemFontOfSize:14];
+  sub.textColor = [text colorWithAlphaComponent:0.85];
+  sub.alignment = NSTextAlignmentCenter;
+  sub.frame = NSMakeRect(10, y, W - 20, 40);
+  sub.autoresizingMask = NSViewWidthSizable;
+  y += 58;
+  NSView* field = NewSpaceRow(NSMakeRect(6, y, W - 12, 34), dark, dark ? 0.45 : 0.85);
+  field.autoresizingMask = NSViewWidthSizable;
   NSTextField* emoji = [NSTextField textFieldWithString:@""];
-  emoji.placeholderString = @"\u2726";
-  emoji.font = [NSFont systemFontOfSize:20];
+  emoji.placeholderString = @"+";
+  emoji.font = [NSFont systemFontOfSize:13];
   emoji.alignment = NSTextAlignmentCenter;
-  emoji.frame = NSMakeRect(0, 94, 38, 34);
+  emoji.bezeled = NO;
+  emoji.drawsBackground = NO;
+  emoji.focusRingType = NSFocusRingTypeNone;
+  emoji.frame = NSMakeRect(7, 7, 20, 20);
+  emoji.wantsLayer = YES;
+  emoji.layer.cornerRadius = 4;
+  emoji.layer.borderWidth = 1;
+  emoji.layer.borderColor = [text colorWithAlphaComponent:0.35].CGColor;
   emoji.toolTip = @"Space icon: type or paste an emoji (Ctrl+Cmd+Space)";
   NSTextField* name = [NSTextField textFieldWithString:@""];
-  name.placeholderString = @"Space name";
-  name.font = [NSFont systemFontOfSize:15];
-  name.frame = NSMakeRect(46, 96, W - 46, 30);
+  name.placeholderString = @"Space name...";
+  name.font = [NSFont systemFontOfSize:14];
+  name.bezeled = NO;
+  name.drawsBackground = NO;
+  name.focusRingType = NSFocusRingTypeNone;
+  name.textColor = text;
+  name.frame = NSMakeRect(34, 8, W - 12 - 42, 19);
+  name.autoresizingMask = NSViewWidthSizable;
+  name.delegate = self;
+  [field addSubview:emoji];
+  [field addSubview:name];
+  y += 42;
+  NSView* profileRow = NewSpaceRow(NSMakeRect(6, y, W - 12, 35), dark, dark ? 0.2 : 0.35);
+  profileRow.autoresizingMask = NSViewWidthSizable;
+  NSImageView* face = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"face.smiling"
+                                                                    accessibilityDescription:nil]];
+  face.contentTintColor = text;
+  face.frame = NSMakeRect(8, 9, 16, 16);
   NSTextField* profileLabel = [NSTextField labelWithString:@"Profile"];
-  profileLabel.frame = NSMakeRect(0, 58, 70, 20);
-  NSPopUpButton* profile = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(74, 54, W - 74, 26) pullsDown:NO];
+  profileLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+  profileLabel.textColor = text;
+  profileLabel.frame = NSMakeRect(31, 9, 50, 17);
+  NSPopUpButton* profile = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(82, 5, W - 12 - 90, 24) pullsDown:NO];
+  profile.controlSize = NSControlSizeSmall;
+  profile.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+  profile.autoresizingMask = NSViewWidthSizable;
   for (NSString* dir in [self profileDirectories]) {
     [profile addItemWithTitle:[self nameOfProfile:dir]];
     profile.lastItem.representedObject = dir;
@@ -10503,41 +11162,111 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   profile.lastItem.representedObject = @"";
   NSUInteger mine = [[self profileDirectories] indexOfObject:_space.profileDirectory ?: @"Default"];
   if (mine != NSNotFound) [profile selectItemAtIndex:(NSInteger)mine];
-  NSTextField* themeLabel = [NSTextField labelWithString:@"Theme"];
-  themeLabel.frame = NSMakeRect(0, 14, 70, 20);
+  for (NSView* v in @[ face, profileLabel, profile ]) [profileRow addSubview:v];
+  y += 43;
+  NSView* themeRow = NewSpaceRow(NSMakeRect(6, y, W - 12, 36), dark, dark ? 0.2 : 0.35);
+  themeRow.autoresizingMask = NSViewWidthSizable;
+  NSButton* themeButton = [NSButton buttonWithTitle:@"Choose a Theme" target:self action:@selector(newSpaceThemeClicked:)];
+  themeButton.bordered = NO;
+  themeButton.image = [NSImage imageWithSystemSymbolName:@"paintbrush.pointed" accessibilityDescription:nil];
+  themeButton.imagePosition = NSImageLeading;
+  themeButton.imageHugsTitle = YES;
+  themeButton.alignment = NSTextAlignmentLeft;
+  themeButton.contentTintColor = text;
+  themeButton.attributedTitle = [[NSAttributedString alloc]
+      initWithString:@"  Choose a Theme"
+          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+                       NSForegroundColorAttributeName : text}];
+  themeButton.frame = NSMakeRect(6, 6, W - 24, 24);
+  [themeRow addSubview:themeButton];
+  // The colours, shown under "Choose a Theme" once it's clicked.
+  NSView* swatchRow = [[NSView alloc] initWithFrame:NSMakeRect(6, y + 42, W - 12, 26)];
+  swatchRow.hidden = YES;
   NSMutableArray* swatches = [NSMutableArray array];
   NSArray* hexes = NewSpaceSwatches();
+  CGFloat step = MIN(24.0, (W - 12) / hexes.count);
   for (NSUInteger i = 0; i < hexes.count; ++i) {
     NSButton* b = [NSButton buttonWithTitle:@"" target:self action:@selector(newSpaceSwatchClicked:)];
     b.bordered = NO;
     b.tag = (NSInteger)i;
     b.wantsLayer = YES;
-    b.layer.cornerRadius = 11;
+    b.layer.cornerRadius = 9;
     b.layer.backgroundColor = i ? ColorFromHex(hexes[i]).CGColor : NSColor.clearColor.CGColor;
     b.layer.borderColor = [NSColor colorWithWhite:0.5 alpha:0.5].CGColor;
     b.layer.borderWidth = i ? 0 : 1;  // the first one is "no colour" (the default theme)
     b.toolTip = i ? hexes[i] : @"Default";
-    b.frame = NSMakeRect(74 + i * 29, 13, 22, 22);
+    b.frame = NSMakeRect(2 + i * step, 4, 18, 18);
     [swatches addObject:b];
-    [box addSubview:b];
+    [swatchRow addSubview:b];
   }
-  for (NSView* v in @[ emoji, name, profileLabel, profile, themeLabel ]) [box addSubview:v];
-  card.accessoryView = box;
-  card.window.initialFirstResponder = name;
-  [card addButtonWithTitle:@"Create Space"];
-  [card addButtonWithTitle:@"Cancel"];
-  _newSpaceCard = card;
-  _newSpaceFields = @{ @"emoji" : emoji, @"name" : name, @"profile" : profile, @"swatches" : swatches };
+  NSButton* create = [NSButton buttonWithTitle:@"Create Space" target:self action:@selector(newSpaceCreateClicked:)];
+  create.bordered = NO;
+  create.wantsLayer = YES;
+  create.layer.cornerRadius = 8;
+  create.frame = NSMakeRect(6, 0, W - 12, 37);  // placed from the bottom in layoutNewSpacePanel
+  create.autoresizingMask = NSViewWidthSizable;
+  NSButton* cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(newSpaceCancelClicked:)];
+  cancel.bordered = NO;
+  cancel.attributedTitle = [[NSAttributedString alloc]
+      initWithString:@"Cancel"
+          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+                       NSForegroundColorAttributeName : [text colorWithAlphaComponent:0.75]}];
+  cancel.frame = NSMakeRect(6, 0, W - 12, 20);
+  cancel.autoresizingMask = NSViewWidthSizable;
+  for (NSView* v in @[ art, title, sub, field, profileRow, themeRow, swatchRow, create, cancel ]) [panel addSubview:v];
+  panel.identifier = @"NewSpacePanel";
+  [_sidebar addSubview:panel];
+  _newSpacePanel = panel;
+  _newSpaceFields = @{
+    @"emoji" : emoji, @"name" : name, @"profile" : profile, @"swatches" : swatches, @"title" : title, @"subtitle" : sub,
+    @"field" : field, @"profileRow" : profileRow, @"profileLabel" : profileLabel, @"theme" : themeButton,
+    @"themeRow" : themeRow, @"swatchRow" : swatchRow, @"create" : create, @"cancel" : cancel, @"dark" : @(dark)
+  };
   _newSpaceSwatch = 0;
   [self newSpaceSwatchClicked:swatches.firstObject];
-  __weak MainWindowController* weakSelf = self;
-  [card beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
-    MainWindowController* me = weakSelf;
-    if (!me) return;
-    if (r == NSAlertFirstButtonReturn) [me createSpaceFromCard];
-    me->_newSpaceCard = nil;
-    me->_newSpaceFields = nil;
-  }];
+  [self layoutSidebar];
+  [self layoutNewSpacePanel];
+  [self updateNewSpaceCreateButton];
+  [self.window makeFirstResponder:name];
+}
+- (void)layoutNewSpacePanel {
+  CGFloat H = NSHeight(_newSpacePanel.bounds);
+  NSButton* create = _newSpaceFields[@"create"];
+  NSButton* cancel = _newSpaceFields[@"cancel"];
+  [create setFrameOrigin:NSMakePoint(6, H - 70)];
+  [cancel setFrameOrigin:NSMakePoint(6, H - 26)];
+}
+- (void)updateNewSpaceCreateButton {
+  NSButton* create = _newSpaceFields[@"create"];
+  if (!create) return;
+  BOOL dark = [_newSpaceFields[@"dark"] boolValue];
+  NSString* name = [((NSTextField*)_newSpaceFields[@"name"]).stringValue
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  create.enabled = name.length > 0;
+  create.layer.backgroundColor = NewSpaceCreateColor(dark, create.enabled).CGColor;
+  create.attributedTitle = [[NSAttributedString alloc]
+      initWithString:@"Create Space"
+          attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+                       NSForegroundColorAttributeName : [NSColor colorWithWhite:1 alpha:create.enabled ? 1 : 0.6]}];
+}
+- (void)newSpaceThemeClicked:(id)sender {
+  NSView* row = _newSpaceFields[@"swatchRow"];
+  row.hidden = !row.hidden;
+}
+- (void)newSpaceCreateClicked:(id)sender { [self finishNewSpace:YES]; }
+- (void)newSpaceCancelClicked:(id)sender { [self finishNewSpace:NO]; }
+- (void)finishNewSpace:(BOOL)create {
+  if (!_newSpacePanel || _newSpacePanel.hidden) return;
+  if (create && ![_newSpaceFields[@"create"] isEnabled]) {
+    NSBeep();
+    return;
+  }
+  if (create) [self createSpaceFromCard];
+  [_newSpacePanel removeFromSuperview];
+  _newSpacePanel = nil;
+  _newSpaceFields = nil;
+  [self layoutSidebar];
+  [self updateFavoritesGrid];
 }
 - (void)newSpaceSwatchClicked:(NSButton*)sender {
   _newSpaceSwatch = (NSUInteger)sender.tag;
@@ -10562,17 +11291,53 @@ static NSArray<NSString*>* NewSpaceSwatches() {
 }
 // Tests (V54): the card's parts, and filling it as a person would.
 - (NSString*)newSpaceCardLook {
-  return [NSString stringWithFormat:@"card=%d emoji=%d name=%d profiles=%ld swatches=%lu", _newSpaceCard.isShown,
+  return [NSString stringWithFormat:@"card=%d emoji=%d name=%d profiles=%ld swatches=%lu",
+                                    _newSpacePanel && !_newSpacePanel.hidden,
                                     _newSpaceFields[@"emoji"] != nil, _newSpaceFields[@"name"] != nil,
                                     (long)((NSPopUpButton*)_newSpaceFields[@"profile"]).numberOfItems,
                                     (unsigned long)[_newSpaceFields[@"swatches"] count]];
 }
-- (ArcAlert*)newSpaceCardForTest { return _newSpaceCard; }
+- (NSDictionary*)newSpacePanelFactsForTest {
+  BOOL shown = _newSpacePanel && !_newSpacePanel.hidden;
+  NSMutableDictionary* f = [@{
+    @"shown" : @(shown), @"listHidden" : @(_sidebarScroll.hidden && _favGrid.hidden && _spaceHeader.alphaValue < 0.5),
+    @"addressHidden" : @(_addressPill.hidden)
+  } mutableCopy];
+  if (!shown) return f;
+  NSDictionary* d = _newSpaceFields;
+  f[@"inSidebar"] = @([_newSpacePanel isDescendantOf:_sidebar] && NSHeight(_newSpacePanel.frame) > 300 &&
+                      _newSpacePanel.window == self.window);
+  f[@"title"] = ((NSTextField*)d[@"title"]).stringValue;
+  f[@"subtitle"] = ((NSTextField*)d[@"subtitle"]).stringValue;
+  f[@"placeholder"] = ((NSTextField*)d[@"name"]).placeholderString ?: @"";
+  f[@"createTitle"] = ((NSButton*)d[@"create"]).attributedTitle.string;
+  f[@"cancelTitle"] = ((NSButton*)d[@"cancel"]).attributedTitle.string;
+  f[@"createEnabled"] = @([d[@"create"] isEnabled]);
+  f[@"iconWell"] = @([d[@"emoji"] isDescendantOf:d[@"field"]] && NSMinX(((NSView*)d[@"emoji"]).frame) <
+                                                                    NSMinX(((NSView*)d[@"name"]).frame));
+  f[@"profileLabel"] = ((NSTextField*)d[@"profileLabel"]).stringValue;
+  f[@"profileTitle"] = ((NSPopUpButton*)d[@"profile"]).titleOfSelectedItem ?: @"";
+  f[@"themeTitle"] = [((NSButton*)d[@"theme"]).attributedTitle.string
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  CGFloat yt = NSMinY([d[@"title"] frame]), yf = NSMinY([d[@"field"] frame]), yp = NSMinY([d[@"profileRow"] frame]),
+          yh = NSMinY([d[@"themeRow"] frame]), yc = NSMinY([d[@"create"] frame]), yx = NSMinY([d[@"cancel"] frame]);
+  f[@"order"] = @(yt < yf && yf < yp && yp < yh && yh + 100 < yc && yc < yx &&
+                  NSMaxY([d[@"cancel"] frame]) <= NSHeight(_newSpacePanel.bounds));
+  f[@"frames"] = [NSString stringWithFormat:@"title=%.0f field=%.0f profile=%.0f theme=%.0f create=%.0f cancel=%.0f H=%.0f", yt,
+                                            yf, yp, yh, yc, yx, NSHeight(_newSpacePanel.bounds)];
+  return f;
+}
+- (void)typeNewSpaceNameForTest:(NSString*)name {
+  ((NSTextField*)_newSpaceFields[@"name"]).stringValue = name;
+  [self updateNewSpaceCreateButton];
+}
+- (void)finishNewSpaceForTest:(BOOL)create { [self finishNewSpace:create]; }
 - (void)fillNewSpaceCard:(NSString*)name emoji:(NSString*)emoji swatch:(NSUInteger)swatch {
   ((NSTextField*)_newSpaceFields[@"name"]).stringValue = name ?: @"";
   ((NSTextField*)_newSpaceFields[@"emoji"]).stringValue = emoji ?: @"";
   NSArray* sw = _newSpaceFields[@"swatches"];
   if (swatch < sw.count) [self newSpaceSwatchClicked:sw[swatch]];
+  [self updateNewSpaceCreateButton];
 }
 
 - (IBAction)renameCurrentSpace:(id)sender {
@@ -10894,6 +11659,20 @@ static NSArray<NSString*>* NewSpaceSwatches() {
   CGFloat topInset = card && !bar ? (alone ? kCardInsetSide : kCardInsetTop) : 0;
   _content.layer.cornerRadius = card ? kCardRadius : 0;
   _content.frame = NSMakeRect(x + left, bottom, b.size.width - x - left - right, b.size.height - top - topInset - bottom);
+  _pageCardFullFrame = _content.frame;
+  if (_pageDropSide > 0) {
+    NSRect pane = [self pageDropPaneRectForSide:_pageDropSide - 1];
+    NSRect keep = _pageCardFullFrame;
+    const CGFloat gap = 10;
+    switch (_pageDropSide - 1) {
+      case 0: keep.size.width = NSMinX(pane) - gap - NSMinX(keep); break;  // pane on the right
+      case 1: keep.size.width = NSMaxX(keep) - NSMaxX(pane) - gap; keep.origin.x = NSMaxX(pane) + gap; break;
+      case 2: keep.size.height = NSMaxY(keep) - NSMaxY(pane) - gap; keep.origin.y = NSMaxY(pane) + gap; break;  // bottom
+      default: keep.size.height = NSMinY(pane) - gap - NSMinY(keep); break;  // top
+    }
+    _content.frame = keep;
+    _pageDropPane.frame = pane;
+  }
   _cardEdge.frame = _content.frame;
   _cardEdge.hidden = !card;
   _sidebarEdge.frame = NSMakeRect(x - 4, 0, 8, b.size.height - 40);  // not over the window's top bar icons
@@ -12272,11 +13051,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
   [NSPasteboard.generalPasteboard setString:[NSString stringWithFormat:@"[%@](%@)", title, item.url]
                                     forType:NSPasteboardTypeString];
 }
-- (void)menuRename:(NSMenuItem*)sender {
-  ArcItem* item = sender.representedObject;
-  NSString* name = [self askForSpaceName:@"Rename" initial:item.displayTitle];
-  if (name.length) [self renameItem:item to:name];
-}
+- (void)menuRename:(NSMenuItem*)sender { [self beginInlineRenameOfItem:sender.representedObject]; }
 - (void)menuDuplicate:(NSMenuItem*)sender { [self duplicateItem:sender.representedObject]; }
 - (void)menuTogglePin:(NSMenuItem*)sender {
   ArcItem* item = sender.representedObject;
@@ -12872,6 +13647,52 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
   }
 }
 
+// Arc's command bar has actions no menu holds (Arc's own titles; the other words find them too): Close All Folders,
+// Reveal All Folders (this Space's folders), Duplicate current tab and Rename current item.
+- (void)collectCommandOnlyActions:(NSString*)q into:(NSMutableArray<NSDictionary*>*)out {
+  static NSArray<NSArray*>* const kActions = @[
+    @[ @"Close All Folders", @"closeAllFolders:", @"Folders", @[ @"hide all folders" ] ],
+    @[ @"Reveal All Folders", @"expandAllFolders:", @"Folders", @[ @"open all folders", @"show all folders" ] ],
+    @[ @"Duplicate current tab", @"duplicateCurrentTab:", @"Tabs", @[ @"copy current tab" ] ],
+    @[ @"Rename current item", @"renameCurrentItem:", @"Tabs", @[ @"change current item name" ] ],
+  ];
+  for (NSArray* a in kActions) {
+    if (([a[1] isEqual:@"duplicateCurrentTab:"] || [a[1] isEqual:@"renameCurrentItem:"]) && !_shown) continue;
+    double m = MatchScore(q, a[0], nil);
+    for (NSString* alias in a[3]) m = MAX(m, MatchScore(q, alias, nil));
+    if (m <= 0) continue;
+    NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:a[0] action:NSSelectorFromString(a[1]) keyEquivalent:@""];
+    mi.target = self;
+    [out addObject:@{ @"kind" : @"action", @"title" : a[0], @"subtitle" : a[2],
+                      @"key" : [@"action:" stringByAppendingString:a[1]], @"item" : mi, @"score" : @(m + 0.5) }];
+  }
+}
+- (IBAction)duplicateCurrentTab:(id)sender {
+  if (_shown) [self duplicateItem:_shown];
+}
+- (IBAction)renameCurrentItem:(id)sender {
+  if (!_shown) return;
+  [self revealCurrentTabInSidebar:sender];
+  [self beginInlineRenameOfItem:_shown];
+}
+- (void)setAllFoldersExpanded:(BOOL)open {
+  NSMutableArray<ArcItem*>* folders = [NSMutableArray array];  // parents before their children
+  NSMutableArray<ArcItem*>* stack = [[self sectionsOfSpace:_space] mutableCopy];
+  while (stack.count) {
+    ArcItem* it = stack.firstObject;
+    [stack removeObjectAtIndex:0];
+    if (it.isFolder) [folders addObject:it];
+    if (it.isFolder || it.isSection) [stack addObjectsFromArray:it.children];
+  }
+  if (open)
+    for (ArcItem* f in folders) [_outline expandItem:f];
+  else
+    for (ArcItem* f in folders.reverseObjectEnumerator) [_outline collapseItem:f];
+  for (ArcItem* f in folders) [_outline reloadItem:f];  // folder icons show open / closed
+}
+- (IBAction)closeAllFolders:(id)sender { [self setAllFoldersExpanded:NO]; }
+- (IBAction)expandAllFolders:(id)sender { [self setAllFoldersExpanded:YES]; }
+
 - (NSArray<NSDictionary*>*)commandSuggestionsFor:(NSString*)text {
   NSString* q = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
   NSDictionary* picks = SettingObject(kSettingCommandPicks);
@@ -12949,6 +13770,7 @@ static double MatchScore(NSString* q, NSString* title, NSString* url) {
                              @"space" : sp, @"score" : @(m + 1.2) }];
     }
     [self collectMenuActions:NSApp.mainMenu query:q into:ranked];
+    [self collectCommandOnlyActions:q into:ranked];
   }
   NSUInteger scanned = 0;
   for (ArchivedTab* v in _history.visits.reverseObjectEnumerator) {
@@ -13318,6 +14140,16 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
 }
 
 - (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)command {
+  if (control && control == _newSpaceFields[@"name"]) {  // Arc: Return creates the Space, Esc cancels
+    if (command == @selector(insertNewline:)) {
+      [self finishNewSpace:YES];
+      return YES;
+    }
+    if (command == @selector(cancelOperation:)) {
+      [self finishNewSpace:NO];
+      return YES;
+    }
+  }
   if (control == _findField) {
     if (command == @selector(insertNewline:)) {
       BOOL shift = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) != 0;
@@ -13646,6 +14478,8 @@ static BOOL RemoveItem(ArcItem* parent, ArcItem* target) {
   NSArray<ArcItem*>* remaining = _space.allTabs;
   ArcItem* next = nil;
   for (NSUInteger i = MIN(index, remaining.count); i < remaining.count && !next; ++i)
+    if (remaining[i].browserId) next = remaining[i];
+  for (NSUInteger i = MIN(index, remaining.count); i-- > 0 && !next;)  // the bottom tab: the one above, as in Arc
     if (remaining[i].browserId) next = remaining[i];
   for (ArcItem* t in remaining)
     if (!next && t.browserId) next = t;
@@ -14274,6 +15108,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 - (void)replacePinnedURLWithCurrent:(ArcItem*)item {
   if (![self isPinnedItem:item] || !item.url.length) return;
   item.pinnedURL = [self itemCurrentURL:item];
+  [_outline reloadItem:item];  // the navigated-away slash goes
   [self scheduleSave];
 }
 
@@ -14374,6 +15209,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     [self refreshSuggestions];
     if (grew) [self inlineCompleteCommandField];
   }
+  if (note.object == _newSpaceFields[@"name"]) [self updateNewSpaceCreateButton];
 }
 
 // Arc's inline autocomplete: while the typed text is the start of an open tab's or a visited page's address (its
@@ -14463,9 +15299,18 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   if (field == _commandField || field == _findField) return;
   NSInteger row = [_outline rowForView:field];
   ArcItem* item = row >= 0 ? [_outline itemAtRow:row] : nil;
-  if (!item || item.isSection || !field.stringValue.length) return;
-  item.title = field.stringValue;
-  [self scheduleSave];
+  if (!item || item.isSection) return;
+  field.editable = item.isFolder;  // a tab's name is edited only on a double-click or Rename
+  if (!field.stringValue.length || [field.stringValue isEqualToString:item.displayTitle]) {
+    [_outline reloadItem:item];
+    return;
+  }
+  if (item.isFolder) {
+    item.title = field.stringValue;
+    [self scheduleSave];
+  } else {
+    [self renameItem:item to:field.stringValue];
+  }
 }
 
 #pragma mark Drag and drop
@@ -14479,7 +15324,13 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 }
 
 // V21: the dragged row lifts off the list: its own pill, a little larger, with a soft shadow under it.
-- (NSImage*)liftedDragImageForRow:(NSInteger)row {
+- (NSImage*)liftedDragImageForRow:(NSInteger)row { return [self liftedDragImageForRow:row badge:0]; }
+// Arc (arc-parity 6, shots/arc/6/multi-drag2-*): several rows lift as a stack, the first with a red count badge at
+// the top-left of its icon.
+- (NSImage*)liftedDragImageForTestRow:(NSInteger)row badge:(NSUInteger)count {
+  return [self liftedDragImageForRow:row badge:count];
+}
+- (NSImage*)liftedDragImageForRow:(NSInteger)row badge:(NSUInteger)count {
   NSView* rv = [_outline rowViewAtRow:row makeIfNecessary:YES];
   if (!rv || NSIsEmptyRect(rv.bounds)) return nil;
   NSBitmapImageRep* rep = [rv bitmapImageRepForCachingDisplayInRect:rv.bounds];
@@ -14502,18 +15353,36 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     [(dark ? [NSColor colorWithSRGBRed:0.2 green:0.2 blue:0.26 alpha:0.96] : [NSColor colorWithWhite:1 alpha:0.97]) setFill];
     [p fill];
     [NSGraphicsContext restoreGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
     [p addClip];
     [rowImage drawInRect:pill];
+    [NSGraphicsContext restoreGraphicsState];
+    if (count > 1) {
+      NSString* label = [NSString stringWithFormat:@"%lu", (unsigned long)count];
+      NSDictionary* attrs = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:10 weight:NSFontWeightBold],
+        NSForegroundColorAttributeName : NSColor.whiteColor
+      };
+      NSSize ts = [label sizeWithAttributes:attrs];
+      CGFloat d = 15, bw = MAX(d, ts.width + 8);
+      // The icon's top-left corner: 10 pt in, centered in the row's height (16 pt icon).
+      NSPoint c = NSMakePoint(pad + 10 * scale, pad + (sz.height - 2 * pad) / 2 + 8 * scale);
+      NSRect b = NSMakeRect(c.x - bw / 2, c.y - d / 2, bw, d);
+      [[NSColor colorWithSRGBRed:0.98 green:0.23 blue:0.25 alpha:1] setFill];
+      [[NSBezierPath bezierPathWithRoundedRect:b xRadius:d / 2 yRadius:d / 2] fill];
+      [label drawAtPoint:NSMakePoint(NSMidX(b) - ts.width / 2, NSMidY(b) - ts.height / 2) withAttributes:attrs];
+    }
     return YES;
   }];
 }
 - (void)outlineView:(NSOutlineView*)ov draggingSession:(NSDraggingSession*)session willBeginAtPoint:(NSPoint)screenPoint
            forItems:(NSArray*)draggedItems {
   session.animatesToStartingPositionsOnCancelOrFail = YES;
+  if (draggedItems.count > 1) session.draggingFormation = NSDraggingFormationStack;  // Arc: a stack with a count
   [session enumerateDraggingItemsWithOptions:0 forView:ov classes:@[ NSPasteboardItem.class ] searchOptions:@{}
                                   usingBlock:^(NSDraggingItem* d, NSInteger idx, BOOL* stop) {
     NSInteger row = idx < (NSInteger)draggedItems.count ? [ov rowForItem:draggedItems[(NSUInteger)idx]] : -1;
-    NSImage* img = row >= 0 ? [self liftedDragImageForRow:row] : nil;
+    NSImage* img = row >= 0 ? [self liftedDragImageForRow:row badge:idx == 0 ? draggedItems.count : 0] : nil;
     if (!img) return;
     NSRect rr = [ov rectOfRow:row];
     NSRect f = NSMakeRect(NSMinX(rr) - (img.size.width - NSWidth(rr)) / 2, NSMinY(rr) - (img.size.height - NSHeight(rr)) / 2,
@@ -14552,13 +15421,15 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   BOOL highlight = YES;
   if (folderRow >= 0) {
     SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:folderRow makeIfNecessary:YES];
-    BOOL was = rv.targetForDropOperation;
-    rv.targetForDropOperation = YES;
-    highlight = [rv respondsToSelector:@selector(dropHighlightShown)] && [rv dropHighlightShown];
-    rv.targetForDropOperation = was;
+    BOOL was = rv.dropTarget;  // what the list's own drop feedback sets (feedback style None)
+    rv.dropTarget = YES;
+    highlight = [rv dropHighlightShown];
+    rv.dropTarget = was;
   }
-  return [NSString stringWithFormat:@"gap=%d lifted=%d folderHighlight=%d pageSplit=%d",
-                                    _outline.draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleGap,
+  // Arc's drop line, not a gap (arc-parity 6; SELFTEST-DRAGLINE checks the line itself).
+  return [NSString stringWithFormat:@"dropLine=%d lifted=%d folderHighlight=%d pageSplit=%d",
+                                    _outline.draggingDestinationFeedbackStyle == NSTableViewDraggingDestinationFeedbackStyleNone &&
+                                        [_outline respondsToSelector:@selector(showDropLineAtY:from:to:)],
                                     lifted, highlight, [_content isKindOfClass:PageDropView.class]];
 }
 
@@ -14571,6 +15442,37 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
   return nil;
 }
 
+// A web link dragged in from a page (or another app), nil for a file: Arc adds a tab for a link and nothing for a file.
+- (NSString*)sidebarDropLink:(id<NSDraggingInfo>)info {
+  if ([self draggedItem:info]) return nil;
+  NSURL* url = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:@{}].firstObject;
+  if (!url || url.isFileURL || !url.scheme.length) return nil;
+  return url.absoluteString;
+}
+
+// Every row being dragged, in list order (several when rows were Shift- or Cmd-selected); a row inside another dragged
+// folder goes with its folder.
+- (NSArray<ArcItem*>*)draggedItems:(id<NSDraggingInfo>)info {
+  NSMutableArray<ArcItem*>* all = [NSMutableArray array];
+  for (NSPasteboardItem* pi in info.draggingPasteboard.pasteboardItems) {
+    NSString* itemID = [pi stringForType:kSidebarItemPasteboardType];
+    if (!itemID) continue;
+    ArcItem* found = nil;
+    for (ArcSpace* sp in _spaces)  // the sidebar may have sprung to another Space mid-drag
+      for (ArcItem* section in [self sectionsOfSpace:sp])
+        if (!found) found = [self itemWithID:itemID under:section];
+    if (found && ![all containsObject:found]) [all addObject:found];
+  }
+  NSMutableArray<ArcItem*>* top = [NSMutableArray array];
+  for (ArcItem* it in all) {
+    BOOL inside = NO;
+    for (ArcItem* other in all)
+      if (other != it && Contains(other, it)) inside = YES;
+    if (!inside) [top addObject:it];
+  }
+  return top;
+}
+
 - (ArcItem*)draggedItem:(id<NSDraggingInfo>)info {
   NSString* itemID = [info.draggingPasteboard stringForType:kSidebarItemPasteboardType];
   if (!itemID) return nil;
@@ -14578,6 +15480,9 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     ArcItem* found = [self itemWithID:itemID under:section];
     if (found) return found;
   }
+  for (ArcSpace* sp in _spaces)  // dragged from another Space; the sidebar sprang here (Arc)
+    for (ArcItem* section in [self sectionsOfSpace:sp])
+      if (ArcItem* found = [self itemWithID:itemID under:section]) return found;
   return nil;
 }
 
@@ -14587,30 +15492,173 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
             proposedChildIndex:(NSInteger)index {
   ArcItem* dragged = [self draggedItem:info];
   ArcItem* target = item;
-  if (!dragged || !target) return NSDragOperationNone;
-  if (!(target.isSection || target.isFolder)) {
-    // Dropped onto a tab: insert just after it in its parent.
-    ArcItem* parent = [self parentOfItem:target];
-    if (!parent) return NSDragOperationNone;
-    [ov setDropItem:parent dropChildIndex:[parent.children indexOfObject:target] + 1];
-    target = parent;
+  NSInteger at = index;
+  SidebarOutlineView* sov = [ov isKindOfClass:SidebarOutlineView.class] ? (SidebarOutlineView*)ov : nil;
+  NSString* link = dragged ? nil : [self sidebarDropLink:info];
+  if ((!dragged && !link) || ![self resolveSidebarDrop:info outline:ov item:&target index:&at]) {
+    [sov hideDropFeedback];
+    return NSDragOperationNone;
   }
-  if (Contains(dragged, target)) return NSDragOperationNone;
+  if (target != item || at != index) [ov setDropItem:target dropChildIndex:at];
+  if (link) {  // a link from a page: a new tab at the line
+    if (target == _space.favorites) {
+      [sov hideDropFeedback];
+      return NSDragOperationNone;
+    }
+    [self showSidebarDropFeedback:sov parent:target index:at];
+    return NSDragOperationCopy;
+  }
+  if (Contains(dragged, target)) {
+    [sov hideDropFeedback];
+    return NSDragOperationNone;
+  }
+  if ([self sectionContaining:dragged] == _space.favorites && ![gSidebarDragLook hasPrefix:@"row"])
+    SetDragImage(info, ov, [self rowLookImageForItem:dragged], @"row");
+  [self showSidebarDropFeedback:sov parent:target index:at];
   return NSDragOperationMove;
+}
+
+// A Favorite (not in the list) drawn as a lifted list row: its icon and title in the same pill as a dragged row.
+- (NSImage*)rowLookImageForItem:(ArcItem*)item {
+  const CGFloat pad = 12, scale = 1.04;
+  CGFloat w = NSWidth(_outline.bounds) > 40 ? NSWidth(_outline.bounds) - 8 : 212;
+  NSSize sz = NSMakeSize(ceil(w * scale) + 2 * pad, ceil(kRowHeight * scale) + 2 * pad);
+  BOOL dark = IsDark(_outline);
+  NSImage* icon = [self iconImageForItem:item];
+  NSString* title = item.displayTitle ?: @"";
+  return [NSImage imageWithSize:sz flipped:NO drawingHandler:^BOOL(NSRect r) {
+    NSRect pill = NSMakeRect(pad, pad, sz.width - 2 * pad, sz.height - 2 * pad);
+    NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:kRowRadius yRadius:kRowRadius];
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow* sh = [NSShadow new];
+    sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.35];
+    sh.shadowBlurRadius = 10;
+    sh.shadowOffset = NSMakeSize(0, -4);
+    [sh set];
+    [(dark ? [NSColor colorWithSRGBRed:0.2 green:0.2 blue:0.26 alpha:0.96] : [NSColor colorWithWhite:1 alpha:0.97]) setFill];
+    [p fill];
+    [NSGraphicsContext restoreGraphicsState];
+    [icon drawInRect:NSMakeRect(NSMinX(pill) + 10 * scale, NSMidY(pill) - 8 * scale, 16 * scale, 16 * scale)];
+    NSDictionary* attrs = @{
+      NSFontAttributeName : [NSFont systemFontOfSize:13 * scale weight:NSFontWeightMedium],
+      NSForegroundColorAttributeName : dark ? NSColor.whiteColor : NSColor.blackColor
+    };
+    NSSize ts = [title sizeWithAttributes:attrs];
+    NSRect tr = NSMakeRect(NSMinX(pill) + 36 * scale, NSMidY(pill) - ts.height / 2, NSWidth(pill) - 46 * scale, ts.height);
+    NSMutableParagraphStyle* ps = [NSMutableParagraphStyle new];
+    ps.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSMutableDictionary* a2 = [attrs mutableCopy];
+    a2[NSParagraphStyleAttributeName] = ps;
+    [title drawInRect:tr withAttributes:a2];
+    return YES;
+  }];
+}
+- (NSString*)sidebarDragLookForTest { return gSidebarDragLook; }
+
+// Where a drop in the list lands, as in Arc (arc-parity 6, shots/arc/6/onto-folder-row-*): onto a tab = just after it;
+// onto a folder row's upper half = just before the folder; its lower half = the folder's first child; onto a section
+// = its end. A folder row never lights up as a target; the drop line always shows the spot. Returns NO for no spot.
+- (BOOL)resolveSidebarDrop:(id<NSDraggingInfo>)info
+                   outline:(NSOutlineView*)ov
+                      item:(ArcItem* __strong*)item
+                     index:(NSInteger*)index {
+  ArcItem* target = *item;
+  NSInteger at = *index;
+  if (!target) return NO;
+  if (!(target.isSection || target.isFolder)) {
+    ArcItem* parent = [self parentOfItem:target];
+    if (!parent) return NO;
+    at = (NSInteger)[parent.children indexOfObject:target] + 1;
+    target = parent;
+  } else if (at == NSOutlineViewDropOnItemIndex && target.isFolder) {
+    NSInteger row = [ov rowForItem:target];
+    NSPoint p = [ov convertPoint:info.draggingLocation fromView:nil];
+    if (row >= 0 && p.y < NSMidY([ov rectOfRow:row])) {  // the list is flipped: upper half
+      ArcItem* parent = [self parentOfItem:target];
+      if (!parent) return NO;
+      at = (NSInteger)[parent.children indexOfObject:target];
+      target = parent;
+    } else {
+      at = 0;
+    }
+  } else if (at == NSOutlineViewDropOnItemIndex) {
+    at = (NSInteger)target.children.count;
+  }
+  *item = target;
+  *index = at;
+  return YES;
+}
+
+// Arc's drop line (arc-parity 6): on the boundary above the row the tab will land before (or below the parent's last
+// visible row, or under a closed folder's row), from 2 pt left of that level's icons to the pill's right edge.
+- (void)showSidebarDropFeedback:(SidebarOutlineView*)ov parent:(ArcItem*)parent index:(NSInteger)index {
+  if (!ov) return;
+  if (index == NSOutlineViewDropOnItemIndex) {
+    [ov showDropOnRow:[ov rowForItem:parent]];
+    return;
+  }
+  NSInteger row = -1;
+  CGFloat y = 0;
+  if (index < (NSInteger)parent.children.count) {
+    row = [ov rowForItem:parent.children[(NSUInteger)index]];
+    if (row >= 0) y = NSMinY([ov rectOfRow:row]);
+    if (row < 0 && index == 0 && parent.isFolder) {  // a closed folder: under its row
+      row = [ov rowForItem:parent];
+      if (row >= 0) y = NSMaxY([ov rectOfRow:row]);
+    }
+  } else {
+    ArcItem* last = parent;
+    while (last.children.count && [ov isItemExpanded:last]) last = last.children.lastObject;
+    row = [ov rowForItem:last];
+    if (row >= 0) y = NSMaxY([ov rectOfRow:row]);
+  }
+  if (row < 0) {
+    [ov hideDropFeedback];
+    return;
+  }
+  NSRect rr = [ov rectOfRow:row];
+  NSInteger level = [ov levelForItem:parent] + 1;
+  CGFloat icon = NSMinX(rr) + MAX(0, level - 1) * ov.indentationPerLevel + 10;  // that level's icons (cell x 10)
+  [ov showDropLineAtY:y from:icon - 2 to:NSMaxX(rr) - 4];
 }
 
 - (BOOL)outlineView:(NSOutlineView*)ov acceptDrop:(id<NSDraggingInfo>)info item:(id)item childIndex:(NSInteger)index {
   ArcItem* dragged = [self draggedItem:info];
   ArcItem* target = item;
-  if (!dragged || !target) return NO;
-  if (index == NSOutlineViewDropOnItemIndex) index = target.children.count;
-  ArcItem* from = [self sectionContaining:dragged];
-  BOOL moved = [self moveItem:dragged toParent:target index:index];
-  if (!moved) return NO;
+  NSString* link = dragged ? nil : [self sidebarDropLink:info];
+  if ((!dragged && !link) || ![self resolveSidebarDrop:info outline:ov item:&target index:&index]) return NO;
+  if (link) {  // Arc: the link opens as a new tab at the line, in the background, named from the link
+    if (target == _space.favorites) return NO;
+    [self openInNewTab:link background:YES];
+    ArcItem* tab = _space.unpinned.children.firstObject;
+    if (![tab.url isEqual:ResolveCommandBarInput(link)]) return NO;
+    NSString* name = [info.draggingPasteboard stringForType:@"public.url-name"];
+    if (name.length) tab.title = name;
+    [self moveItem:tab toParent:target index:target == _space.unpinned ? index + 1 : index];
+    [self scheduleSave];
+    return YES;
+  }
+  // Arc: several selected rows land together, in their order, at the line.
+  NSArray<ArcItem*>* all = [self draggedItems:info];
+  if (![all containsObject:dragged]) all = @[ dragged ];
+  BOOL movedAny = NO, favorites = NO;
+  NSInteger at = index;
+  for (ArcItem* d in all) {
+    if (Contains(d, target)) continue;
+    if (![self sectionContaining:d] && ![self adoptItemFromOtherSpace:d]) continue;  // from another Space
+    ArcItem* from = [self sectionContaining:d];
+    if (![self moveItem:d toParent:target index:at]) continue;
+    at = (NSInteger)[target.children indexOfObject:d] + 1;
+    movedAny = YES;
+    // Dragged into Today from Pinned or Favorites: an ordinary tab again (as Unpin / Remove from Favorites do).
+    if ([self sectionContaining:d] == _space.unpinned && from != _space.unpinned) [self clearPinnedURLs:d];
+    // Dragged from Today into Pinned: pinned like Cmd+D, its address becomes the pinned one (Arc).
+    if ([self sectionContaining:d] == _space.pinned && from == _space.unpinned) [self markPinnedURLs:d];
+    if (from == _space.favorites) favorites = YES;
+  }
+  if (!movedAny) return NO;
   ReorderHaptic();  // Arc: haptic feedback when reordering tabs
-  // Dragged into Today from Pinned or Favorites: an ordinary tab again (as Unpin / Remove from Favorites do).
-  if ([self sectionContaining:dragged] == _space.unpinned && from != _space.unpinned) [self clearPinnedURLs:dragged];
-  if (from == _space.favorites) [self updateFavoritesGrid];  // a Favorite dragged out of the grid into the list
+  if (favorites) [self updateFavoritesGrid];  // a Favorite dragged out of the grid into the list
   return YES;
 }
 
@@ -14822,7 +15870,12 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
   if (!_shown) return;
   if (_libraryShown) [self hideLibrary];
   if (_sidebar.hidden) [self toggleSidebar:sender];
-  for (ArcItem* p = [self parentOfItem:_shown]; p; p = [self parentOfItem:p]) [_outline expandItem:p];
+  NSMutableArray<ArcItem*>* chain = [NSMutableArray array];  // outermost folder first: a closed parent hides its rows
+  for (ArcItem* p = [self parentOfItem:_shown]; p; p = [self parentOfItem:p]) [chain insertObject:p atIndex:0];
+  for (ArcItem* p in chain) {
+    [_outline expandItem:p];
+    if (p.isFolder) [_outline reloadItem:p];  // its icon shows open
+  }
   [self selectSidebarRowFor:_shown];
   NSInteger row = [_outline rowForItem:_shown];
   if (row >= 0) [_outline scrollRowToVisible:row];
