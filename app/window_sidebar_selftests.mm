@@ -203,8 +203,79 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// A press (one click, or the second click of a double-click) at `p` (window coordinates) on whatever view is there,
+// as AppKit delivers it: hit-tested from the frame view. Returns the hit view's class.
+static NSString* ClickInWindow(NSWindow* win, NSPoint p, NSInteger clicks) {
+  NSView* frameView = win.contentView.superview ?: win.contentView;
+  NSView* hit = [frameView hitTest:p];
+  if (!hit) return @"nothing";
+  NSEvent* (^event)(NSEventType, NSInteger) = ^NSEvent*(NSEventType type, NSInteger n) {
+    return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:n
+                              pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+  };
+  for (NSInteger n = 1; n <= clicks; ++n) {
+    [NSApp postEvent:event(NSEventTypeLeftMouseUp, n) atStart:NO];  // ends any tracking loop the press starts
+    [hit mouseDown:event(NSEventTypeLeftMouseDown, n)];
+    while ([NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]) {
+    }
+  }
+  return NSStringFromClass(hit.class);
+}
+
+// SELFTEST-SIDEBARDOUBLECLICK: double-clicking the empty top of the sidebar does what macOS's "Double-click a
+// window's title bar to" says, as in Arc (its WindowDraggableView reads AppleActionOnDoubleClick: Maximize, Minimize,
+// None); double-clicking empty sidebar space below the rows opens a new tab (Arc's sidebarDoubleClick).
+// Fields: zoom (Maximize zooms), minimize (Minimize minimises), none (None does nothing), unset (no setting zooms, as
+// macOS), single (one click does nothing), emptyNewTab (empty space opens the new-tab command bar), rowNoNewTab (a
+// double-click on a tab row doesn't).
+static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://dblclick.example/", "<html><title>Double</title><body>d</body></html>");
+  [w openInNewTab:@"https://dblclick.example/"];  // a Today row to double-click
+  After(1, ^{
+  NSWindow* win = w.window;
+  NSPoint top = [w emptySidebarTopPointForTest];
+  NSString* (^topAction)(NSString*, NSInteger) = ^NSString*(NSString* pref, NSInteger clicks) {
+    [MainWindowController setTitleBarDoubleClickActionForTest:pref];
+    NSString* before = [w lastTitleBarDoubleClickForTest];
+    ClickInWindow(win, top, clicks);
+    NSString* after = [w lastTitleBarDoubleClickForTest];  // "<count>:<action>"
+    if ([after isEqual:before]) return @"-";
+    return [after substringFromIndex:[after rangeOfString:@":"].location + 1];
+  };
+  NSString* hitTop = ClickInWindow(win, top, 0);
+  BOOL zoom = [topAction(@"Maximize", 2) isEqual:@"zoom"];
+  BOOL minimize = [topAction(@"Minimize", 2) isEqual:@"minimize"];
+  NSString* noneGot = topAction(@"None", 2);
+  BOOL none = [noneGot isEqual:@"none"];
+  BOOL unset = [topAction(@"", 2) isEqual:@"zoom"];
+  BOOL single = [topAction(@"Maximize", 1) isEqual:@"-"];
+  [MainWindowController setTitleBarDoubleClickActionForTest:nil];
+  NSPoint space = [w emptySidebarSpacePointForTest];
+  [w hideCommandBar];
+  NSString* hitSpace = NSEqualPoints(space, NSZeroPoint) ? @"no-space" : ClickInWindow(win, space, 2);
+  BOOL emptyNewTab = [w commandBarOpenForNewTabForTest];
+  [w hideCommandBar];
+  After(0.5, ^{
+    NSRect row = [w sidebarRowFrameForTest:w.shownItem];
+    NSPoint rp = NSMakePoint(NSMidX(row), NSMidY(row));
+    ClickInWindow(win, rp, 2);
+    BOOL rowNoNewTab = !NSIsEmptyRect(row) && ![w commandBarOpenForNewTabForTest];
+    [w hideCommandBar];
+    std::printf("SELFTEST-SIDEBARDOUBLECLICK zoom=%d minimize=%d none=%d unset=%d single=%d emptyNewTab=%d rowNoNewTab=%d\n",
+                zoom, minimize, none, unset, single, emptyNewTab, rowNoNewTab);
+    if (!(zoom && minimize && none && unset && emptyNewTab))
+      std::printf("SELFTEST-SIDEBARDOUBLECLICK-DEBUG hitTop=%s hitSpace=%s none=%s top=%s\n", hitTop.UTF8String,
+                  hitSpace.UTF8String, noneGot.UTF8String, NSStringFromPoint(top).UTF8String);
+    std::fflush(stdout);
+    BrowserClient::SetTestResponse("https://dblclick.example/", "");
+    done();
+  });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, then); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, then); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -214,6 +285,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"sidebardoubleclick"]) {
+    After(3, ^{ RunSidebarDoubleClickCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"toastlook"]) {

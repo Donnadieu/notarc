@@ -151,6 +151,9 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Toasts ("Copied URL" with Undo) now show above Chrome-style pages too, fade in and out as in Arc and stay centred
   on the page when the window resizes. macOS's Reduce Motion now turns off every NotArc animation it should, and tests
   can force it either way. New checks: TOASTLOOK, REDUCEMOTION.
+- Double-clicks in the sidebar, as in Arc: on its empty top line they do what macOS's "Double-click a window's title
+  bar to" says (zoom, minimise or nothing); on empty space under the tabs they open a new tab. New check:
+  SIDEBARDOUBLECLICK.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

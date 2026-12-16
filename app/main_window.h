@@ -524,6 +524,16 @@ NSPasteboard* SelfTestPasteboard(void);
 // The status bubble (the hovered link's address at the card's bottom-left): CEF's status text for a browser.
 - (void)browser:(int)browserId statusText:(NSString*)text;
 - (int)shownBrowserIdForTest;
+// Double-clicks in the sidebar, as in Arc: on the empty top strip (Arc's WindowDraggableView) macOS's own setting
+// "Double-click a window's title bar to" (AppleActionOnDoubleClick: Maximize/zoom, Minimize, None); on empty sidebar
+// space below the rows, a new tab (Arc's sidebarDoubleClick). Tests force the setting (nil = macOS's) and read what
+// happened ("zoom", "minimize", "none") without moving the hidden window.
++ (void)setTitleBarDoubleClickActionForTest:(NSString*)action;
+- (NSString*)lastTitleBarDoubleClickForTest;
+- (NSPoint)emptySidebarTopPointForTest;        // window coordinates: the top strip between the toggle and back
+- (NSPoint)emptySidebarSpacePointForTest;      // window coordinates: below the last row (NSZeroPoint if none shows)
+- (BOOL)commandBarOpenForNewTabForTest;
+- (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)
 - (StatusBubble*)statusBubbleForTest;
 - (CGFloat)pageCardRadius;
 - (NSString*)pageCardEdgeStyle;  // tests: border alpha and shadow opacity of the page card (#122)

@@ -165,6 +165,7 @@ static NSColor* ColorFromHex(NSString* hex) {
 }
 
 static const CGFloat kToolbarHeight = 38;
+static const CGFloat kSidebarTopStrip = 47;  // the sidebar's top line (window buttons, toggle, back/forward/reload)
 // How much of the frame's blur the Space colour covers: Arc lets the desktop show through its frame. 0.30.13 covered
 // 84% (themes 90%) of the Sidebar material, whose own tint already hides 80% of the blur: ~3% of the desktop reached
 // the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
@@ -1540,6 +1541,11 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 - (NSRect)frameOfOutlineCellAtRow:(NSInteger)row { return NSZeroRect; }
 - (void)mouseDown:(NSEvent*)e {
   NSInteger row = [self rowAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  // Arc: double-clicking empty sidebar space under the rows opens a new tab (its "sidebarDoubleClick").
+  if (row < 0 && e.clickCount == 2 && [self.delegate respondsToSelector:@selector(newTab:)]) {
+    [(id)self.delegate newTab:self];
+    return;
+  }
   SidebarRowView* rv = row >= 0 ? (SidebarRowView*)[self rowViewAtRow:row makeIfNecessary:NO] : nil;
   if (![rv isKindOfClass:SidebarRowView.class]) rv = nil;
   rv.pressed = YES;
@@ -1815,6 +1821,22 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 // and in NotArc also whenever a Chrome-style page (its own child window) has key focus, i.e. while you use the page.
 // The buttons ask the window's (private) -hasKeyAppearance; claiming it keeps the system buttons themselves in colour in
 // active and inactive windows alike. NotArc's own views don't follow it (the sidebar dims through applyWindowActive).
+// The sidebar's top line (window buttons, toggle, back/forward/reload) is Arc's WindowDraggableView: its empty parts
+// take a double-click as the window's title bar does (see -performTitleBarDoubleClick).
+@interface SidebarTopStripView : NSView
+@property(nonatomic, weak) id target;
+@property(nonatomic) SEL doubleClickAction;
+@end
+@implementation SidebarTopStripView
+- (void)mouseDown:(NSEvent*)e {
+  if (e.clickCount == 2 && self.target && self.doubleClickAction) {
+    [NSApp sendAction:self.doubleClickAction to:self.target from:self];
+    return;
+  }
+  [super mouseDown:e];
+}
+@end
+
 @interface NotArcBrowserWindow : NSWindow
 @property(nonatomic) BOOL countsWindowDrags;  // tests: count window drags instead of running them
 @property(nonatomic) NSInteger windowDrags;
@@ -2751,6 +2773,7 @@ static char kSpaceIconFillerKey;
   NSUndoManager* _undo;
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
+  NSString* _lastTitleBarDoubleClick;  // tests
   StatusBubble* _statusBubble;       // the hovered link's address at the card's bottom-left
   NSSearchField* _findField;
   NSString* _findSeed;
@@ -3142,7 +3165,16 @@ static char kSpaceIconFillerKey;
   // 36 pt address pill (8 pt from each side, 46 pt from the top) with copy-link and site-settings buttons.
   // Arc: window buttons and these icons share one line centred 23.5 pt below the top; toggle centred at x 94,
   // back / forward / reload at 183 / 217 / 251.
-  _sidebarNav = [[NSView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 37, _sidebarWidth, 28)];
+  SidebarTopStripView* strip =  // the whole top line, under the nav row and the window buttons
+      [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - kSidebarTopStrip, _sidebarWidth, kSidebarTopStrip)];
+  strip.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
+  strip.target = self;
+  strip.doubleClickAction = @selector(performTitleBarDoubleClick);
+  [sidebar addSubview:strip positioned:NSWindowBelow relativeTo:nil];  // only where nothing else is
+  SidebarTopStripView* navRow = [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 37, _sidebarWidth, 28)];
+  navRow.target = self;
+  navRow.doubleClickAction = @selector(performTitleBarDoubleClick);
+  _sidebarNav = navRow;
   _sidebarNav.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
   NSArray* nav = @[ @[ @"sidebar.left", @"toggleSidebar:", @81 ], @[ @"arrow.left", @"goBack:", @170 ],
                     @[ @"arrow.right", @"goForward:", @204 ], @[ @"arrow.clockwise", @"reloadPage:", @238 ] ];
@@ -12592,6 +12624,42 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [_statusBubble showURL:text inCard:card parent:self.window];
 }
 - (int)shownBrowserIdForTest { return _shown.browserId; }
+static NSString* gTitleBarActionForTest;  // nil: macOS's own setting
+static NSUInteger gTitleBarDoubleClicks;
++ (void)setTitleBarDoubleClickActionForTest:(NSString*)action { gTitleBarActionForTest = [action copy]; }
+- (NSString*)lastTitleBarDoubleClickForTest {
+  return [NSString stringWithFormat:@"%lu:%@", (unsigned long)gTitleBarDoubleClicks, _lastTitleBarDoubleClick ?: @""];
+}
+// Arc's WindowDraggableView: a double-click does what System Settings > Desktop & Dock > "Double-click a window's
+// title bar to" says (AppleActionOnDoubleClick: Maximize, Minimize or None; macOS zooms when it isn't set). Newer
+// macOS also has "Fill", which Arc doesn't name; it zooms here, its nearest match.
+- (IBAction)performTitleBarDoubleClick {
+  NSString* pref = gTitleBarActionForTest ?: [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+  NSString* action = [pref isEqualToString:@"Minimize"] ? @"minimize" : [pref isEqualToString:@"None"] ? @"none" : @"zoom";
+  _lastTitleBarDoubleClick = action;
+  ++gTitleBarDoubleClicks;
+  if (self.selfTestProfiles) return;  // hidden test windows record it; they never zoom or go to the Dock
+  if ([action isEqualToString:@"minimize"]) [self.window performMiniaturize:nil];
+  else if ([action isEqualToString:@"zoom"]) [self.window performZoom:nil];
+}
+- (NSPoint)emptySidebarTopPointForTest {
+  NSRect nav = [_sidebarNav convertRect:_sidebarNav.bounds toView:nil];
+  return NSMakePoint(NSMinX(nav) + 125, NSMidY(nav));
+}
+- (NSPoint)emptySidebarSpacePointForTest {
+  NSInteger n = _outline.numberOfRows;
+  if (!n) return NSZeroPoint;
+  NSRect last = [_outline rectOfRow:n - 1];
+  NSRect visible = _outline.visibleRect;
+  CGFloat y = NSMaxY(last) + 40;  // the outline is flipped
+  if (y > NSMaxY(visible) - 4) return NSZeroPoint;
+  return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
+}
+- (BOOL)commandBarOpenForNewTabForTest { return _commandBar.isVisible && _commandOpensNewTab; }
+- (NSRect)sidebarRowFrameForTest:(ArcItem*)item {
+  NSInteger r = item ? [_outline rowForItem:item] : -1;
+  return r < 0 ? NSZeroRect : [_outline convertRect:[_outline rectOfRow:r] toView:nil];
+}
 - (StatusBubble*)statusBubbleForTest {
   if (!_statusBubble) _statusBubble = [StatusBubble new];
   return _statusBubble;
