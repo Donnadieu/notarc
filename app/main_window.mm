@@ -606,14 +606,16 @@ static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 25
 static NSColor* SidebarIconColor() {
   static NSColor* c = [NSColor colorWithName:@"NotArcSidebarIcon" dynamicProvider:^NSColor*(NSAppearance* a) {
     BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return dark ? [NSColor colorWithWhite:1 alpha:0.60] : [NSColor colorWithWhite:0 alpha:0.45];
+    // Arc 1.177: its sidebar icons (top row, bottom bar) are 57% black in light, 60% white in dark.
+    return dark ? [NSColor colorWithWhite:1 alpha:0.60] : [NSColor colorWithWhite:0 alpha:0.57];
   }];
   return c;
 }
 static NSColor* SidebarIconDimColor() {  // disabled back / forward
   static NSColor* c = [NSColor colorWithName:@"NotArcSidebarIconDim" dynamicProvider:^NSColor*(NSAppearance* a) {
     BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return dark ? [NSColor colorWithWhite:1 alpha:0.22] : [NSColor colorWithWhite:0 alpha:0.18];
+    // Arc draws disabled ones at 22% black / 25% white; a disabled NSButton halves its image, hence twice that here.
+    return dark ? [NSColor colorWithWhite:1 alpha:0.50] : [NSColor colorWithWhite:0 alpha:0.44];
   }];
   return c;
 }
@@ -3268,19 +3270,21 @@ static char kSpaceIconFillerKey;
   [_sidebarNav addSubview:_navMore];
   [self layoutNavButtons];
   [sidebar addSubview:_sidebarNav];
-  _addressPill = [[SidebarPillView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 82, _sidebarWidth - 17, 36)];
+  // Arc 1.177: 8 pt in on both sides (212 x 36 at its 228 pt sidebar), 46 pt from the top.
+  _addressPill = [[SidebarPillView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 82, _sidebarWidth - 16, 36)];
   _addressPill.wantsLayer = YES;
   _addressPill.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
   __weak MainWindowController* weakSelf = self;
   _addressPill.onClick = ^{ [weakSelf openLocation:nil]; };
   _addressPill.hoverChanged = ^{ [weakSelf updatePillButtons]; };
   _addressPillText = [NSTextField labelWithString:@""];
-  _addressPillText.font = [NSFont systemFontOfSize:13];
-  _addressPillText.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
+  _addressPillText.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];  // Arc 1.177: 13 pt medium
+  NSColor* pillInk = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
     BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
     return dark ? [NSColor colorWithSRGBRed:0xaa / 255.0 green:0xa8 / 255.0 blue:0xb9 / 255.0 alpha:1]
-                : [NSColor colorWithWhite:0 alpha:0.6];
+                : [NSColor colorWithWhite:0 alpha:0.55];  // Arc: ~55% black (its darkest text pixel over the pill)
   }];
+  _addressPillText.textColor = pillInk;
   _addressPillText.lineBreakMode = NSLineBreakByTruncatingTail;
   _addressPillText.frame = NSMakeRect(12, 9, _addressPill.bounds.size.width - 12 - 60, 18);
   [_addressPill addSubview:_addressPillText];
@@ -3292,15 +3296,21 @@ static char kSpaceIconFillerKey;
     b.bordered = NO;
     b.toolTip = tip;
     b.identifier = ident;
-    b.contentTintColor = NSColor.secondaryLabelColor;
-    b.frame = NSMakeRect(0, 5, 26, 26);
+    b.contentTintColor = pillInk;  // Arc draws them like the text
+    b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+    b.frame = NSMakeRect(0, 4, 28, 28);
     b.tag = 90;  // site buttons: shown while the pointer is over the pill (updatePillButtons)
     [_addressPill addSubview:b];
     return b;
   };
   _extensionsButton = pillButton(@"puzzlepiece.extension", @selector(showExtensionPicker:), @"Extensions", @"more");
   _copyURLButton = pillButton(@"link", @selector(copyCurrentURL:), @"Copy URL", @"copy");
-  _siteControlsButton = pillButton(@"slider.horizontal.3", @selector(showSiteSettings:), @"Site Controls", @"site");
+  // Arc's site control center icon: sliders in a rounded square.
+  _siteControlsButton = pillButton([NSImage imageWithSystemSymbolName:@"slider.horizontal.2.square" accessibilityDescription:nil]
+                                       ? @"slider.horizontal.2.square" : @"slider.horizontal.3",
+                                   @selector(showSiteSettings:), @"Site Controls", @"site");
+  // Arc's square is 16 px, as tall as the link icon's diagonal
+  _siteControlsButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:17 weight:NSFontWeightMedium];
   _devToolsButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"hammer" accessibilityDescription:@"Developer Tools"]
                                        target:self action:@selector(toggleDevTools:)];
   _devToolsButton.bordered = NO;
@@ -12786,6 +12796,50 @@ static NSUInteger gTitleBarDoubleClicks;
   if (y > NSMaxY(visible) - 4) return NSZeroPoint;
   return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
 }
+// Tests: how strongly a button's icon is drawn, as the strongest pixel's alpha when it's drawn alone on a clear
+// background (Arc's icons are measured the same way: their darkest pixel over the sidebar).
+- (CGFloat)iconInkAlphaForTest:(NSButton*)b {
+  NSBitmapImageRep* rep = [b bitmapImageRepForCachingDisplayInRect:b.bounds];
+  if (!rep) return 0;
+  BOOL hidden = NO;
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) { hidden = l.hidden; l.hidden = YES; }
+  [b cacheDisplayInRect:b.bounds toBitmapImageRep:rep];
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) l.hidden = hidden;
+  CGFloat best = 0;
+  for (NSInteger y = 0; y < rep.pixelsHigh; ++y)
+    for (NSInteger x = 0; x < rep.pixelsWide; ++x) best = MAX(best, [rep colorAtX:x y:y].alphaComponent);
+  return best;
+}
+- (NSDictionary*)addressPillStateForTest:(BOOL)hovered {
+  _addressPill.hovered = hovered;
+  _addressPill.needsDisplay = YES;
+  [_addressPill displayIfNeeded];
+  NSRect f = [_addressPill convertRect:_addressPill.bounds toView:_sidebar];
+  __block CGFloat fill = 0, ink = 0, iconInk = 0;
+  [_addressPill.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [_addressPill updateLayer];
+    fill = _addressPill.layer.backgroundColor ? CGColorGetAlpha(_addressPill.layer.backgroundColor) : 0;
+    ink = [_addressPillText.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+    iconInk = [_copyURLButton.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+  }];
+  return @{
+    @"frame" : [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f", NSMinX(f), NSHeight(_sidebar.bounds) - NSMaxY(f), NSWidth(f), NSHeight(f)],
+    @"radius" : @(_addressPill.layer.cornerRadius),
+    @"fill" : @(fill),
+    @"text" : _addressPillText.stringValue ?: @"",
+    @"font" : @(_addressPillText.font.pointSize),
+    @"ink" : @(ink),
+    @"weight" : @([[_addressPillText.font.fontDescriptor objectForKey:NSFontTraitsAttribute][NSFontWeightTrait] doubleValue]),
+    @"siteIcon" : @([_siteControlsButton.image.TIFFRepresentation
+        isEqual:[NSImage imageWithSystemSymbolName:@"slider.horizontal.2.square" accessibilityDescription:@"Site Controls"]
+                    .TIFFRepresentation]),
+    @"iconInk" : @(iconInk),
+    @"buttons" : [NSString stringWithFormat:@"copy@%.1f site@%.1f", NSMidX(_copyURLButton.frame) - NSWidth(_addressPill.bounds),
+                                            NSMidX(_siteControlsButton.frame) - NSWidth(_addressPill.bounds)],
+  };
+}
 - (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered {
   NSButton* b = [name isEqual:@"toggle"] ? _navToggle : [name isEqual:@"back"] ? _navBack
               : [name isEqual:@"forward"] ? _navForward : [name isEqual:@"reload"] ? _navReload : nil;
@@ -12808,6 +12862,7 @@ static NSUInteger gTitleBarDoubleClicks;
     @"square" : @(alpha > 0.01),
     @"radius" : @(sq.cornerRadius),
     @"alpha" : @(alpha),
+    @"iconAlpha" : @([self iconInkAlphaForTest:b]),
   };
 }
 - (NSString*)navButtonsLayoutForTest {
@@ -15412,14 +15467,15 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
   if (!_extensionsButton.hidden) [order addObject:_extensionsButton];
   if (_copyURLButton) [order addObject:_copyURLButton];
   if (_siteControlsButton) [order addObject:_siteControlsButton];
-  CGFloat W = _addressPill.bounds.size.width, px = W - 6 - 26 * (CGFloat)order.count;
+  // Arc: 28 pt apart, the last one centred 19 pt in from the pill's right end (its icons' ink lines up there).
+  CGFloat W = _addressPill.bounds.size.width, px = W - 5 - 28 * (CGFloat)order.count;
   for (NSButton* b in order) {
-    b.frame = NSMakeRect(px, 5, 26, 26);
-    px += 26;
+    b.frame = NSMakeRect(px, 4, 28, 28);
+    px += 28;
   }
   _pillButtonOrder = order;
   NSRect f = _addressPillText.frame;
-  f.size.width = MAX(40, W - 11 - 8 - 26 * (CGFloat)order.count);
+  f.size.width = MAX(40, W - 11 - 8 - 28 * (CGFloat)order.count);
   _addressPillText.frame = f;
 }
 

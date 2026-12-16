@@ -164,6 +164,9 @@ or later. From 0.5.0 on, NotArc updates itself.
   New check: SIDEBARWIDTH.
 - The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
   their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
+- Sidebar icons are as dark as Arc's (57% black in light; disabled back / forward 22%).
+- The address pill matches Arc's: 8 pt in on both sides, the domain in 13 pt medium at Arc's grey, and its hover
+  icons drawn like the text, 28 pt apart, with Arc's site control icon (sliders in a square). New check: PILLLOOK.
 - Tests: the window and sidebar checks run as their own part, beside the parity part, so it stays inside its time.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's

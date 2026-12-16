@@ -550,6 +550,9 @@ NSPasteboard* SelfTestPasteboard(void);
 // top-left ("x,y,w,h"), whether it's enabled, its tooltip, and the hover square shown while hovered (set on / off
 // first): "square=<0|1> radius=<r> alpha=<a>".
 - (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered;
+// Tests: the address pill as Arc is measured (hovered set first): its frame from the sidebar's top-left ("x,y,w,h"),
+// corner radius, fill alpha, text, font size and text colour alpha.
+- (NSDictionary*)addressPillStateForTest:(BOOL)hovered;
 - (NSString*)reloadButtonStateForTest;
 - (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)

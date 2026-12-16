@@ -5707,7 +5707,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-ROWMOTION grow=%d closeShrinks=%d\n", grew, shrank);
         NSString* metrics = w.layoutMetricsForTest;  // V63/V64: Arc's type and measurements, read from the live layout
         NSString* want = [NSString stringWithFormat:@"sidebar=%.0f inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
-                         @"tab=14-medium space=13-semibold address=13-regular command=18", kSidebarDefaultWidth];
+                         @"tab=14-medium space=13-semibold address=13-medium command=18", kSidebarDefaultWidth];
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
         NSString* drag = w.dragLookForTest;  // V21: Arc's drop line, lifted pill, folder lights up, page drop splits

@@ -153,7 +153,9 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
   ToastCheckTarget* target = [ToastCheckTarget new];
   w.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
   SetReduceMotionForTest(0);
-  [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:1.5];
+  // 5 s: a busy CI Mac can stall the main thread past a shorter toast's timer before the look is checked (autoHide
+  // has its own 1 s toast below).
+  [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:5];
   NSButton* undo = [w toastButtonTitled:@"Undo"];
   NSWindow* tw = undo.window;
   CGFloat startAlpha = tw.alphaValue;
@@ -474,7 +476,7 @@ static void RunSidebarWidthCheck(MainWindowController* w, void (^done)(void)) {
 // enabled one shows a rounded square (radius ~6) of black ~7% (light) / white ~8% (dark); a disabled one shows none.
 // Each has Arc's tooltip ("Hide sidebar", "Go back", "Go forward", "Reload this page").
 // Fields: frames, hoverSquare (toggle and reload, light and dark), noSquareDisabled (back with no history), squareGoes
-// (gone when the pointer leaves), tips.
+// (gone when the pointer leaves), tips, iconInk (how dark the icons are, enabled and disabled, light and dark).
 static void RunNavButtonsCheck(MainWindowController* w, void (^done)(void)) {
   CGFloat start = w.sidebarWidth;
   [w setSidebarWidth:228];
@@ -490,9 +492,17 @@ static void RunNavButtonsCheck(MainWindowController* w, void (^done)(void)) {
     if (![st[@"tip"] hasPrefix:wantTip[k]]) tips = NO;
     [dbg appendFormat:@" %@=[%@ en=%@ tip=%@]", k, st[@"frame"], st[@"enabled"], st[@"tip"]];
   }
-  BOOL hoverSquare = YES;
+  BOOL hoverSquare = YES, iconInk = YES;
+  NSString* off0 = ![[w navButtonStateForTest:@"forward" hovered:NO][@"enabled"] boolValue] ? @"forward" : @"back";
   for (NSString* mode in @[ @"light", @"dark" ]) {
     [w setColorScheme:mode forSpace:sp];
+    // Arc's icons (darkest pixel over the sidebar): light 57% black, disabled 22%; dark 60% white, disabled 25%.
+    BOOL dark = [mode isEqual:@"dark"];
+    double on = [[w navButtonStateForTest:@"toggle" hovered:NO][@"iconAlpha"] doubleValue];
+    double dis = [[w navButtonStateForTest:off0 hovered:NO][@"iconAlpha"] doubleValue];
+    double wantOn = dark ? 0.60 : 0.57, wantDis = dark ? 0.25 : 0.22;
+    if (fabs(on - wantOn) > 0.05 || fabs(dis - wantDis) > 0.05) iconInk = NO;
+    [dbg appendFormat:@" %@-ink:on=%.2f off=%.2f", mode, on, dis];
     for (NSString* k in @[ @"toggle", @"reload" ]) {
       NSDictionary* st = [w navButtonStateForTest:k hovered:YES];
       double a = [st[@"alpha"] doubleValue], r = [st[@"radius"] doubleValue];
@@ -508,16 +518,62 @@ static void RunNavButtonsCheck(MainWindowController* w, void (^done)(void)) {
   [w navButtonStateForTest:off hovered:NO];
   [w navButtonStateForTest:@"toggle" hovered:YES];
   BOOL squareGoes = ![[w navButtonStateForTest:@"toggle" hovered:NO][@"square"] boolValue];
-  std::printf("SELFTEST-NAVBUTTONS frames=%d hoverSquare=%d noSquareDisabled=%d squareGoes=%d tips=%d\n", frames, hoverSquare,
-              noSquareDisabled, squareGoes, tips);
-  if (!(frames && hoverSquare && noSquareDisabled && tips)) std::printf("SELFTEST-NAVBUTTONS-DEBUG%s\n", dbg.UTF8String);
+  std::printf("SELFTEST-NAVBUTTONS frames=%d hoverSquare=%d noSquareDisabled=%d squareGoes=%d tips=%d iconInk=%d\n", frames,
+              hoverSquare, noSquareDisabled, squareGoes, tips, iconInk);
+  if (!(frames && hoverSquare && noSquareDisabled && tips && iconInk)) std::printf("SELFTEST-NAVBUTTONS-DEBUG%s\n", dbg.UTF8String);
   std::fflush(stdout);
   [w setSidebarWidth:start];
   After(0.3, done);
 }
 
+// SELFTEST-PILLLOOK: Arc 1.177's address pill at its 228 pt sidebar (shots/arc/3/pill-*, sidebar-scroll-top-*): x 8,
+// 46 pt from the top, 212 x 36, radius 10; fill black 5% (hovered 10%) in light, white 10% (15%) in dark; the domain
+// only, 13 pt medium, at ~55% black in light; hover icons like the text, 28 pt apart at the right.
+// Fields: frame, radius, fill (both modes, idle and hovered), domainOnly, font, ink, weight, siteIcon, iconInk, buttons.
+static void RunPillLookCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  BrowserClient::SetTestResponse("https://pill.example.com/some/path?q=1", "<html><title>Pill</title><body>p</body></html>");
+  [w openInNewTab:@"https://pill.example.com/some/path?q=1"];
+  After(2.5, ^{
+    ArcSpace* sp = w.currentSpace;
+    NSString* scheme = sp.colorScheme;
+    NSMutableString* dbg = [NSMutableString string];
+    [w setColorScheme:@"light" forSpace:sp];
+    NSDictionary* idle = [w addressPillStateForTest:NO];
+    NSDictionary* hov = [w addressPillStateForTest:YES];
+    [w setColorScheme:@"dark" forSpace:sp];
+    NSDictionary* didle = [w addressPillStateForTest:NO];
+    NSDictionary* dhov = [w addressPillStateForTest:YES];
+    [w addressPillStateForTest:NO];
+    [w setColorScheme:scheme forSpace:sp];
+    BOOL frame = [idle[@"frame"] isEqual:@"8,46,212,36"];
+    BOOL radius = fabs([idle[@"radius"] doubleValue] - 10) < 0.5;
+    BOOL (^near)(id, double) = ^BOOL(id v, double want) { return fabs([v doubleValue] - want) < 0.011; };
+    BOOL fill = near(idle[@"fill"], 0.05) && near(hov[@"fill"], 0.10) && near(didle[@"fill"], 0.10) && near(dhov[@"fill"], 0.15);
+    BOOL domainOnly = [idle[@"text"] isEqual:@"pill.example.com"];
+    BOOL font = [idle[@"font"] doubleValue] == 13;
+    BOOL ink = fabs([idle[@"ink"] doubleValue] - 0.55) < 0.025;
+    // Arc's text is medium weight; its hover icons (Copy URL, then the site control center as sliders in a rounded
+    // square) are drawn like the text (55% black), centred 47 and 19 pt in from the pill's right end.
+    BOOL weight = fabs([idle[@"weight"] doubleValue] - NSFontWeightMedium) < 0.01;
+    BOOL siteIcon = [idle[@"siteIcon"] boolValue];
+    BOOL iconInk = fabs([idle[@"iconInk"] doubleValue] - 0.55) < 0.025;
+    BOOL buttons = [idle[@"buttons"] isEqual:@"copy@-47.0 site@-19.0"];
+    [dbg appendFormat:@" light=%@ hovered=%@ dark=%@ darkHovered=%@", idle, hov[@"fill"], didle[@"fill"], dhov[@"fill"]];
+    std::printf("SELFTEST-PILLLOOK frame=%d radius=%d fill=%d domainOnly=%d font=%d ink=%d weight=%d siteIcon=%d iconInk=%d "
+                "buttons=%d\n", frame, radius, fill, domainOnly, font, ink, weight, siteIcon, iconInk, buttons);
+    if (!(frame && radius && fill && domainOnly && font && ink && weight && siteIcon && iconInk && buttons))
+      std::printf("SELFTEST-PILLLOOK-DEBUG%s\n", [[dbg componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
+                                                    componentsJoinedByString:@""].UTF8String);
+    std::fflush(stdout);
+    [w setSidebarWidth:start];
+    After(0.3, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, then); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, then); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -527,6 +583,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"pilllook"]) {
+    After(3, ^{ RunPillLookCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"navbuttons"]) {
