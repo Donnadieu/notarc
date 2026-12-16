@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+- A key given in Settings > Shortcuts to Arc's keyless commands (Clear Cookies and Refresh, Reset all tabs in this
+  Space, Duplicate, Rename Current Item) now does that command; checked by the new KEYASSIGN check.
 - Arc's hidden tab keys: Ctrl+Shift+Tab opens the tab switcher from its far end, Ctrl+Cmd+Left / Right cycle back
   and forth through the tabs visited, and Tabs has Arc's hidden Duplicate and Rename Current Item (give them a key in
   Settings > Shortcuts). New checks: TABKEYS, NAVKEYS (Back, Forward, Refresh, Force Refresh, Stop by their keys).

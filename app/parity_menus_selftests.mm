@@ -434,8 +434,95 @@ static void RunTabKeysCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+static NSMenuItem* MenusItemWithAction(NSMenu* menu, SEL action) {
+  for (NSMenuItem* it in menu.itemArray) {
+    if (it.action == action && !it.submenu) return it;
+    NSMenuItem* got = it.submenu ? MenusItemWithAction(it.submenu, action) : nil;
+    if (got) return got;
+  }
+  return nil;
+}
+
+// SELFTEST-KEYASSIGN: Arc's keyless commands in its Shortcuts list (Clear Cookies and Refresh, Reset all tabs in this
+// Space, and the hidden Duplicate and Rename Current Item) take a key given in Settings > Shortcuts, and that key then
+// does the command. listed: each is in the Shortcuts list (hidden ones too); duplicate: its new key copies the shown
+// tab; rename: its new key starts renaming the shown tab in its row; reset: its new key puts a pinned tab that went
+// elsewhere back on its pinned page; cookies: its new key clears this site's cookies (another site's stay) and reloads.
+static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
+  NSMenu* mm = NSApp.mainMenu;
+  NSMenuItem* dup = MenusItemWithAction(mm, NSSelectorFromString(@"duplicateCurrentItem:"));
+  NSMenuItem* ren = MenusItemWithAction(mm, NSSelectorFromString(@"renameCurrentItem:"));
+  NSMenuItem* rst = MenusItemWithAction(mm, NSSelectorFromString(@"resetAllPinnedTabs:"));
+  NSMenuItem* clr = MenusItemWithAction(mm, NSSelectorFromString(@"clearCookiesAndRefresh:"));
+  NSArray<NSMenuItem*>* all = dup && ren && rst && clr ? @[ dup, ren, rst, clr ] : @[];
+  BOOL listed = all.count == 4;
+  for (NSMenuItem* it in all) listed = listed && MenuItemAtPath(mm, ShortcutPath(it)) == it && !it.keyEquivalent.length;
+  if (!listed) {
+    std::printf("SELFTEST-KEYASSIGN listed=0 duplicate=0 rename=0 reset=0 cookies=0\n");
+    std::fflush(stdout);
+    return done();
+  }
+  NSEventModifierFlags m = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+  NSArray<NSString*>* keys = @[ @"7", @"8", @"9", @"0" ];
+  for (NSUInteger i = 0; i < all.count; ++i) SetShortcut(mm, ShortcutPath(all[i]), keys[i], m);
+  [w openInNewTab:@"https://example.com/keyassign-home"];
+  ArcItem* t = [w shownItem];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    NSUInteger before = w.currentSpace.allTabs.count;
+    NSMenuItem* k1 = Press(w, @"⌃⌥⌘7");
+    BOOL duplicate = k1 == dup && w.currentSpace.allTabs.count == before + 1;
+    NSMutableArray* extra = [NSMutableArray array];
+    for (ArcItem* x in w.currentSpace.allTabs)
+      if (x != t && [x.url isEqualToString:t.url]) [extra addObject:x];
+    [w showItem:t];
+    // Rename: the key reaches it (renaming itself, in the row, is SELFTEST-TABRENAME's).
+    NSMenuItem* k2 = MenusFirstWithKeys(NSApp.mainMenu, @"⌃⌥⌘8");
+    NSResponder* fr = w.window.firstResponder;
+    BOOL rename = k2 == ren && Enabled(w, ren);
+    // Reset: pin it, go elsewhere, press.
+    if (![w isPinnedItem:t]) [w togglePin:nil];
+    [w navigateCurrentTab:@"https://example.org/keyassign-away"];
+    MenusWaitUntil(^{ return (BOOL)([t.url hasPrefix:@"https://example.org/"] && ![w isLoading]); }, 40, ^{
+      BOOL away = [t.url hasPrefix:@"https://example.org/"];
+      NSMenuItem* k3 = Press(w, @"⌃⌥⌘9");
+      MenusWaitUntil(^{ return (BOOL)([t.url hasPrefix:@"https://example.com/"] && ![w isLoading]); }, 40, ^{
+      BOOL reset = away && k3 == rst && [t.url isEqualToString:t.pinnedURL] && [t.pinnedURL hasPrefix:@"https://example.com/"];
+      [w showItem:t];
+      [w selfTestSetCookie:@"https://example.com/" name:@"ka_site" done:^{
+        [w selfTestSetCookie:@"https://example.org/" name:@"ka_other" done:^{
+          NSMenuItem* k4 = Press(w, @"⌃⌥⌘0");
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [w selfTestCountCookiesNamed:@"ka_site" done:^(NSUInteger site) {
+              [w selfTestCountCookiesNamed:@"ka_other" done:^(NSUInteger other) {
+                BOOL cookies = k4 == clr && site == 0 && other == 1;
+                std::printf("SELFTEST-KEYASSIGN listed=%d duplicate=%d rename=%d reset=%d cookies=%d\n", listed, duplicate,
+                            rename, reset, cookies);
+                if (!duplicate || !rename || !reset || !cookies)
+                  std::printf("SELFTEST-KEYASSIGN-DEBUG k1=%s k2=%s k3=%s k4=%s fr=%s away=%d url=%s pin=%s site=%lu other=%lu\n",
+                              k1.title.UTF8String, k2.title.UTF8String, k3.title.UTF8String, k4.title.UTF8String,
+                              NSStringFromClass(fr.class).UTF8String, away, t.url.UTF8String, t.pinnedURL.UTF8String,
+                              (unsigned long)site, (unsigned long)other);
+                std::fflush(stdout);
+                for (NSMenuItem* it in all) SetShortcut(mm, ShortcutPath(it), nil, 0);
+                if ([w isPinnedItem:t]) {
+                  [w showItem:t];
+                  [w togglePin:nil];
+                }
+                [extra addObject:t];
+                [w archiveItems:extra];
+                done();
+              }];
+            }];
+          });
+        }];
+      }];
+      });
+    });
+  });
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, done); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, done); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -445,6 +532,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"spacemanager"]) run = RunSpaceManagerCheck;
   if ([only isEqualToString:@"navkeys"]) run = RunNavKeysCheck;
   if ([only isEqualToString:@"tabkeys"]) run = RunTabKeysCheck;
+  if ([only isEqualToString:@"keyassign"]) run = RunKeyAssignCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;
   if (!run) return NO;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
