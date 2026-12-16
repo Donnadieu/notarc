@@ -33,6 +33,8 @@ for p in $(seq 1 "$PASSES"); do
   START=$(date +%s)
   PIDS=(); LOGS=()
   HALVES=$(seq 1 "$SHARDS"); [ -n "${NOTARC_SELFTEST_HALF:-}" ] && HALVES="$NOTARC_SELFTEST_HALF"
+  # NOTARC_SELFTEST_HALF=parity (CI's third job): only the Arc parity part, below.
+  [ "${NOTARC_SELFTEST_HALF:-}" = "parity" ] && HALVES=""
   for s in $HALVES; do
     HOME_DIR="$WORK/p$p-s$s"
     python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
@@ -46,10 +48,10 @@ for p in $(seq 1 "$PASSES"); do
        print; printf T "%6.1f %s", time - $t, $_' > "$LOG" &
     PIDS+=($!); LOGS+=("$LOG")
   done
-  # The Arc parity part (app/parity_selftests.mm), with Chrome-style pages on, beside the others; with
-  # NOTARC_SELFTEST_HALF it runs with part 1, the half with the shorter parts (CI, Dec 15 2026: parts 1-2 about 100 s,
-  # parts 3-4 111-124 s; beside parts 3-4 it pushed that job past 3 minutes).
-  if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "${NOTARC_SELFTEST_HALF%% *}" = "1" ]; then
+  # The Arc parity part (app/parity_selftests.mm), with Chrome-style pages on, beside the others. On CI it has its own
+  # job (NOTARC_SELFTEST_HALF=parity): beside parts 1-2 or 3-4 on a 3-core CI Mac it pushed that job past 3 minutes
+  # (Dec 15 2026), and four runs at once in one job made timed checks fail (Dec 16 2026).
+  if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "$NOTARC_SELFTEST_HALF" = "parity" ]; then
     # Two runs side by side, about half each (app/parity_selftests.mm): as one it reached its 120 s stop on CI.
     for half in parity1 parity2; do
       HOME_DIR="$WORK/p$p-$half"

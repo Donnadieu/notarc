@@ -44,6 +44,8 @@ jobs:
             parts: "1 2"
           - name: parts 3 and 4
             parts: "3 4"
+          - name: Arc parity
+            parts: "parity"
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
