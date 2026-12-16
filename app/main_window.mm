@@ -920,7 +920,7 @@ static NSImage* SadPageGlyph() {
 
 // A card for the bottom of the sidebar: icon, one line (tag 1) and a capsule button (tag 2).
 static NSBox* SidebarBannerCard(NSString* symbol, id target, SEL action, NSString* button) {
-  const CGFloat W = kSidebarDefaultWidth - 17, H = 36;  // follows the sidebar's width from there
+  const CGFloat W = kSidebarDefaultWidth - 16, H = 36;  // follows the sidebar's width from there
   NSBox* card = [[NSBox alloc] initWithFrame:NSMakeRect(8, 44, W, H)];
   card.boxType = NSBoxCustom;
   card.borderWidth = 0;
@@ -3024,7 +3024,7 @@ static char kSpaceIconFillerKey;
 
   // Arc's mini player: a dark card above the bottom bar with the artwork (or the site's icon), what's playing and
   // the site on two lines, and back / play-pause / forward; mute shows while the pointer is over the card.
-  MediaCardView* card = [[MediaCardView alloc] initWithFrame:NSMakeRect(8, 46, _sidebarWidth - 17, kMediaCardHeight)];
+  MediaCardView* card = [[MediaCardView alloc] initWithFrame:NSMakeRect(8, 46, _sidebarWidth - 16, kMediaCardHeight)];
   card.hoverChanged = ^(BOOL inside) { [weakOwner updateMediaBar]; };
   card.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width (layoutMediaCard places the controls)
   _mediaBar = card;
@@ -3098,7 +3098,7 @@ static char kSpaceIconFillerKey;
   _updateBanner.hidden = YES;
   for (NSView* card in @[ _updateBanner, _meetingBar ]) {  // made at Arc's default width; this window's may differ
     NSRect f = card.frame;
-    f.size.width = _sidebarWidth - 17;
+    f.size.width = _sidebarWidth - 16;
     card.frame = f;
   }
   _updateBanner.toolTip = @"Restart NotArc to finish updating; your tabs come back";
@@ -3116,7 +3116,7 @@ static char kSpaceIconFillerKey;
   _spacePicker.action = @selector(spaceChanged:);
   // The pop-up stays as the Space list model; Arc shows a plain title row instead of a drop-down.
   // Arc's Space title: the name in dim semibold text; "..." shows on hover; right-click opens the Space menu.
-  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 17, 34)];
+  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 16, 34)];
   header.autoresizingMask = NSViewMinYMargin;
   _spaceHeader = header;
   _spaceHeaderTitle = [NSTextField labelWithString:@""];
@@ -3155,14 +3155,14 @@ static char kSpaceIconFillerKey;
   rename.numberOfClicksRequired = 2;  // double-click the name to rename, as in Arc
   [_spaceHeaderTitle addGestureRecognizer:rename];
   [sidebar addSubview:_spaceHeader];
-  _favGrid = [[FavoritesGridView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 90, _sidebarWidth - 17, 0)];
+  _favGrid = [[FavoritesGridView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 90, _sidebarWidth - 16, 0)];
   _favGrid.owner = self;
   _favGrid.autoresizingMask = NSViewMinYMargin;
   [sidebar addSubview:_favGrid];
   [self updateSpaceHeader];
 
   NSScrollView* scroll = [[SidebarScrollView alloc]
-      initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 17, bounds.size.height - 166)];
+      initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 16, bounds.size.height - 166)];
   scroll.autoresizingMask = NSViewHeightSizable;
   scroll.drawsBackground = NO;
   scroll.verticalScroller = [SidebarScroller new];
@@ -3193,7 +3193,7 @@ static char kSpaceIconFillerKey;
     };
   }
   NSTableColumn* col = [[NSTableColumn alloc] initWithIdentifier:@"item"];
-  col.width = _sidebarWidth - 17;
+  col.width = _sidebarWidth - 16;
   col.resizingMask = NSTableColumnAutoresizingMask;
   [_outline addTableColumn:col];
   _outline.outlineTableColumn = col;
@@ -3433,7 +3433,8 @@ static char kSpaceIconFillerKey;
 // Sidebar column, top down (Arc): pill 46-82; Favorites grid from 90; Space title 8 below the grid; tabs after it,
 // down to the bottom bar (or the media bar above it).
 - (void)layoutSidebar {
-  CGFloat H = _sidebar.bounds.size.height, w = NSWidth(_sidebar.bounds) - 17;
+  // Arc 1.177: everything in the sidebar is 8 pt in on both sides (212 pt rows, pill and Favorites at 228).
+  CGFloat H = _sidebar.bounds.size.height, w = NSWidth(_sidebar.bounds) - 16;
   CGFloat gridH = [_favGrid heightForWidth:w];
   _favGrid.hidden = gridH == 0;
   _favGrid.frame = NSMakeRect(8, H - 90 - gridH, w, gridH);
@@ -6071,7 +6072,7 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
 // Tests: everything in the sidebar fits its width at the current size (tabs, pinned, the pill, the mini player,
 // the bottom bar, the top icons), and the page card starts after it.
 - (NSString*)sidebarLayoutState {
-  CGFloat W = NSWidth(_sidebar.frame), inner = W - 17;
+  CGFloat W = NSWidth(_sidebar.frame), inner = W - 16;
   NSMutableArray* bad = [NSMutableArray array];
   auto check = [&](NSString* name, NSView* v, BOOL fullWidth) {
     if (!v) return;
@@ -11838,7 +11839,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [_newSpacePanel removeFromSuperview];
   BOOL dark = IsDark(_sidebar);
   NSColor* text = dark ? NSColor.whiteColor : NSColor.blackColor;
-  CGFloat W = NSWidth(_sidebar.bounds) - 17;
+  CGFloat W = NSWidth(_sidebar.bounds) - 16;
   NewSpacePanelView* panel = [[NewSpacePanelView alloc] initWithFrame:NSMakeRect(8, 42, W, 600)];
   panel.autoresizingMask = NSViewWidthSizable;
   CGFloat y = 30;
@@ -17385,7 +17386,7 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
 - (LibraryPanelView*)libraryPanel {
   if (_library) return _library;
   __weak MainWindowController* weakSelf = self;
-  _library = [[LibraryPanelView alloc] initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 17, 300)];
+  _library = [[LibraryPanelView alloc] initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 16, 300)];
   _library.archiveProvider = ^NSArray<ArchivedTab*>* { return [weakSelf archivedTabs]; };
   _library.reopen = ^(ArchivedTab* tab) {
     [weakSelf reopenArchivedTab:tab];
