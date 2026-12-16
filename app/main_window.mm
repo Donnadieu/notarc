@@ -13593,7 +13593,8 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
     CGFloat y = _outline.numberOfRows ? NSMinY(lastIn) - 20 : NSMidY(list);
     if (y > NSMinY(list) + 6) put(@"sidebarEmpty", NSMidX(list), MIN(y, NSMaxY(list) - 6));
     put(@"cardLeft", NSMinX(card) - 1, NSMidY(card));
-    NSRect reload = [root convertRect:_sidebarNav.subviews.lastObject.frame fromView:_sidebarNav];
+    // The reload button itself (the nav row also holds the toggle and the narrow sidebar's "..." button).
+    NSRect reload = [root convertRect:_navReload.frame fromView:_sidebarNav];
     put(@"button", NSMidX(reload), NSMidY(reload));
     NSRect pill = [root convertRect:_addressPill.bounds fromView:_addressPill];
     put(@"pill", NSMidX(pill) - 30, NSMidY(pill));

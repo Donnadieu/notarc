@@ -155,7 +155,7 @@ or later. From 0.5.0 on, NotArc updates itself.
   minimise or nothing), as in Arc. New check: SIDEBARDOUBLECLICK.
 - The window can't be made smaller than Arc's (470 x 382 pt), and a saved window smaller than that comes back at it.
   New check: WINDOWMINSIZE.
-- New check WINDOWDRAG: where a press drags the window matches Arc's measured map (top strip and sidebar top gaps
+- New check WINDOWDRAGAREAS: where a press drags the window matches Arc's measured map (top strip and sidebar top gaps
   move it; the pill, empty sidebar space, bottom bar, margins and page don't).
 - Loading looks like Arc's: a short bar sways above the page card, reload turns into Stop (an X), and the tab keeps
   its icon (no spinner). New check: LOADINGBAR.
@@ -165,6 +165,8 @@ or later. From 0.5.0 on, NotArc updates itself.
 - The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
   their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
 - Sidebar icons are as dark as Arc's (57% black in light; disabled back / forward 22%).
+- Tests: WINDOWDRAG presses the reload button itself; with the sidebar's new top row it pressed the window's close
+  button and ended the parity run early. Mine is now WINDOWDRAGAREAS (its own name).
 - The address pill matches Arc's: 8 pt in on both sides, the domain in 13 pt medium at Arc's grey, and its hover
   icons drawn like the text, 28 pt apart, with Arc's site control icon (sliders in a square). New check: PILLLOOK.
 - Tests: the window and sidebar checks run as their own part, beside the parity part, so it stays inside its time.

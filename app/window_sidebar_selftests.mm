@@ -341,7 +341,7 @@ static BOOL PressMovesWindow(NSWindow* win, NSPoint p) {
   return inTitleBar && hit.mouseDownCanMoveWindow;
 }
 
-// SELFTEST-WINDOWDRAG: where a press drags the window, as measured on Arc 1.177 (arcvm/sec2drag.json): the strip above
+// SELFTEST-WINDOWDRAGAREAS: where a press drags the window, as measured on Arc 1.177 (arcvm/sec2drag.json): the strip above
 // the card and the gaps in the sidebar's top row move it; the address pill, empty sidebar space under the tabs, the
 // bottom bar, the margins right of and below the card and the page don't.
 // Fields: one per spot, 1 when NotArc does what Arc does.
@@ -370,9 +370,9 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
     NSView* hit = [(win.contentView.superview ?: win.contentView) hitTest:p];
     [dbg appendFormat:@" %@@%@:%@:%d", k, NSStringFromPoint(p), NSStringFromClass(hit.class), moves];
   }
-  std::printf("SELFTEST-WINDOWDRAG chromePages=%d%s\n", ChromePagesEnabled(), line.UTF8String);
+  std::printf("SELFTEST-WINDOWDRAGAREAS chromePages=%d%s\n", ChromePagesEnabled(), line.UTF8String);
   if (!all)
-    std::printf("SELFTEST-WINDOWDRAG-DEBUG titleBar=%.0f%s\n", NSMaxY(win.contentLayoutRect), dbg.UTF8String);
+    std::printf("SELFTEST-WINDOWDRAGAREAS-DEBUG titleBar=%.0f%s\n", NSMaxY(win.contentLayoutRect), dbg.UTF8String);
   std::fflush(stdout);
   [w selectSpaceAtIndex:[w.spaces indexOfObject:home]];
   [w deleteSpace:scratch];
@@ -604,7 +604,7 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
     After(4, ^{ RunLoadingBarCheck(window, done); });
     return YES;
   }
-  if ([only isEqualToString:@"windowdrag"]) {
+  if ([only isEqualToString:@"windowdragareas"]) {
     After(3, ^{ RunWindowDragCheck(window, done); });
     return YES;
   }
