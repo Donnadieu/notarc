@@ -541,10 +541,11 @@ static void RunPageFullscreenCheck(MainWindowController* w, void (^done)(void)) 
 
 // SELFTEST-WINDOWDRAG: which presses move the window, as in Arc (Omar, Dec 15: "In Arc, if I click either on the web
 // view or the browser window, everything moves together"). A press is sent to the window like a real one (a mouse
-// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). Moves the window:
-// sidebarTop, sidebarEmpty (below the last tab), cardTop/cardRight/cardBottom (the margin round the page card), and
-// with the sidebar hidden hiddenTop/hiddenLeft/hiddenRight/hiddenBottom. Doesn't: cardLeft (the sidebar's right edge
-// resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card: the page's own).
+// down at a point); window drags are counted, not run (a real drag loop follows the real pointer). As recorded in Arc
+// 1.177 (notarc-parity/arcvm/sec2drag.json, Dec 15 2026), moves the window: sidebarTop, sidebarEmpty (below the last
+// tab), cardTop (the strip above the page card) and, with the sidebar hidden, hiddenTop. Doesn't: cardRight and
+// cardBottom (the margin beside and below the card), hiddenLeft/hiddenRight/hiddenBottom, cardLeft (the sidebar's right
+// edge resizes the sidebar), button (reload), pill (the address pill), page and pageTop (inside the card).
 // stayed: the page is still on the card afterwards (PR #242), window: the window didn't really move.
 static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   NSWindow* win = w.window;
@@ -603,9 +604,9 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
         std::printf("SELFTEST-WINDOWDRAG sidebarTop=%d sidebarEmpty=%d cardTop=%d cardRight=%d cardBottom=%d cardLeft=%d "
                     "button=%d pill=%d page=%d pageTop=%d hiddenTop=%d hiddenLeft=%d hiddenRight=%d hiddenBottom=%d "
                     "hiddenPage=%d stayed=%d window=%d\n",
-                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), yes(@"cardRight"), yes(@"cardBottom"),
+                    yes(@"sidebarTop"), yes(@"sidebarEmpty"), yes(@"cardTop"), no(@"cardRight"), no(@"cardBottom"),
                     no(@"cardLeft"), no(@"button"), no(@"pill"), no(@"page"), no(@"pageTop"), yes(@"hiddenTop"),
-                    yes(@"hiddenLeft"), yes(@"hiddenRight"), yes(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
+                    no(@"hiddenLeft"), no(@"hiddenRight"), no(@"hiddenBottom"), no(@"hiddenPage"), stayed, window);
         std::printf("SELFTEST-WINDOWDRAG-DEBUG %s\n", [debug componentsJoinedByString:@" "].UTF8String);
         std::fflush(stdout);
         if (t && w.shownItem == t) [w closeCurrentTab];
