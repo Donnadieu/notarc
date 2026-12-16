@@ -4089,6 +4089,7 @@ static NSString* OriginKey(NSString* origin);
 - (NSImage*)iconImageForItem:(ArcItem*)item {
   NSString* url = item.url.length ? item.url : item.pinnedURL;
   if (item.isSplit) url = item.children.firstObject.url;
+  if (NSImage* page = NotArcChromePageIcon(url)) return page;  // Arc: History's blue clock, Chromium's own favicon
   ArcSpace* space = [self spaceOwningItem:item] ?: _space;
   __weak MainWindowController* weakSelf = self;
   NSImage* img = [[FaviconStore shared] iconForURL:url databases:[self faviconDatabasesForSpace:space]
@@ -12255,7 +12256,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     [_commandBar.contentView addSubview:_suggestionScroll];
   }
   _commandField.placeholderString = @"Search or Enter URL...";
-  _commandField.stringValue = (!newTab && _shown.url) ? _shown.url : @"";
+  _commandField.stringValue = (!newTab && _shown.url) ? NotArcDisplayURL(_shown.url) : @"";  // arc://history/ as in Arc
   // Clicking the pill (or Cmd+L) with the sidebar showing opens Arc's compact dropdown over the pill; a new tab gets
   // the big centred bar (Omar, Nov 11, from his Arc 1.169 screenshot).
   _commandCompact = !newTab && ![self sidebarCollapsed] && _addressPill && !_addressPill.isHiddenOrHasHiddenAncestor;

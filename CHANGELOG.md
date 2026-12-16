@@ -11,6 +11,8 @@ or later. From 0.5.0 on, NotArc updates itself.
   HISTORYSELECT (select and delete rows, Delete browsing data), HISTORYLOGO.
 - Command bar parity checks: CMDBARURL (Cmd+L opens the bar on the pill with the tab's address, all selected, as
   in Arc) and CMDACTIONS (every menu bar command, 222 of them, comes up by name in the bar).
+- History's tab reads as Arc's: the sidebar pill says arc://history/ (it said "history") and the tab has History's
+  blue clock (it had a grey globe). The command bar shows arc:// addresses for Chromium's pages. New check: HISTORYLOOK.
 - Downloads have Arc's right-click menu, in Arc's order and words: Open <file>, Copy <file>, Show in Finder, then
   Hide from NotArc and Move to Trash (Cancel Download while it downloads), in Library > Downloads, the downloads
   tray and the Downloads window. A finished download drags out of the Library as its file. New check: DOWNLOADMENU.

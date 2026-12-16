@@ -21,3 +21,12 @@ bool NotArcDataResource(int resource_id, float scale, const void** data, size_t*
 // "Delete browsing data" asks the browser for a Chromium Settings window (CEF opens a bare Chromium window and tells
 // NotArc nothing); the script opens chrome://settings/clearBrowserData as a NotArc tab instead, as Arc opens it in a tab.
 std::string NotArcChromePageScript(const std::string& url);
+
+#ifdef __OBJC__
+@class NSImage, NSString;
+// The icon Arc shows for one of Chromium's own pages in the sidebar (Chromium's own favicon for it), or nil. History:
+// Chromium's blue history favicon (IDR_HISTORY_FAVICON), as in Arc's sidebar row for arc://history.
+NSImage* NotArcChromePageIcon(NSString* url);
+// How Arc writes one of Chromium's pages' addresses: chrome://<page> as arc://<page>; any other address unchanged.
+NSString* NotArcDisplayURL(NSString* url);
+#endif

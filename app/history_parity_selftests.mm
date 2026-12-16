@@ -1,6 +1,8 @@
 #import "app/history_parity_selftests.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
@@ -88,6 +90,27 @@ static NSString* const kLogoJS =
     @"   if (Math.abs(d[p] - 0x12) > 24 || Math.abs(d[p + 1] - 0x0C) > 24 || Math.abs(d[p + 2] - 0x39) > 24) off++; }"
     @"  done(c.width + 'x' + c.height + ':' + ink + ':' + off); });";
 
+// Share of an icon's inked pixels that are Chromium's history blue (#1a73e8, Arc's sidebar row for History), 0-100.
+static int BluePercent(NSImage* icon) {
+  CGImageRef cg = [icon CGImageForProposedRect:nil context:nil hints:nil];
+  if (!cg) return 0;
+  size_t W = CGImageGetWidth(cg), H = CGImageGetHeight(cg);
+  std::vector<uint8_t> px(W * H * 4);
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef g = CGBitmapContextCreate(px.data(), W, H, 8, W * 4, rgb, kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(rgb);
+  if (!g) return 0;
+  CGContextDrawImage(g, CGRectMake(0, 0, W, H), cg);
+  CGContextRelease(g);
+  int ink = 0, blue = 0;
+  for (size_t i = 0; i < px.size(); i += 4) {
+    if (px[i + 3] < 200) continue;
+    ++ink;
+    if (abs(px[i] - 0x1a) < 30 && abs(px[i + 1] - 0x73) < 30 && abs(px[i + 2] - 0xe8) < 30) ++blue;
+  }
+  return ink > 20 ? blue * 100 / ink : 0;
+}
+
 static BOOL IsMark(NSString* v, NSString* size) {
   NSArray* p = [v componentsSeparatedByString:@":"];
   return p.count == 3 && [p[0] isEqualToString:size] && [p[1] intValue] > 20 && [p[2] intValue] == 0;
@@ -103,6 +126,9 @@ static BOOL IsMark(NSString* v, NSString* size) {
 // SELFTEST-HISTORYSELECT: selectDelete: a row's checkbox, the toolbar's Delete and the dialog's Remove take only that
 //   row off. clearData: a click on Delete browsing data opens chrome://settings/clearBrowserData in a new NotArc tab,
 //   shown; noChromiumWindow: no bare Chromium window opens (CEF made one).
+// SELFTEST-HISTORYLOOK: Arc's frame around the page (shots/arc/8): pill: the sidebar's address pill reads
+//   "arc://history/", Arc's own address (it read "history"); clock: the History tab's sidebar icon is Chromium's blue
+//   history favicon (#1a73e8), as in Arc (it was NotArc's grey globe).
 // SELFTEST-HISTORYLOGO: the logo Chromium's pages show beside a title in light mode (chrome://theme/
 //   current-channel-logo, e.g. in the History menu) is NotArc's mark, as Arc shows its own there (Chromium's is its
 //   blue circle). mark / mark2x: the 32 and 64 px logos, every inked pixel the mark's indigo (#120C39).
@@ -128,6 +154,7 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
     std::printf("SELFTEST-HISTORYSELECT selectDelete=%d clearData=%d noChromiumWindow=%d\n", [r[@"selectDelete"] boolValue],
                 [r[@"clearData"] boolValue], [r[@"noChromiumWindow"] boolValue]);
     std::printf("SELFTEST-HISTORYLOGO mark=%d mark2x=%d\n", [r[@"mark"] boolValue], [r[@"mark2x"] boolValue]);
+    std::printf("SELFTEST-HISTORYLOOK pill=%d clock=%d\n", [r[@"pill"] boolValue], [r[@"clock"] boolValue]);
     for (NSString* k in notes) std::printf("SELFTEST-HISTORY-DEBUG %s\n", k.UTF8String);
     std::fflush(stdout);
     for (NSString* n in names)
@@ -145,6 +172,13 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
     r[@"label"] = @(f1.count == 2 && [f1[0] isEqualToString:@"NotArc history"]);
     r[@"listed"] = @(f1.count == 2 && [f1[1] containsString:@"Parity Hist Alpha"] && [f1[1] containsString:@"Parity Hist Delta"]);
     if (![r[@"label"] boolValue] || ![r[@"listed"] boolValue]) debug([@"label/listed " stringByAppendingString:t1]);
+    // 1b. Arc's frame around it: the pill reads arc://history/, the sidebar row has History's blue clock.
+    [w showItem:h];
+    r[@"pill"] = @([[w sidebarAddressText] isEqualToString:@"arc://history/"]);
+    int blue = BluePercent([w iconImageForItem:h]);
+    r[@"clock"] = @(blue > 80);
+    if (![r[@"pill"] boolValue] || ![r[@"clock"] boolValue])
+      debug([NSString stringWithFormat:@"look pill=%@ blue=%d%%", [w sidebarAddressText], blue]);
     // 2. The search address.
     LoadAndWait(w, h, @"chrome://history/?q=Bravo", ^{
       RunPageJS(w, h, @"hs",

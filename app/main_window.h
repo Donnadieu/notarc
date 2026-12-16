@@ -494,6 +494,7 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
 - (ChromePageHost*)chromePageOfShownForTest;
 - (ChromePageHost*)makeChromePageInCardForTest:(NSString*)url;
 - (NSString*)sidebarAddressText;   // tests: the site shown in the sidebar address pill
+- (NSImage*)iconImageForItem:(ArcItem*)item;  // a tab's icon in the sidebar (tests)
 // Developer Mode (#68, per site): View > Turn On/Off Developer Mode for This Site, Site Settings, and the reset.
 - (IBAction)toggleDeveloperMode:(id)sender;
 - (IBAction)resetDeveloperModeSites:(id)sender;
