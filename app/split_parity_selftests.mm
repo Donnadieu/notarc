@@ -232,11 +232,92 @@ static void RunSplitCloseCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// Drags the divider found under the middle of the gap between panes 0 and 1 to `to` (window coordinates), as the
+// pointer would: hit-test the window there, then mouseDown/mouseDragged/mouseUp on what's hit. Returns the hit view.
+static NSView* DragDivider(MainWindowController* w, NSPoint to) {
+  NSArray<NSView*>* dividers = [w valueForKey:@"_dividers"];
+  NSView* d = dividers.firstObject;
+  if (!d) return nil;
+  NSWindow* win = d.window;
+  NSPoint mid = [d convertPoint:NSMakePoint(NSMidX(d.bounds), NSMidY(d.bounds)) toView:nil];
+  NSView* hit = [win.contentView.superview hitTest:mid];
+  auto ev = ^NSEvent*(NSEventType t, NSPoint at) {
+    return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+  };
+  [hit mouseDown:ev(NSEventTypeLeftMouseDown, mid)];
+  [hit mouseDragged:ev(NSEventTypeLeftMouseDragged, to)];
+  [hit mouseUp:ev(NSEventTypeLeftMouseUp, to)];
+  return hit;
+}
+
+// SELFTEST-SPLITDIVIDER: Arc's split divider (SplitViewDraggerHandleView / SplitViewBottomDraggerHandleView). grab: the
+// pointer over the gap between two panes is on the divider, not a page. cursor: Arc's only resize cursors, left-right
+// for side-by-side panes and up-down for stacked ones. drag: dragging it to 30% of the width (or height) moves the
+// boundary there and the panes follow. stacked: the same for panes one above the other.
+static void RunSplitDividerCheck(MainWindowController* w, void (^done)(void)) {
+  for (NSString* n in @[ @"d1", @"d2", @"e1", @"e2" ]) {
+    NSString* page = [NSString stringWithFormat:@"<html><head><title>Divider %@</title></head><body>%@</body></html>", n, n];
+    BrowserClient::SetTestResponse([NSString stringWithFormat:@"https://divider-%@.example/", n].UTF8String, page.UTF8String);
+  }
+  Class dividerClass = NSClassFromString(@"SplitDividerView");
+  [w openInNewTab:@"https://divider-d1.example/p"];
+  After(1, ^{
+    [w openInSplit:@"https://divider-d2.example/p" horizontal:NO];
+    After(1.2, ^{
+      NSArray<NSView*>* dv = [w valueForKey:@"_dividers"];
+      NSView* d = dv.firstObject;
+      NSView* content = d.superview;
+      BOOL cursorLR = [[d valueForKey:@"cursor"] isEqual:NSCursor.resizeLeftRightCursor];
+      NSPoint to = [content convertPoint:NSMakePoint(NSWidth(content.bounds) * 0.3, NSMidY(content.bounds)) toView:nil];
+      NSView* hit = DragDivider(w, to);
+      BOOL grab = d && NSWidth(d.frame) >= 4 && [hit isKindOfClass:dividerClass];
+      NSArray<NSValue*>* f = [w paneFrames];
+      CGFloat total = f.count == 2 ? NSMaxX(f[1].rectValue) - NSMinX(f[0].rectValue) : 1;
+      double frac = f.count == 2 ? NSWidth(f[0].rectValue) / total : 0;
+      BOOL drag = grab && fabs(frac - 0.3) < 0.04;
+      [w openInNewTab:@"https://divider-e1.example/p"];
+      After(1, ^{
+        [w openInSplit:@"https://divider-e2.example/p" horizontal:YES];
+        After(1.2, ^{
+          NSArray<NSView*>* dv2 = [w valueForKey:@"_dividers"];
+          NSView* d2 = dv2.firstObject;
+          NSView* content2 = d2.superview;
+          BOOL cursorUD = [[d2 valueForKey:@"cursor"] isEqual:NSCursor.resizeUpDownCursor];
+          // 30% from the top: AppKit's y grows upwards.
+          NSPoint to2 = [content2 convertPoint:NSMakePoint(NSMidX(content2.bounds), NSHeight(content2.bounds) * 0.7)
+                                        toView:nil];
+          NSView* hit2 = DragDivider(w, to2);
+          NSArray<NSValue*>* g = [w paneFrames];
+          CGFloat totalH = g.count == 2 ? NSMaxY(g[0].rectValue) - NSMinY(g[1].rectValue) : 1;
+          double fracTop = g.count == 2 ? NSHeight(g[0].rectValue) / totalH : 0;
+          BOOL stacked = d2 && NSHeight(d2.frame) >= 4 && [hit2 isKindOfClass:dividerClass] && fabs(fracTop - 0.3) < 0.04;
+          BOOL cursor = cursorLR && cursorUD;
+          std::printf("SELFTEST-SPLITDIVIDER grab=%d cursor=%d drag=%d stacked=%d\n", grab, cursor, drag, stacked);
+          if (!grab || !cursor || !drag || !stacked)
+            std::printf("SELFTEST-SPLITDIVIDER-DEBUG d=%s hit=%s lr=%d ud=%d frac=%.3f d2=%s hit2=%s fracTop=%.3f\n",
+                        NSStringFromRect(d.frame).UTF8String, NSStringFromClass(hit.class).UTF8String, cursorLR,
+                        cursorUD, frac, NSStringFromRect(d2.frame).UTF8String, NSStringFromClass(hit2.class).UTF8String,
+                        fracTop);
+          std::fflush(stdout);
+          done();
+        });
+      });
+    });
+  });
+}
+
 void RunSplitParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunSplitFocusCheck(w, ^{ RunSplitAddCheck(w, ^{ RunSplitCloseCheck(w, done); }); });
+  RunSplitFocusCheck(w, ^{
+    RunSplitAddCheck(w, ^{ RunSplitCloseCheck(w, ^{ RunSplitDividerCheck(w, done); }); });
+  });
 }
 
 BOOL RunSplitParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqualToString:@"splitdivider"]) {
+    After(3, ^{ RunSplitDividerCheck(window, done); });
+    return YES;
+  }
   if ([only isEqualToString:@"splitclose"]) {
     After(3, ^{ RunSplitCloseCheck(window, done); });
     return YES;

@@ -1791,10 +1791,10 @@ NSInteger PageDropSide(NSPoint p, NSSize s) { return [PageDropView sideForPoint:
 @end
 
 @implementation SplitDividerView
-- (void)resetCursorRects {
-  [self addCursorRect:self.bounds
-               cursor:self.horizontal ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor];
-}
+// Arc's dragger handles use AppKit's own resize cursors: left-right between side-by-side panes, up-down between
+// stacked ones (SplitViewDraggerHandleView / SplitViewBottomDraggerHandleView).
+- (NSCursor*)cursor { return self.horizontal ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:self.cursor]; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
 - (void)mouseDown:(NSEvent*)event {}
 - (void)mouseDragged:(NSEvent*)event {
