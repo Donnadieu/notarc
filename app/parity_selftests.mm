@@ -432,6 +432,9 @@ static void RunEmojiCheck(MainWindowController* w, void (^done)(void)) {
 @" const b = document.getElementById('bubble'); const y0 = b.getBoundingClientRect().top, t0 = document.timeline.currentTime;\n"
 @" for (let i = 0; i < 30 && document.timeline.currentTime - t0 < 400; i++) await new Promise(f => setTimeout(f, 100));\n"
 @" r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0;\n"
+// With three parity runs side by side on a 3-core CI Mac a page can stall for seconds and come back with the bubble
+// where it began (Dec 16 2026, twice): look again a few frames later before calling it still.
+@" for (let i = 0; i < 20 && !r.anim; i++) { await new Promise(f => requestAnimationFrame(() => setTimeout(f, 50))); r.anim = Math.abs(b.getBoundingClientRect().top - y0) > 5 ? 1 : 0; }\n"
 @" if (!r.anim) r.err = 'anim: page time ' + Math.round(document.timeline.currentTime - t0) + ' ms';\n"
 @" const w = document.getElementById('w'); for (let i = 0; i < 40 && !w.complete; i++) await new Promise(f => setTimeout(f, 100));\n"
 @" r.webp = w.naturalWidth === 512 ? 1 : 0;\n"
