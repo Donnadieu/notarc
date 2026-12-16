@@ -14,6 +14,10 @@
 #import "app/sidebar_store.h"
 #import "app/theme_picker.h"
 
+@interface MainWindowController (TabsParity)
+- (NSString *)itemCurrentURL:(ArcItem *)item; // the page's own address
+@end
+
 static void TabsWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
   if (cond() || tries <= 0)
     return then();
@@ -1858,6 +1862,22 @@ static void RunSpaceReorderCheck(MainWindowController *w, void (^done)(void)) {
 // turns its rule off (Shift-click then opens a tab).
 static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
   ArcSpace *sp = w.currentSpace;
+  // The rule reads the page's own address (the main frame's), which a tab has
+  // only once its page commits. With the real example.com and example.org a
+  // CI Mac hadn't committed them after 1 s once (PR #268's run 49877599931:
+  // favOther=0 pinOther=0, every other field 1). So the pages are served by
+  // the test and the check waits until both have loaded.
+  NSArray<NSString *> *served = @[
+    @"https://example.com/peek-fav", @"https://example.org/peek-pinned",
+    @"https://example.net/peek-today"
+  ];
+  for (NSString *u in served)
+    BrowserClient::SetTestResponse(
+        u.UTF8String,
+        [NSString stringWithFormat:@"<html><head><title>pl-%@</title></head>"
+                                   @"<body>peek links</body></html>",
+                                   u.lastPathComponent]
+            .UTF8String);
   [w openInNewTab:@"https://example.com/peek-fav"];
   ArcItem *fav = [w shownItem];
   [w moveItemToFavorites:fav];
@@ -1866,13 +1886,17 @@ static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
   [w togglePin:nil];
   [w openInNewTab:@"https://example.net/peek-today"];
   ArcItem *today = [w shownItem];
-  After(1.0, ^{
+  WhenReady(10, ^BOOL {
+    return [fav.liveTitle isEqualToString:@"pl-peek-fav"] &&
+           [pin.liveTitle isEqualToString:@"pl-peek-pinned"];
+  }, ^{
     NSString *other = @"https://en.wikipedia.org/wiki/Peek";
     BOOL isFav = [sp.favorites.children containsObject:fav];
     BOOL isPin = NO;
     for (ArcItem *i in sp.pinned.children)
       if (i == pin)
         isPin = YES;
+    BOOL peekAtCheck = [w isPeeking];
     BOOL favOther = [w shouldPeekFromItem:fav toURL:other];
     BOOL favSame = ![w shouldPeekFromItem:fav
                                     toURL:@"https://www.example.com/elsewhere"];
@@ -1913,7 +1937,15 @@ static void RunPeekLinksCheck(MainWindowController *w, void (^done)(void)) {
                       "shiftPeeks=%d shiftOff=%d\n",
                       isFav && isPin, favOther, favSame, pinOther, todayNo,
                       pinOff, shiftPeeks, shiftOff);
+          if (!favOther || !pinOther)
+            std::printf("SELFTEST-PEEKLINKS-DEBUG peek=%d fav=%s|%s pin=%s|%s\n",
+                        peekAtCheck, [w itemCurrentURL:fav].UTF8String ?: "-",
+                        fav.liveTitle.UTF8String ?: "-",
+                        [w itemCurrentURL:pin].UTF8String ?: "-",
+                        pin.liveTitle.UTF8String ?: "-");
           std::fflush(stdout);
+          for (NSString *u in served)
+            BrowserClient::SetTestResponse(u.UTF8String, "");
           for (ArcItem *t in [sp.unpinned.children copy])
             if ([t.url hasPrefix:@"https://example.net/peek-shift"]) {
               [w showItem:t];

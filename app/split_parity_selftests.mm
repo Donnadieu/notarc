@@ -201,12 +201,22 @@ static void RunSplitCloseCheck(MainWindowController* w, void (^done)(void)) {
         ArcItem* x2 = [w tabWithURLPrefix:@"https://close-x2.example/"];
         ArcItem* x3 = [w tabWithURLPrefix:@"https://close-x3.example/"];
         [w showItem:x2];
-        NSUInteger archivedBefore = [w archivedTabs].count;
+        // The Archive is shared with whatever else the window does meanwhile, so the check looks for the entries this
+        // close added, by identity, not at the Archive's length or its last entry (PR #273's run 49880706872:
+        // gone=1 archived=0, every other field 1).
+        NSArray* archiveBefore = [[w archivedTabs] copy];
         [w closeSplitPane:close];
         After(0.6, ^{
           BOOL gone = ![w.currentSpace.allTabs containsObject:x2];
-          BOOL archived = [w archivedTabs].count == archivedBefore + 1 &&
-                          [[[w archivedTabs].lastObject valueForKey:@"url"] hasPrefix:@"https://close-x2.example/"];
+          NSMutableArray<NSString*>* added = [NSMutableArray array];
+          NSUInteger x2Entries = 0;
+          for (id e in [w archivedTabs]) {
+            if ([archiveBefore indexOfObjectIdenticalTo:e] != NSNotFound) continue;
+            NSString* u = [e valueForKey:@"url"] ?: @"-";
+            [added addObject:u];
+            if ([u hasPrefix:@"https://close-x2.example/"]) ++x2Entries;
+          }
+          BOOL archived = x2Entries == 1;
           BOOL closed = x2 && gone && archived;
           ArcItem* group = [w splitGroupOfShown];
           BOOL rest = group.isSplit && group.children.count == 2 && [group.children containsObject:x1] &&
@@ -220,9 +230,12 @@ static void RunSplitCloseCheck(MainWindowController* w, void (^done)(void)) {
                             ![w splitGroupOfShown] && [w.currentSpace.allTabs containsObject:other];
             std::printf("SELFTEST-SPLITCLOSE keys=%d closed=%d rest=%d separate=%d\n", keys, closed, rest, separate);
             if (!keys || !closed || !rest || !separate)
-              std::printf("SELFTEST-SPLITCLOSE-DEBUG key=%s mods=%lu gone=%d archived=%d group=%lu shown=%s\n",
+              std::printf("SELFTEST-SPLITCLOSE-DEBUG key=%s mods=%lu gone=%d archived=%d group=%lu shown=%s added=%s "
+                          "archive=%lu->%lu\n",
                           close.keyEquivalent.UTF8String ?: "-", (unsigned long)close.keyEquivalentModifierMask, gone,
-                          archived, (unsigned long)group.children.count, w.shownItem.url.UTF8String ?: "-");
+                          archived, (unsigned long)group.children.count, w.shownItem.url.UTF8String ?: "-",
+                          [added componentsJoinedByString:@","].UTF8String, (unsigned long)archiveBefore.count,
+                          (unsigned long)[w archivedTabs].count);
             std::fflush(stdout);
             done();
           });
