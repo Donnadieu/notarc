@@ -1026,21 +1026,23 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
   if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
-  // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as two runs side by side, parity1
-  // and parity2, each about half (45 s here): as one run it reached its 120 s stop on CI
-  // (Dec 16 2026). "parity" runs both chains one after the other, for a local run.
+  // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as three runs side by side,
+  // parity1, parity2 and parity3: as one run it reached its 120 s stop on CI (Dec 16 2026), and with the page and Space
+  // menus parity2 did too, so menus and keys run on their own. "parity" runs all three one after the other, locally.
   BOOL all = [only isEqualToString:@"parity"], first = all || [only isEqualToString:@"parity1"],
-       second = all || [only isEqualToString:@"parity2"];
-  if (first || second) {
-    // Second: three slow page checks, then History, command bar, split view, menus and keys (app/parity_menus_selftests.mm).
+       second = all || [only isEqualToString:@"parity2"], third = all || [only isEqualToString:@"parity3"];
+  if (first || second || third) {
+    // Second: three slow page checks, then History, command bar and split view.
     void (^runSecond)(void (^)(void)) = ^(void (^then)(void)) {
       RunEmojiCheck(window, ^{ RunPageFullscreenCheck(window, ^{ RunSidebarFocusCheck(window, ^{
-        RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, ^{
-          RunMenusParityChecks(window, then); }); }); }); }); }); });
+        RunHistoryParityChecks(window, ^{ RunCommandBarParityChecks(window, ^{ RunSplitParityChecks(window, then); }); }); }); }); });
     };
+    // Third: menus, keys and right-click menus (app/parity_menus_selftests.mm).
+    void (^runThird)(void (^)(void)) = ^(void (^then)(void)) { RunMenusParityChecks(window, then); };
     void (^last)(void) = done;
-    if (all) last = ^{ runSecond(done); };
+    if (all) last = ^{ runSecond(^{ runThird(done); }); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (third && !first) return runThird(done);
       if (!first) return runSecond(done);
       RunMenuBarCheck(NO);
       RunWindowDragCheck(window, ^{ RunGettingStartedCheck(window, ^{ RunBlankWindowCheck(window, ^{ RunFindReplaceCheck(window, ^{ RunNetworkInspectorCheck(window, ^{ RunMenuCommandsCheck(window, ^{ RunHistoryPageCheck(window, ^{ RunJumpSelectionCheck(window, ^{ RunMenuCmds2Check(window, ^{ RunAppearanceCheck(window, ^{ RunFloatAboveCheck(window, ^{ RunDownloadsParityChecks(window, ^{ RunTabsParityChecks(window, last); }); }); }); }); }); }); }); }); }); }); }); });

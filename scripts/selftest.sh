@@ -52,8 +52,9 @@ for p in $(seq 1 "$PASSES"); do
   # job (NOTARC_SELFTEST_HALF=parity): beside parts 1-2 or 3-4 on a 3-core CI Mac it pushed that job past 3 minutes
   # (Dec 15 2026), and four runs at once in one job made timed checks fail (Dec 16 2026).
   if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "$NOTARC_SELFTEST_HALF" = "parity" ]; then
-    # Two runs side by side, about half each (app/parity_selftests.mm): as one it reached its 120 s stop on CI.
-    for half in parity1 parity2; do
+    # Three runs side by side, about a third each (app/parity_selftests.mm): as one, then as two, they reached the 120 s
+    # stop on CI.
+    for half in parity1 parity2 parity3; do
       HOME_DIR="$WORK/p$p-$half"
       python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
       mkdir -p "$HOME_DIR/tmp"
