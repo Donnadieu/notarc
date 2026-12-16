@@ -2404,6 +2404,7 @@ static BOOL gQuitting = NO;  // quitting closes every window, but the other wind
   NSTimer* _hoverTimer;
   NSPopover* _themePopover;  // Arc's theme picker (V52)
   NSView* _newSpacePanel;
+  NSArray* _outlineDragItems;   // the rows of the sidebar drag in flight
   NSInteger _pageDropSide;      // a tab held over the page: 1 + the side it would split to (0 = none)
   NSRect _pageCardFullFrame;    // the card's frame before it shrank for the drop preview
   PageDropPaneView* _pageDropPane;    // Arc's "Create a Space" panel, in the sidebar itself (V54, arc-parity 4)
@@ -7286,7 +7287,8 @@ NSString* QuoteLinkFor(NSString* url, NSString* quote) {
 
 #pragma mark Split view
 
-static const CGFloat kPaneGap = 6;
+// Arc: the 10 pt gap between split panes is the divider (arcvm/sec6c.json: panes 516 + 10 + 516; arc-parity 6).
+static const CGFloat kPaneGap = 10;
 
 // Panes on screen: the whole split if the shown tab belongs to it, otherwise just that tab.
 - (NSArray<ArcItem*>*)visiblePanes {
@@ -15392,6 +15394,23 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     [d setDraggingFrame:f contents:img];
   }];
   _liftedDrags++;
+  _outlineDragItems = [draggedItems copy];
+}
+
+// Arc (arc-parity 6, shots/arc/6/tab-out-of-window-*, arcvm/sec6c.json): a tab dropped outside every window opens a
+// new window (the same size, cascaded) showing it, as File > Move to New Window does; the old window moves on.
+- (void)outlineView:(NSOutlineView*)ov draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)screenPoint
+          operation:(NSDragOperation)operation {
+  NSArray* items = _outlineDragItems;
+  _outlineDragItems = nil;
+  if (operation != NSDragOperationNone || items.count != 1) return;
+  [self tabDragEndedOutside:items.firstObject atScreenPoint:screenPoint];
+}
+- (MainWindowController*)tabDragEndedOutside:(ArcItem*)item atScreenPoint:(NSPoint)p {
+  if (!item.url.length || item.isFolder || item.isSplit) return nil;
+  for (NSWindow* win in NSApp.windows)
+    if (win.isVisible && NSPointInRect(p, win.frame)) return nil;  // over one of ours (or a panel): a cancel
+  return [self openNewWindowShowing:item];
 }
 - (NSString*)dragLookDebugForTest {
   NSMutableString* s = [NSMutableString string];

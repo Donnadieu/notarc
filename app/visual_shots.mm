@@ -205,6 +205,17 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"newspace"]) {
       ArcSpace* s = [c createSpaceNamed:arg.length ? arg : @"Empty"];
       if (s) [c switchToSpace:s];
+    } else if ([cmd isEqual:@"tab-out"]) {  // tab-out: Today's first tab dropped outside every window (arc-parity 6)
+      ArcItem* t = nil;
+      for (ArcItem* it in c.currentSpace.unpinned.children)
+        if (!t && it.url.length && !it.isFolder && !it.isSplit) t = it;
+      MainWindowController* w = t ? [c tabDragEndedOutside:t atScreenPoint:NSMakePoint(-60000, -60000)] : nil;
+      if (w) {
+        [w.window setFrame:NSMakeRect(kOffscreen + 5000, kOffscreen, gSize.width, gSize.height) display:YES];
+        self.controller = w;
+        c = w;
+      }
+      std::printf("VISUAL tab-out %s\n", w ? "ok" : "failed");
     } else if ([cmd isEqual:@"newwindow"]) {  // a brand-new window (File > New Window); later commands act on it
       MainWindowController* w = [c openNewWindowShowing:nil];
       [w.window setFrame:NSMakeRect(kOffscreen + 5000, kOffscreen, gSize.width, gSize.height) display:YES];
