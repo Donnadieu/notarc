@@ -8460,10 +8460,11 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
 // every pane's address (one per line as text, plus a Markdown list) so the split can be shared and reopened.
 // The self-test's stand-in for the clipboard: one per process, so parts running side by side (and the parity part)
 // never read each other's copies (Dec 15 2026: CONTEXTMENU.copyImage read 0 when the parity part copied meanwhile).
+// Looked up by name on every call, never cached: checks call releaseGlobally when done, and a released pasteboard
+// object must not be used again (a cached one is the suspected cause of MAX.generalUntouched=0 on CI, Dec 15 2026).
 NSPasteboard* SelfTestPasteboard(void) {
-  static NSPasteboard* pb = [NSPasteboard
+  return [NSPasteboard
       pasteboardWithName:[NSString stringWithFormat:@"io.github.donnadieu.notarc.selftest.%d", NSProcessInfo.processInfo.processIdentifier]];
-  return pb;
 }
 
 - (NSPasteboard*)copyPasteboard {
