@@ -15,20 +15,19 @@
 // 14-19). One at a time: NOTARC_SELFTEST_ONLY=exitcmd (and the others below); NOTARC_SELFTEST_ONLY=parity runs them
 // all after the other parity checks.
 
+// Polls every 50 ms (the parity part has a hard 120 s cap on CI, so no check waits longer than it must).
+static void MenusPoll(BOOL (^cond)(void), int ticks, void (^then)(void)) {
+  if (cond() || ticks <= 0) return then();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    MenusPoll(cond, ticks - 1, then);
+  });
+}
+// Waits up to tries x 0.5 s for the tab's title to start with prefix.
 static void MenusPollTitle(ArcItem* t, NSString* prefix, int tries, void (^got)(NSString*)) {
-  NSString* title = t.liveTitle ?: @"";
-  if ([title hasPrefix:prefix] || tries <= 0) return got(title);
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    MenusPollTitle(t, prefix, tries - 1, got);
-  });
+  MenusPoll(^{ return (BOOL)[(t.liveTitle ?: @"") hasPrefix:prefix]; }, tries * 10, ^{ got(t.liveTitle ?: @""); });
 }
-
-static void MenusWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) {
-  if (cond() || tries <= 0) return then();
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    MenusWaitUntil(cond, tries - 1, then);
-  });
-}
+// Waits up to tries x 0.25 s for cond.
+static void MenusWaitUntil(BOOL (^cond)(void), int tries, void (^then)(void)) { MenusPoll(cond, tries * 5, then); }
 
 // NOTARC_SHOTS=<folder>: a check saves a picture of what it drew there (for the parity screenshots).
 static void MenusShot(NSView* v, NSString* name) {
@@ -118,7 +117,7 @@ static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
       "<script>document.addEventListener('fullscreenchange',()=>{document.title='ex|'+(document.fullscreenElement?1:0);});"
       "</script></body></html>");
   [w openInNewTab:@"https://exit.example/page"];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+  MenusPollTitle([w shownItem], @"ex", 12, ^(NSString*) {
     ArcItem* t = [w shownItem];
     BOOL idle = !Enabled(w, it);
     // Peek
@@ -140,7 +139,7 @@ static void RunExitCommandCheck(MainWindowController* w, void (^done)(void)) {
       if (w.focusMode) [w toggleFocusMode:nil];
       // The Command Bar's field
       [w openLocation:nil];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      MenusWaitUntil(^{ return (BOOL)w.commandBarWindow.isVisible; }, 4, ^{
         BOOL barShown = w.commandBarWindow.isVisible;
         BOOL field = barShown && !Enabled(w, it);
         if (barShown) [w openLocation:nil];  // toggles it closed
@@ -347,7 +346,7 @@ static void RunNavKeysCheck(MainWindowController* w, void (^done)(void)) {
                   NSMenuItem* k7 = MenusFirstWithKeys(NSApp.mainMenu, @"⌘.");
                   [w reloadPage:nil];
                   Press(w, @"⌘.");
-                  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                  MenusWaitUntil(^{ return (BOOL)![w isLoading]; }, 6, ^{
                     BOOL stop = k7 && k7.action == NSSelectorFromString(@"stopLoadingPage:") && ![w isLoading];
                     std::printf("SELFTEST-NAVKEYS back=%d arrows=%d reload=%d force=%d stop=%d\n", back, arrows, reload,
                                 force, stop);
@@ -448,6 +447,16 @@ static NSMenuItem* MenusItemWithAction(NSMenu* menu, SEL action) {
 // does the command. listed: each is in the Shortcuts list (hidden ones too); duplicate: its new key copies the shown
 // tab; rename: its new key starts renaming the shown tab in its row; reset: its new key puts a pinned tab that went
 // elsewhere back on its pinned page; cookies: its new key clears this site's cookies (another site's stay) and reloads.
+// Counts the cookies named `name` every 100 ms until there are none (or tries run out), then says how many are left.
+static void MenusCookiesGone(MainWindowController* w, NSString* name, int tries, void (^then)(NSUInteger)) {
+  [w selfTestCountCookiesNamed:name done:^(NSUInteger n) {
+    if (n == 0 || tries <= 0) return then(n);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      MenusCookiesGone(w, name, tries - 1, then);
+    });
+  }];
+}
+
 static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
   NSMenu* mm = NSApp.mainMenu;
   NSMenuItem* dup = MenusItemWithAction(mm, NSSelectorFromString(@"duplicateCurrentItem:"));
@@ -479,9 +488,12 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
     NSMenuItem* again = MenuItemAtPath(fresh, ShortcutPath(all[i]));
     saved = saved && again && [again.keyEquivalent isEqualToString:keys[i]] && (again.keyEquivalentModifierMask & m) == m;
   }
+  // Pages served by the test itself: no network, so no waiting on one.
+  BrowserClient::SetTestResponse("https://example.com/", "<html><head><title>ka-home</title></head><body>home</body></html>");
+  BrowserClient::SetTestResponse("https://example.org/", "<html><head><title>ka-away</title></head><body>away</body></html>");
   [w openInNewTab:@"https://example.com/keyassign-home"];
   ArcItem* t = [w shownItem];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+  MenusPollTitle(t, @"ka-home", 16, ^(NSString*) {
     NSUInteger before = w.currentSpace.allTabs.count;
     NSMenuItem* k1 = Press(w, @"⌃⌥⌘7");
     BOOL duplicate = k1 == dup && w.currentSpace.allTabs.count == before + 1;
@@ -505,8 +517,8 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
       [w selfTestSetCookie:@"https://example.com/" name:@"ka_site" done:^{
         [w selfTestSetCookie:@"https://example.org/" name:@"ka_other" done:^{
           NSMenuItem* k4 = Press(w, @"⌃⌥⌘0");
-          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            [w selfTestCountCookiesNamed:@"ka_site" done:^(NSUInteger site) {
+          MenusCookiesGone(w, @"ka_site", 40, ^(NSUInteger site) {
+            {
               [w selfTestCountCookiesNamed:@"ka_other" done:^(NSUInteger other) {
                 BOOL cookies = k4 == clr && site == 0 && other == 1;
                 std::printf("SELFTEST-KEYASSIGN listed=%d saved=%d duplicate=%d rename=%d reset=%d cookies=%d\n", listed,
@@ -524,9 +536,11 @@ static void RunKeyAssignCheck(MainWindowController* w, void (^done)(void)) {
                 }
                 [extra addObject:t];
                 [w archiveItems:extra];
+                BrowserClient::SetTestResponse("https://example.com/", "");
+                BrowserClient::SetTestResponse("https://example.org/", "");
                 done();
               }];
-            }];
+            }
           });
         }];
       }];
