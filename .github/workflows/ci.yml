@@ -54,6 +54,12 @@ jobs:
     steps:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Xcode with the macOS 26 SDK
+        # macos-15's default Xcode has no FoundationModels (Arc Max); pick the newest Xcode 26 on the image.
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$x" ] || { echo "no Xcode 26 on this runner"; ls -d /Applications/Xcode*; exit 1; }
+          sudo xcode-select -s "$x" && xcrun --show-sdk-version
       - uses: actions/checkout@v4
       - name: Restore CEF
         id: cef
