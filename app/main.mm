@@ -1286,26 +1286,42 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
           [sp.unpinned.children addObject:it];
         }
         NSArray* before = [sp.unpinned.children copy];
+        // Tidy's Undo is checked on the window's own undo stack, which the other checks of this part use too (EASELCLIP
+        // closes its two tabs at about this second). NSUndoManager makes everything registered in one pass of the run
+        // loop a single Undo step, named by its last action: on CI (Dec 16) Tidy Tabs and a Close Tab became one step,
+        // so the check read "Close Tab", left the Space tidied (tidyUndo=0) and the model's tidy found nothing to group
+        // (tidyAI=0). Each Tidy below starts in a pass with no step open yet and is undone in that same block, so
+        // nothing else can join its step.
+        NSUndoManager* undo = [w sidebarUndoManager];
+        BOOL (^noStepOpen)(void) = ^{ return (BOOL)(undo.groupingLevel == 0); };
+        WaitUntil(noStepOpen, 5, ^{
         MaxSetTestModel(@"unavailable:off", nil);
-        [w tidyTabsInSpace:sp done:^(NSArray<ArcItem*>* folders, BOOL ai) {
+        [w tidyTabsInSpace:sp done:^(NSArray<ArcItem*>* folders, BOOL ai) {  // without the model: in this block
           NSArray* kids = sp.unpinned.children;
           BOOL tidySite = !ai && folders.count == 1 && kids.count == 4 && kids[0] == folders[0] &&
                           [folders[0].title isEqualToString:@"Github"] &&
                           [folders[0].children isEqualToArray:(@[ before[0], before[2] ])];
-          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
-            NSUndoManager* undo = [w sidebarUndoManager];
-            BOOL named = [undo.undoActionName isEqualToString:@"Tidy Tabs"];
+          {
+            NSString* undoName = undo.undoActionName;
+            BOOL named = [undoName isEqualToString:@"Tidy Tabs"];
             if (named) [undo undo];
             BOOL tidyUndo = named && [sp.unpinned.children isEqualToArray:before];
+            if (!tidyUndo)
+              std::printf("SELFTEST-MAXPAGE-DEBUG tidyUndo undoName=%s tabs=%lu\n", undoName.UTF8String ?: "nil",
+                          (unsigned long)sp.unpinned.children.count);
             MaxSetTestModel(@"available", ^(NSString* ins, NSString* p, MaxReply reply) {
-              reply([p containsString:@"5. Weather (weather.example)"] ? @"1: Code\n2: Cooking\n3: code\n4: Cooking\n5: Weather" : @"bad", nil);
+              NSString* r = [p containsString:@"5. Weather (weather.example)"] ? @"1: Code\n2: Cooking\n3: code\n4: Cooking\n5: Weather" : @"bad";
+              WaitUntil(noStepOpen, 5, ^{ reply(r, nil); });  // the tidy (and its undo below) run in this block
             });
             [w tidyTabsInSpace:sp done:^(NSArray<ArcItem*>* f2, BOOL ai2) {
               BOOL tidyAI = ai2 && f2.count == 2 && [f2[0].title isEqualToString:@"Code"] && [f2[1].title isEqualToString:@"Cooking"] &&
                             [f2[1].children isEqualToArray:(@[ before[1], before[3] ])] && sp.unpinned.children.count == 3 &&
                             sp.unpinned.children.lastObject == before[4];
-              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
-                [[w sidebarUndoManager] undo];
+              if (!tidyAI)
+                std::printf("SELFTEST-MAXPAGE-DEBUG tidyAI ai=%d folders=%lu tabs=%lu\n", ai2, (unsigned long)f2.count,
+                            (unsigned long)sp.unpinned.children.count);
+              {
+                [undo undo];
                 BOOL tidyAIUndo = [sp.unpinned.children isEqualToArray:before];
                 // Tidy tab title. Without the model: the rule-based TidyTabTitle (#18) through the same command
                 // (the unread count goes), and the command stays visible. With the model (stub): its name; an
@@ -1368,10 +1384,11 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                     }];
                   }];
                 }];
-              });
+              }
             }];
-          });
+          }
         }];
+        });
       });
     });
   });
