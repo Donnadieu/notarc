@@ -535,6 +535,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSPoint)emptySidebarTopPointForTest;        // window coordinates: the top strip between the toggle and back
 - (NSPoint)emptySidebarSpacePointForTest;      // window coordinates: below the last row (NSZeroPoint if none shows)
 - (BOOL)commandBarOpenForNewTabForTest;
+// Tests: named points in window coordinates for the drag map ("topStrip", "sidebarTopGap", "pill", "emptyList",
+// "bottomBarGap", "rightMargin", "bottomMargin", "page"); NSZeroPoint when the part isn't there.
+- (NSPoint)dragProbePointForTest:(NSString*)name;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)
 - (StatusBubble*)statusBubbleForTest;
 - (CGFloat)pageCardRadius;

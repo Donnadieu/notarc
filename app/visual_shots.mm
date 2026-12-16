@@ -535,7 +535,7 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       if (c.shownItem) [c runJS:arg inItem:c.shownItem];
     } else if ([cmd isEqual:@"status"]) {  // status <url>: the status bubble, as pointing at a link to <url> shows it
       [c browser:c.shownBrowserIdForTest statusText:arg ?: @""];
-    } else if ([cmd isEqual:@"dblclick-space"]) {  // double-click empty sidebar space under the rows (a new tab)
+    } else if ([cmd isEqual:@"dblclick-space"]) {  // double-click empty sidebar space under the rows (Arc: nothing)
       NSPoint p = [c emptySidebarSpacePointForTest];
       NSView* hit = [c.window.contentView.superview hitTest:p];
       for (NSInteger n = 1; n <= 2 && hit; ++n) {

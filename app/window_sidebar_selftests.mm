@@ -225,10 +225,10 @@ static NSString* ClickInWindow(NSWindow* win, NSPoint p, NSInteger clicks) {
 
 // SELFTEST-SIDEBARDOUBLECLICK: double-clicking the empty top of the sidebar does what macOS's "Double-click a
 // window's title bar to" says, as in Arc (its WindowDraggableView reads AppleActionOnDoubleClick: Maximize, Minimize,
-// None); double-clicking empty sidebar space below the rows opens a new tab (Arc's sidebarDoubleClick).
+// None); double-clicking empty sidebar space below the rows does nothing (Arc 1.177, arcvm/sec2a.json).
 // Fields: zoom (Maximize zooms), minimize (Minimize minimises), none (None does nothing), unset (no setting zooms, as
-// macOS), single (one click does nothing), emptyNewTab (empty space opens the new-tab command bar), rowNoNewTab (a
-// double-click on a tab row doesn't).
+// macOS), single (one click does nothing), emptyNothing (a double-click on empty space under the rows opens nothing
+// and doesn't zoom), rowNoNewTab (a double-click on a tab row doesn't open a new tab).
 static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://dblclick.example/", "<html><title>Double</title><body>d</body></html>");
   [w openInNewTab:@"https://dblclick.example/"];  // a Today row to double-click
@@ -259,8 +259,10 @@ static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(voi
   After(1, ^{
   NSPoint space = [w emptySidebarSpacePointForTest];
   [w hideCommandBar];
+  NSString* topBefore = [w lastTitleBarDoubleClickForTest];
   NSString* hitSpace = NSEqualPoints(space, NSZeroPoint) ? @"no-space" : ClickInWindow(win, space, 2);
-  BOOL emptyNewTab = [w commandBarOpenForNewTabForTest];
+  BOOL emptyNothing = ![hitSpace isEqual:@"no-space"] && ![w commandBarOpenForNewTabForTest] &&
+                      [[w lastTitleBarDoubleClickForTest] isEqual:topBefore];
   [w hideCommandBar];
   [w selectSpaceAtIndex:[w.spaces indexOfObject:home]];
   [w deleteSpace:scratch];
@@ -270,9 +272,9 @@ static void RunSidebarDoubleClickCheck(MainWindowController* w, void (^done)(voi
     ClickInWindow(win, rp, 2);
     BOOL rowNoNewTab = !NSIsEmptyRect(row) && ![w commandBarOpenForNewTabForTest];
     [w hideCommandBar];
-    std::printf("SELFTEST-SIDEBARDOUBLECLICK zoom=%d minimize=%d none=%d unset=%d single=%d emptyNewTab=%d rowNoNewTab=%d\n",
-                zoom, minimize, none, unset, single, emptyNewTab, rowNoNewTab);
-    if (!(zoom && minimize && none && unset && emptyNewTab))
+    std::printf("SELFTEST-SIDEBARDOUBLECLICK zoom=%d minimize=%d none=%d unset=%d single=%d emptyNothing=%d rowNoNewTab=%d\n",
+                zoom, minimize, none, unset, single, emptyNothing, rowNoNewTab);
+    if (!(zoom && minimize && none && unset && emptyNothing))
       std::printf("SELFTEST-SIDEBARDOUBLECLICK-DEBUG hitTop=%s hitSpace=%s none=%s top=%s\n", hitTop.UTF8String,
                   hitSpace.UTF8String, noneGot.UTF8String, NSStringFromPoint(top).UTF8String);
     std::fflush(stdout);
@@ -320,8 +322,65 @@ static void RunWindowMinSizeCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// AppKit's rule for a press that drags the window (no movableByWindowBackground): it lands in the title bar band and
+// every view from the hit one up lets the window move (mouseDownCanMoveWindow). A Chrome-style page is its own window,
+// so a press on it never moves NotArc's.
+static BOOL PressMovesWindow(NSWindow* win, NSPoint p) {
+  if (NSEqualPoints(p, NSZeroPoint)) return NO;
+  NSView* frameView = win.contentView.superview ?: win.contentView;
+  NSView* hit = [frameView hitTest:p];
+  if (!hit) return NO;
+  for (NSWindow* kid in win.childWindows)  // a page window over the point takes the press
+    if (kid.isVisible && kid.ignoresMouseEvents == NO && NSPointInRect([win convertPointToScreen:p], kid.frame) &&
+        kid.alphaValue > 0 && kid.level == win.level)
+      return NO;
+  if (win.isMovableByWindowBackground) return hit.mouseDownCanMoveWindow;
+  BOOL inTitleBar = p.y >= NSMaxY(win.contentLayoutRect);
+  return inTitleBar && hit.mouseDownCanMoveWindow;
+}
+
+// SELFTEST-WINDOWDRAG: where a press drags the window, as measured on Arc 1.177 (arcvm/sec2drag.json): the strip above
+// the card and the gaps in the sidebar's top row move it; the address pill, empty sidebar space under the tabs, the
+// bottom bar, the margins right of and below the card and the page don't.
+// Fields: one per spot, 1 when NotArc does what Arc does.
+static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
+  // In a Space of its own with one tab, so there's empty sidebar space under the rows.
+  ArcSpace* home = [w currentSpace];
+  ArcSpace* scratch = [w createSpaceNamed:@"SelfTest Drag"];
+  [w selectSpaceAtIndex:[w.spaces indexOfObject:scratch]];
+  BrowserClient::SetTestResponse("https://drag.example/", "<html><title>Drag</title><body>d</body></html>");
+  [w openInNewTab:@"https://drag.example/"];
+  After(2, ^{
+  NSWindow* win = w.window;
+  NSDictionary<NSString*, NSNumber*>* arc = @{
+    @"topStrip" : @YES, @"sidebarTopGap" : @YES, @"pill" : @NO, @"emptyList" : @NO, @"bottomBarGap" : @NO,
+    @"rightMargin" : @NO, @"bottomMargin" : @NO, @"page" : @NO
+  };
+  NSArray* order = @[ @"topStrip", @"sidebarTopGap", @"pill", @"emptyList", @"bottomBarGap", @"rightMargin", @"bottomMargin", @"page" ];
+  NSMutableString* line = [NSMutableString string], *dbg = [NSMutableString string];
+  BOOL all = YES;
+  for (NSString* k in order) {
+    NSPoint p = [w dragProbePointForTest:k];
+    BOOL moves = PressMovesWindow(win, p);
+    BOOL ok = !NSEqualPoints(p, NSZeroPoint) && moves == arc[k].boolValue;
+    all = all && ok;
+    [line appendFormat:@" %@=%d", k, ok];
+    NSView* hit = [(win.contentView.superview ?: win.contentView) hitTest:p];
+    [dbg appendFormat:@" %@@%@:%@:%d", k, NSStringFromPoint(p), NSStringFromClass(hit.class), moves];
+  }
+  std::printf("SELFTEST-WINDOWDRAG chromePages=%d%s\n", ChromePagesEnabled(), line.UTF8String);
+  if (!all)
+    std::printf("SELFTEST-WINDOWDRAG-DEBUG titleBar=%.0f%s\n", NSMaxY(win.contentLayoutRect), dbg.UTF8String);
+  std::fflush(stdout);
+  [w selectSpaceAtIndex:[w.spaces indexOfObject:home]];
+  [w deleteSpace:scratch];
+  BrowserClient::SetTestResponse("https://drag.example/", "");
+  After(0.5, done);
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, then); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, then); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -331,6 +390,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"windowdrag"]) {
+    After(3, ^{ RunWindowDragCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"windowminsize"]) {

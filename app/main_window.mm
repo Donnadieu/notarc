@@ -1542,11 +1542,6 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 - (NSRect)frameOfOutlineCellAtRow:(NSInteger)row { return NSZeroRect; }
 - (void)mouseDown:(NSEvent*)e {
   NSInteger row = [self rowAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
-  // Arc: double-clicking empty sidebar space under the rows opens a new tab (its "sidebarDoubleClick").
-  if (row < 0 && e.clickCount == 2 && [self.delegate respondsToSelector:@selector(newTab:)]) {
-    [(id)self.delegate newTab:self];
-    return;
-  }
   SidebarRowView* rv = row >= 0 ? (SidebarRowView*)[self rowViewAtRow:row makeIfNecessary:NO] : nil;
   if (![rv isKindOfClass:SidebarRowView.class]) rv = nil;
   rv.pressed = YES;
@@ -12662,6 +12657,29 @@ static NSUInteger gTitleBarDoubleClicks;
   CGFloat y = NSMaxY(last) + 40;  // the outline is flipped
   if (y > NSMaxY(visible) - 4) return NSZeroPoint;
   return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
+}
+- (NSPoint)dragProbePointForTest:(NSString*)name {
+  NSRect b = self.window.contentView.bounds;
+  NSRect card = [self pageCardFrame];
+  if ([name isEqual:@"topStrip"]) return NSMakePoint(NSMidX(card), NSMaxY(b) - 4);
+  if ([name isEqual:@"sidebarTopGap"]) {  // between the sidebar toggle and back
+    NSButton* toggle = [self sidebarToggleButton];
+    NSRect t = [toggle convertRect:toggle.bounds toView:nil], k = [_navBack convertRect:_navBack.bounds toView:nil];
+    return toggle && _navBack ? NSMakePoint(round((NSMaxX(t) + NSMinX(k)) / 2), NSMidY(t)) : NSZeroPoint;
+  }
+  if ([name isEqual:@"pill"]) {
+    NSRect p = [self sidebarAddressFrame];
+    return NSMakePoint(NSMinX(p) + 40, NSMidY(p));
+  }
+  if ([name isEqual:@"emptyList"]) return [self emptySidebarSpacePointForTest];
+  if ([name isEqual:@"bottomBarGap"]) {
+    NSRect bar = [_spaceBar convertRect:_spaceBar.bounds toView:nil];
+    return NSMakePoint(NSMinX(bar) + 32, NSMidY(bar));
+  }
+  if ([name isEqual:@"rightMargin"]) return NSMakePoint(NSMaxX(b) - 4, NSMidY(card));
+  if ([name isEqual:@"bottomMargin"]) return NSMakePoint(NSMidX(card), NSMinY(b) + 4);
+  if ([name isEqual:@"page"]) return NSMakePoint(NSMidX(card), NSMidY(card));
+  return NSZeroPoint;
 }
 - (BOOL)commandBarOpenForNewTabForTest { return _commandBar.isVisible && _commandOpensNewTab; }
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item {
