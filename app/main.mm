@@ -8221,7 +8221,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showArchive:nil];
         BOOL inSidebar = w.libraryInSidebar;
         NSString* style = w.libraryStyle;
-        BOOL look = [style containsString:@"search=32 radius=8 row=41"] && [style hasSuffix:@"placeholder=Search Archive"];
+        BOOL look = [style containsString:@"search=32 radius=8 row=41"] && [style hasSuffix:@"placeholder=Search Archived Tabs..."];
         NSArray* groups = w.libraryGroupTitles;
         NSCalendar* cal = NSCalendar.currentCalendar;
         NSDate* now = [NSDate date];
@@ -8239,19 +8239,22 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w switchToSpace:home];
         std::printf("SELFTEST-ARCHIVEPANEL inSidebar=%d look=%d grouping=%d closed=%d closedBySpace=%d\n", inSidebar, look, grouping,
                     closed, closedBySpace);
-        {  // Visual parity V41: the Library button opens Arc's Library list; a section opens in place; Back returns
-          NSString* homeList = w.libraryHomeForTest;
-          BOOL list = [homeList hasPrefix:@"#Spaces,space"] &&
-                      [homeList hasSuffix:@"#Library,Archive,Downloads,Media,Easels,Notes,Boosts"];
-          NSUInteger spaces = w.spaces.count;
-          [w openLibraryRowForTest:spaces + 1];  // Downloads
+        {  // Visual parity V41, as Arc 1.177: the Library button opens the rail on a section (no home list); a tile opens
+           // its section in place; Exit Library goes back to the tabs; the button again closes it. (LIBRARYRAIL checks
+           // the rail's look.)
+          [w resetLibraryTileForTest];
+          [w showLibrary:nil];
+          NSString* first = w.librarySectionForTest;
+          BOOL list = [first isEqual:@"media"] && w.libraryInSidebar;
+          [w libraryClickTileForTest:@"Downloads"];
           BOOL opened = [w.librarySectionForTest isEqual:@"downloads"] && w.libraryInSidebar;
-          [w.libraryPanelForTest performSelector:@selector(backClicked:) withObject:nil];
-          BOOL back = [w.librarySectionForTest isEqual:@"home"] && w.libraryShown;
+          [w libraryExitForTest];
+          BOOL back = !w.libraryShown;
+          [w showLibrary:nil];
           [w showLibrary:nil];  // the button again closes it
           BOOL toggled = !w.libraryShown;
           std::printf("SELFTEST-LIBRARYHOME list=%d section=%d back=%d toggles=%d\n", list, opened, back, toggled);
-          if (!list) std::printf("SELFTEST-LIBRARYHOME-DEBUG %s\n", homeList.UTF8String);
+          if (!list) std::printf("SELFTEST-LIBRARYHOME-DEBUG first=%s\n", first.UTF8String);
         }
         if (!look) std::printf("SELFTEST-ARCHIVEPANEL-DEBUG %s\n", style.UTF8String);
       }

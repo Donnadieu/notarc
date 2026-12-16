@@ -556,6 +556,12 @@ NSPasteboard* SelfTestPasteboard(void);
 // Tests: the bottom bar as Arc is measured: "lib" / "plus" frames from the sidebar's bottom-left ("x,y,w,h"), their
 // icons' ink sizes ("libInk" / "plusInk", "w,h" in points) and where the tab list ends ("listBottom").
 - (NSDictionary*)bottomBarStateForTest;
+// Tests: Arc's Library (the rail of tiles and the list beside it). Frames are from the window's top-left
+// ("x,y,w,h"; the Exit button's from its bottom-left); "chrome" names the usual sidebar parts still shown.
+- (NSDictionary*)libraryRailStateForTest;
+- (void)libraryClickTileForTest:(NSString*)title;
+- (void)libraryExitForTest;
+- (void)resetLibraryTileForTest;  // the next Library opens on Media, as the first time
 - (NSString*)reloadButtonStateForTest;
 - (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
 - (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)

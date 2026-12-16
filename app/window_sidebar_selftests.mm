@@ -5,6 +5,7 @@
 #import "app/browser_client.h"
 #import "app/chrome_page.h"
 #import "app/main_window.h"
+#import "app/settings.h"
 #import "app/status_bubble.h"
 
 static void After(double seconds, dispatch_block_t block) {
@@ -601,8 +602,93 @@ static void RunBottomBarCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-LIBRARYRAIL: Arc 1.177's Library (shots/arc/3/bottom-library-*): the sidebar widens to 416 pt; a rail of
+// five 96 x 80 tiles at x 8, 100 pt apart and centred between 40 pt from the top and 50 from the bottom (y 155 in an
+// 800 pt window): Media, Downloads, Easels & Notes, Spaces, Archived Tabs, the open one filled (white 5% light, 9%
+// dark) with its icon in the Space's colour; beside it a list with a search field at x 121, 11 pt down, 288 x 32
+// ("Search Media..."); no address pill, top buttons or bottom row, but an Exit Library button (28 x 28 at x 9, 11 pt
+// up, arrow.left). It opens on Media the first time and then on the last tile; a tile switches the list; Exit (or the
+// Library button again) goes back to the tabs at the width they had, which stays the saved width. The Window menu's
+// sections open their tile.
+// Fields: width, tiles, frames, selected, fill, accent, search, chrome, exit, tileSwitch, back, saved, reopen, menu.
+static void RunLibraryRailCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat start = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  CGFloat savedBefore = SettingDouble(@"sidebarWidth");
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  [w setColorScheme:@"light" forSpace:sp];
+  [w hideLibrary];
+  [w resetLibraryTileForTest];
+  [w showLibrary:nil];
+  NSMutableString* dbg = [NSMutableString string];
+  After(0.3, ^{
+    NSDictionary* L = [w libraryRailStateForTest];
+    CGFloat H = [L[@"windowHeight"] doubleValue];
+    CGFloat top = round(40 + ((H - 90) - 480) / 2);
+    BOOL width = [L[@"width"] doubleValue] == 416 && [L[@"pageGap"] isEqual:L[@"pageGapClosed"]];
+    BOOL tiles = [[L[@"titles"] componentsJoinedByString:@","] isEqual:@"Media,Downloads,Easels & Notes,Spaces,Archived Tabs"];
+    NSMutableArray* want = [NSMutableArray array];
+    for (int i = 0; i < 5; ++i) [want addObject:[NSString stringWithFormat:@"8,%g,96,80", top + 100 * i]];
+    BOOL frames = [L[@"frames"] isEqual:want];
+    BOOL selected = [L[@"selected"] isEqual:@"Media"] && [L[@"section"] isEqual:@"media"];
+    BOOL fillL = [L[@"fill"] isEqual:@"white 0.05 r10"];
+    BOOL accent = [L[@"selectedIconTint"] isEqual:L[@"spaceColor"]] && [L[@"otherIconTint"] length] > 0 &&
+                  ![L[@"otherIconTint"] isEqual:L[@"spaceColor"]];
+    BOOL search = [L[@"search"] isEqual:@"121,11,288,32"] && [L[@"placeholder"] isEqual:@"Search Media..."];
+    BOOL chrome = [L[@"chrome"] isEqual:@""];
+    BOOL exit = [L[@"exit"] isEqual:@"9,11,28,28 Exit Library arrow.left"];
+    [dbg appendFormat:@" width=%@ gap=%@/%@ titles=%@ frames=%@ want0=%@ sel=%@/%@ fill=%@ tint=%@/%@/%@ search=%@ ph=%@ chrome=%@ exit=%@",
+                      L[@"width"], L[@"pageGap"], L[@"pageGapClosed"], [L[@"titles"] componentsJoinedByString:@","],
+                      [L[@"frames"] componentsJoinedByString:@" "], want[0], L[@"selected"], L[@"section"], L[@"fill"],
+                      L[@"selectedIconTint"], L[@"otherIconTint"], L[@"spaceColor"], L[@"search"], L[@"placeholder"], L[@"chrome"],
+                      L[@"exit"]];
+    [w setColorScheme:@"dark" forSpace:sp];
+    After(0.3, ^{
+      NSDictionary* D = [w libraryRailStateForTest];
+      BOOL fill = fillL && [D[@"fill"] isEqual:@"white 0.09 r10"];
+      [dbg appendFormat:@" darkFill=%@", D[@"fill"]];
+      [w libraryClickTileForTest:@"Downloads"];
+      NSDictionary* T = [w libraryRailStateForTest];
+      BOOL tileSwitch = [T[@"selected"] isEqual:@"Downloads"] && [T[@"section"] isEqual:@"downloads"] &&
+                        [T[@"placeholder"] isEqual:@"Search Downloads..."] && w.libraryInSidebar;
+      [dbg appendFormat:@" switch=%@/%@/%@", T[@"selected"], T[@"section"], T[@"placeholder"]];
+      [w libraryExitForTest];
+      After(0.3, ^{
+        BOOL back = !w.libraryShown && fabs(w.sidebarWidth - 228) < 0.5 && [[w libraryRailStateForTest][@"exit"] isEqual:@"hidden"];
+        BOOL saved = fabs(SettingDouble(@"sidebarWidth") - savedBefore) < 0.5;
+        [dbg appendFormat:@" afterExit=%.0f shown=%d saved=%.0f/%.0f", w.sidebarWidth, w.libraryShown, SettingDouble(@"sidebarWidth"),
+                          savedBefore];
+        [w showLibrary:nil];
+        NSDictionary* R = [w libraryRailStateForTest];
+        BOOL reopen = [R[@"selected"] isEqual:@"Downloads"];
+        [w showLibrary:nil];  // the Library button again closes it
+        reopen = reopen && !w.libraryShown && fabs(w.sidebarWidth - 228) < 0.5;
+        [w showEaselsAndNotes:nil];
+        NSDictionary* M = [w libraryRailStateForTest];
+        BOOL menu = [M[@"selected"] isEqual:@"Easels & Notes"] && [M[@"placeholder"] isEqual:@"Search Easels & Notes..."];
+        [w showArchive:nil];
+        NSDictionary* A = [w libraryRailStateForTest];
+        menu = menu && [A[@"selected"] isEqual:@"Archived Tabs"] && [A[@"section"] isEqual:@"archive"];
+        [dbg appendFormat:@" reopen=%@ menu=%@/%@", R[@"selected"], M[@"selected"], A[@"selected"]];
+        [w hideLibrary];
+        [w setColorScheme:scheme forSpace:sp];
+        [w setSidebarWidth:start];
+        std::printf("SELFTEST-LIBRARYRAIL width=%d tiles=%d frames=%d selected=%d fill=%d accent=%d search=%d chrome=%d exit=%d "
+                    "tileSwitch=%d back=%d saved=%d reopen=%d menu=%d\n", width, tiles, frames, selected, fill, accent, search,
+                    chrome, exit, tileSwitch, back, saved, reopen, menu);
+        if (!(width && tiles && frames && selected && fill && accent && search && chrome && exit && tileSwitch && back && saved &&
+              reopen && menu))
+          std::printf("SELFTEST-LIBRARYRAIL-DEBUG%s\n", dbg.UTF8String);
+        std::fflush(stdout);
+        After(0.3, done);
+      });
+    });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, then); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, then); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -612,6 +698,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"statusbubble"]) {
     After(3, ^{ RunStatusBubbleCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"libraryrail"]) {
+    After(3, ^{ RunLibraryRailCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"bottombar"]) {

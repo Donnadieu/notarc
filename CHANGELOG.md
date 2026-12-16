@@ -165,6 +165,10 @@ or later. From 0.5.0 on, NotArc updates itself.
 - The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
   their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
 - Sidebar icons are as dark as Arc's (57% black in light; disabled back / forward 22%).
+- The Library is Arc's: the sidebar widens to 416 pt with a rail of five tiles (Media, Downloads, Easels & Notes,
+  Spaces, Archived Tabs) and the open one's list beside it, searchable ("Search Media..."); no address pill, top
+  buttons or bottom row while it's open, and an Exit Library button at the bottom left. It opens on the last tile
+  (Media the first time); leaving it puts the sidebar back at its width. New check: LIBRARYRAIL.
 - Everything in the sidebar is 8 pt in on both sides, as in Arc (rows, Favorites, cards 212 pt wide at 228): two
   Favorites side by side now split the row evenly.
 - The sidebar's bottom row sits where Arc's does: 32 pt buttons 9 pt up, the Library at x 8 and "+" 40 pt in from

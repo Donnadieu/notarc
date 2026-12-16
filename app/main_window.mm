@@ -627,6 +627,10 @@ static NSColor* SpaceDotColor(BOOL current) {
   }];
 }
 
+static const CGFloat kLibraryWidth = 416;  // Arc 1.177: the sidebar's width while the Library is open
+// Arc's default blue, the open Library tile's icon on the default theme (shots/arc/3/bottom-library-*).
+static NSColor* LibraryDefaultAccent() { return [NSColor colorWithSRGBRed:36 / 255.0 green:47 / 255.0 blue:1 alpha:1]; }
+
 // Arc's Library icon at the bottom left: a filled archive box with a small sparkle at its top right (Omar's Arc
 // screenshot, Dec 8). Drawn from SF Symbols as a template, so it takes the sidebar icon colour.
 static NSImage* ArcLibraryIcon() {
@@ -2762,6 +2766,10 @@ static char kSpaceIconFillerKey;
   ArchiveWindowController* _archiveWindow;
   LibraryPanelView* _library;  // the sidebar's Library panel (Archive), nil until first opened
   BOOL _libraryShown;
+  CGFloat _pageGapBeforeLibrary;  // the page card's gap from the sidebar, kept while the Library is open
+  CGFloat _widthBeforeLibrary;   // the sidebar's width before the Library widened it (Arc: 416 pt while it's open)
+  NSString* _lastLibraryTile;    // the Library opens on the last tile (Media the first time)
+  NSButton* _libraryExit;        // Arc's Exit Library button at the bottom left, while it's open
   NSButton* _libraryButton;
   NSButton* _plusButton;  // the "+" at the sidebar's bottom right
   __weak NSResponder* _responderBeforeLibrary;
@@ -3454,16 +3462,39 @@ static char kSpaceIconFillerKey;
   if (!_updateBanner.hidden) bottom += 40;
   _sidebarScroll.frame = NSMakeRect(8, bottom, w, MAX(0, H - top - bottom));
   // The Library takes the place of Favorites, the Space title and the tabs, between the address pill and the bars.
+  // Arc 1.177: the Library takes the whole (wider) sidebar: its rail and list, no address pill, top buttons or bottom
+  // row; only the window buttons and an Exit Library button at the bottom left.
   _library.hidden = !_libraryShown;
   if (_libraryShown) {
-    _library.frame = NSMakeRect(8, bottom, w, MAX(0, H - 90 - bottom));
+    _library.frame = NSMakeRect(0, 0, NSWidth(_sidebar.bounds), H);
     _favGrid.hidden = YES;
+    if (_library.superview == _sidebar) [_sidebar addSubview:_library positioned:NSWindowAbove relativeTo:nil];
   }
   _sidebarScroll.hidden = _libraryShown;
   _spaceHeader.alphaValue = _libraryShown ? 0 : 1;
+  _addressPill.hidden = _libraryShown;
+  _sidebarNav.hidden = _libraryShown;
+  _spaceBar.hidden = _libraryShown;
+  _mediaBar.alphaValue = _libraryShown ? 0 : 1;  // under the Library (it covers the sidebar)
+  if (_libraryShown && !_libraryExit) {
+    _libraryExit = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.left" accessibilityDescription:@"Exit Library"]
+                                      target:self
+                                      action:@selector(exitLibrary:)];
+    _libraryExit.bordered = NO;
+    _libraryExit.wantsLayer = YES;
+    _libraryExit.layer.cornerRadius = 7;
+    _libraryExit.toolTip = @"Exit Library";
+    _libraryExit.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold];
+    [_sidebar addSubview:_libraryExit];
+  }
+  if (_libraryExit) {
+    _libraryExit.frame = NSMakeRect(9, 11, 28, 28);  // Arc: 28 x 28, 9 pt in, 11 pt up
+    _libraryExit.hidden = !_libraryShown;
+    if (_libraryShown) [_sidebar addSubview:_libraryExit positioned:NSWindowAbove relativeTo:nil];
+  }
   // Arc's "Create a Space" takes the whole sidebar under the top bar: no address pill, Favorites, title or tabs.
   BOOL creating = _newSpacePanel && !_newSpacePanel.hidden;
-  _addressPill.hidden = creating;
+  _addressPill.hidden = creating || _libraryShown;
   if (creating) {
     _newSpacePanel.frame = NSMakeRect(8, 42, w, MAX(0, H - 40 - 42));
     _favGrid.hidden = _sidebarScroll.hidden = _library.hidden = YES;
@@ -6056,8 +6087,9 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
 }
 // The width is kept per window: the main window's in the settings (the next launch opens at it, and so do new
 // windows), the others' in Windows.json.
+- (CGFloat)savedSidebarWidth { return _libraryShown && _widthBeforeLibrary > 0 ? _widthBeforeLibrary : _sidebarWidth; }
 - (void)saveSidebarWidth {
-  if ([self isMainWindowController]) SettingSetObject(@"sidebarWidth", @(_sidebarWidth));
+  if ([self isMainWindowController]) SettingSetObject(@"sidebarWidth", @([self savedSidebarWidth]));
   else [MainWindowController saveWindowState];
 }
 - (NSString*)sidebarEdgeState {
@@ -12835,6 +12867,49 @@ static NSString* InkSizeOfButton(NSButton* b) {
   if (x1 < 0) return @"0,0";
   return [NSString stringWithFormat:@"%.0f,%.0f", (x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale];
 }
+- (NSColor*)libraryAccentColor { return [self commandSpaceColor] ?: LibraryDefaultAccent(); }
+- (NSDictionary*)libraryRailStateForTest {
+  NSView* root = self.window.contentView;
+  CGFloat RH = NSHeight(root.bounds);
+  auto fromTop = ^NSString*(NSRect r) {  // r in root coordinates
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(r), RH - NSMaxY(r), NSWidth(r), NSHeight(r)];
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"windowHeight"] = @(RH);
+  d[@"width"] = @(NSWidth(_sidebar.frame));
+  NSRect page = [_content convertRect:_content.bounds toView:root];
+  d[@"pageGap"] = @(round(NSMinX(page) - NSMaxX(_sidebar.frame)));
+  d[@"pageGapClosed"] = @(_libraryShown ? _pageGapBeforeLibrary : round(NSMinX(page) - NSMaxX(_sidebar.frame)));
+  NSColor* accent = [[self libraryAccentColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  d[@"spaceColor"] = [NSString stringWithFormat:@"%d,%d,%d,%.2f", (int)lround(accent.redComponent * 255),
+                                                (int)lround(accent.greenComponent * 255), (int)lround(accent.blueComponent * 255),
+                                                accent.alphaComponent];
+  if (_libraryShown && _library) {
+    NSDictionary* R = [_library railStateForTest];
+    [d addEntriesFromDictionary:R];
+    NSMutableArray* frames = [NSMutableArray array];
+    for (NSValue* v in R[@"frames"]) [frames addObject:fromTop([_library convertRect:v.rectValue toView:root])];
+    d[@"frames"] = frames;
+    d[@"search"] = fromTop([_library convertRect:[R[@"search"] rectValue] toView:root]);
+    d[@"section"] = _library.section ?: @"";
+  }
+  NSMutableArray* chrome = [NSMutableArray array];
+  if (!_addressPill.hidden) [chrome addObject:@"pill"];
+  if (!_sidebarNav.hidden) [chrome addObject:@"nav"];
+  if (!_spaceBar.hidden) [chrome addObject:@"bottomRow"];
+  d[@"chrome"] = [chrome componentsJoinedByString:@","];
+  if (_libraryExit && !_libraryExit.hidden) {
+    NSRect e = [_libraryExit convertRect:_libraryExit.bounds toView:_sidebar];
+    d[@"exit"] = [NSString stringWithFormat:@"%g,%g,%g,%g %@ %@", NSMinX(e), NSMinY(e), NSWidth(e), NSHeight(e), _libraryExit.toolTip,
+                                            [_libraryExit.image.accessibilityDescription isEqual:@"Exit Library"] ? @"arrow.left" : @"?"];
+  } else {
+    d[@"exit"] = @"hidden";
+  }
+  return d;
+}
+- (void)libraryClickTileForTest:(NSString*)title { [_library clickTileForTest:title]; }
+- (void)libraryExitForTest { [_libraryExit performClick:nil]; }
+- (void)resetLibraryTileForTest { _lastLibraryTile = nil; }
 - (NSDictionary*)bottomBarStateForTest {
   [_sidebar layoutSubtreeIfNeeded];
   auto frame = ^NSString*(NSView* v) {
@@ -17225,30 +17300,40 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 // Arc: the Library button opens Archive inside the sidebar, in place of the Space's tabs; again closes it.
 // The Library button opens Arc's Library home list (Spaces, then Archive, Downloads, Media, Easels, Notes, Boosts);
 // File > Show Archive goes straight to Archive.
+// Arc 1.177: the Library widens the sidebar to 416 pt for its rail and list; leaving it puts back the width the
+// sidebar had (which stays the saved one).
+- (void)openLibraryOn:(NSString*)section {
+  [self libraryPanel];
+  if (!_libraryShown) {
+    _responderBeforeLibrary = self.window.firstResponder;
+    _widthBeforeLibrary = _sidebarWidth;
+    _pageGapBeforeLibrary = round(NSMinX([_content convertRect:_content.bounds toView:self.window.contentView]) - NSMaxX(_sidebar.frame));
+    _libraryShown = YES;
+    [self setSidebarWidth:kLibraryWidth];
+  }
+  if ([[LibraryPanelView railTiles] indexOfObjectPassingTest:^BOOL(NSDictionary* t, NSUInteger i, BOOL* stop) {
+        return [t[@"id"] isEqual:section];
+      }] != NSNotFound)
+    _lastLibraryTile = section;
+  [_library openSection:section];
+  [self layoutSidebar];
+  [self applyLibraryColors];
+}
+- (IBAction)exitLibrary:(id)sender { [self hideLibrary]; }
 - (IBAction)showLibrary:(id)sender {
   if (_libraryShown) {
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:kLibraryHome];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
+  [self openLibraryOn:_lastLibraryTile ?: @"media"];
 }
 - (IBAction)showArchive:(id)sender {
   if (_libraryShown && sender == _libraryButton) {
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:@"archive"];
+  [self openLibraryOn:@"archive"];
   [_library setQuery:@""];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
   [_library focusSearch];
 }
 // Arc's Window menu opens each Library section in the sidebar: View Downloads (Shift-Cmd-J), View Media, View Easels
@@ -17258,12 +17343,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:section];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
+  [self openLibraryOn:section];
 }
 - (IBAction)showDownloads:(id)sender { [self showLibrarySection:@"downloads"]; }
 - (IBAction)showMediaLibrary:(id)sender { [self showLibrarySection:@"media"]; }
@@ -17413,6 +17493,10 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
     ];
   };
   _library.entriesProvider = ^NSArray<LibraryEntry*>*(NSString* sid) { return [weakSelf libraryEntries:sid]; };
+  _library.tileOpened = ^(NSString* sid) {
+    MainWindowController* me = weakSelf;
+    if (me) me->_lastLibraryTile = sid;
+  };
   _library.hidden = YES;
   [_sidebar addSubview:_library];
   return _library;
@@ -17654,6 +17738,9 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 - (void)applyLibraryColors {
   BOOL dark = IsDark(_sidebar);
   _library.textColor = [self usingDefaultTheme] && dark ? ArcDefaultTabText() : NSColor.labelColor;
+  _library.accentColor = [self libraryAccentColor];
+  _libraryExit.contentTintColor = [(_library.textColor ?: NSColor.labelColor) colorWithAlphaComponent:0.6];
+  _libraryExit.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:dark ? 0.09 : 0.25].CGColor;
   _libraryButton.contentTintColor = _libraryShown ? (_library.textColor ?: NSColor.labelColor) : SidebarIconColor();
 }
 - (void)hideLibrary {
@@ -17666,6 +17753,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
            [(NSView*)[(NSTextView*)r delegate] isDescendantOf:_library])
     [self.window makeFirstResponder:_responderBeforeLibrary];
   _responderBeforeLibrary = nil;
+  if (_widthBeforeLibrary > 0) [self setSidebarWidth:_widthBeforeLibrary];
+  _widthBeforeLibrary = 0;
   [self layoutSidebar];
   [self updateFavoritesGrid];
   [self applyLibraryColors];
@@ -18056,7 +18145,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
     d[@"space"] = w->_space.spaceID;
     if (w->_shown.itemID) d[@"item"] = w->_shown.itemID;
     d[@"frame"] = NSStringFromRect(w.window.frame);
-    d[@"sidebarWidth"] = @(w->_sidebarWidth);
+    d[@"sidebarWidth"] = @([w savedSidebarWidth]);  // not the Library's 416 pt
     d[@"sidebarHidden"] = @(w->_sidebar.hidden || w->_sidebarPeeking);
     [out addObject:d];
   }
