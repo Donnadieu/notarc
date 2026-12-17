@@ -8,6 +8,8 @@
 #import "app/filter_lists.h"
 #import "app/ad_blockers_window.h"
 #import "app/shortcuts.h"
+#import "app/autofill.h"
+#import "app/updater.h"
 
 NSString* const kSettingAutoArchiveHours = @"autoArchiveThresholdHours";
 NSString* const kSettingSearchEngine = @"searchEngine";
@@ -22,6 +24,7 @@ NSString* const kSettingCommandPicks = @"commandBarPicks";
 NSString* const kSettingSitePermissions = @"sitePermissions";
 NSString* const kSettingShowSpaceHeader = @"showSpaceHeader";
 NSString* const kSettingFavoritesHintDismissed = @"favoritesHintDismissed";
+NSString* const kSettingWarnBeforeQuit = @"warnBeforeQuitting";
 
 void SettingsRegisterDefaults(void) {
   [NSUserDefaults.standardUserDefaults registerDefaults:@{
@@ -45,6 +48,7 @@ void SettingsRegisterDefaults(void) {
     kSettingReorderHaptics : @YES,
     kSettingShowSpaceHeader : @YES,
     kSettingFavoritesHintDismissed : @NO,
+    kSettingWarnBeforeQuit : @YES,  // Arc's default
     kSettingSpaceAppearance : @"auto",
     kSettingDeveloperModeLocal : @YES,
     kSettingAppIcon : @"notarc",  // kAppIconBundle
@@ -357,6 +361,21 @@ NSString* SidebarAddressTextForURL(NSString* url) {
   return host;
 }
 
+#pragma mark Warn before quitting
+
+BOOL QuitShouldWarn(id sender) {
+  return [sender isKindOfClass:NSMenuItem.class] && SettingBool(kSettingWarnBeforeQuit);
+}
+
+ArcAlert* QuitWarningAlert(void) {  // Arc: "Quit Arc?" with Quit (Return), Cancel (Esc), "Quit, and don't ask again"
+  ArcAlert* a = [ArcAlert new];
+  a.messageText = @"Quit NotArc?";
+  [a addButtonWithTitle:@"Quit"];
+  [a addButtonWithTitle:@"Cancel"];
+  [a addButtonWithTitle:@"Quit, and don\u2019t ask again"];
+  return a;
+}
+
 #pragma mark Reset settings
 
 static NSArray<NSString*>* ResettableKeys() {
@@ -402,10 +421,12 @@ static NSArray* LittleArchiveChoices() {
             @[ @"After 24 hours", @24 ], @[ @"Never", @0 ] ];
 }
 
-static const CGFloat kPaneWidth = 540;
+static const CGFloat kPaneWidth = 684;  // Arc 1.177: a 684x650 window (shots/arc/17)
 // Every pane gets the same size and scrolls when it's taller (General). NSTabViewController's own window resizing per
 // pane left the panes drifting above the window's visible area on each tab switch: Settings looked blank (Nov 18).
-static const CGFloat kPaneHeight = 620;
+static const CGFloat kPaneHeight = 570;
+static const CGFloat kWindowWidth = 684, kWindowHeight = 650;
+static const CGFloat kPaneMargin = 64, kInner = 684 - 2 * 64;  // Arc: 556 pt groups, 64 pt from each side
 
 @interface SettingsPaneDocument : NSView  // flipped, so a pane starts at the top of its scroll view
 @end
@@ -437,6 +458,20 @@ static BOOL PrefsDark(NSView* v) {
 - (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
 @end
 
+@interface SettingsPillView : NSView  // Arc's pill around one line and its button (not a settings group)
+@end
+@implementation SettingsPillView
+- (void)drawRect:(NSRect)dirty {
+  BOOL dark = PrefsDark(self);
+  NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:9 yRadius:9];
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.06] : NSColor.whiteColor) setFill];
+  [p fill];
+  [(dark ? [NSColor colorWithWhite:1 alpha:0.1] : [NSColor colorWithWhite:0 alpha:0.1]) setStroke];
+  [p stroke];
+}
+- (void)viewDidChangeEffectiveAppearance { self.needsDisplay = YES; }
+@end
+
 @interface SettingsHairline : NSView
 @end
 @implementation SettingsHairline
@@ -449,6 +484,7 @@ static BOOL PrefsDark(NSView* v) {
 
 @interface PrefsButton : NSButton  // Arc's flat settings button
 @property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL primary;  // Arc's blue one (Turn On Max, Make Arc your default)
 @end
 @implementation PrefsButton
 - (instancetype)initWithFrame:(NSRect)f {
@@ -478,15 +514,44 @@ static BOOL PrefsDark(NSView* v) {
   // at rest so the light pane stays calm, 0.15 when pressed).
   CGFloat a = dark ? (down ? 0.16 : self.hovered ? 0.12 : 0.07) : (down ? 0.15 : self.hovered ? 0.1 : 0.06);
   NSColor* face = dark ? [NSColor colorWithSRGBRed:0.878 green:0.875 blue:0.878 alpha:a] : [NSColor colorWithWhite:0 alpha:a];
+  if (self.primary)
+    face = [NSColor colorWithSRGBRed:0.192 green:0.224 blue:0.945 alpha:down ? 0.8 : self.hovered ? 0.9 : 1];
   [face setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
-  NSColor* fg = !self.enabled ? NSColor.tertiaryLabelColor
+  NSColor* fg = self.primary ? NSColor.whiteColor
+                : !self.enabled ? NSColor.tertiaryLabelColor
                 : dark ? [NSColor colorWithSRGBRed:0.878 green:0.875 blue:0.878 alpha:1]
                        : [NSColor colorWithWhite:0.373 alpha:1];
   NSDictionary* attrs = @{ NSFontAttributeName : self.font, NSForegroundColorAttributeName : fg };
   NSSize t = [self.title sizeWithAttributes:attrs];
   [self.title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - t.width / 2), round(NSMidY(self.bounds) - t.height / 2))
            withAttributes:attrs];
+}
+@end
+
+// Max's banner: Arc's blue band with a wavy lower edge and the name in white.
+@interface MaxBannerView : NSView
+@end
+@implementation MaxBannerView
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty {
+  NSRect b = self.bounds;
+  NSBezierPath* p = [NSBezierPath bezierPath];
+  [p moveToPoint:NSMakePoint(0, 0)];
+  [p lineToPoint:NSMakePoint(NSWidth(b), 0)];
+  [p lineToPoint:NSMakePoint(NSWidth(b), NSHeight(b) - 6)];
+  for (CGFloat x = NSWidth(b); x > 0; x -= 12)
+    [p curveToPoint:NSMakePoint(x - 12, NSHeight(b) - 6) controlPoint1:NSMakePoint(x - 3, NSHeight(b))
+      controlPoint2:NSMakePoint(x - 9, NSHeight(b))];
+  [p closePath];
+  [[NSColor colorWithSRGBRed:0.192 green:0.224 blue:0.945 alpha:1] setFill];
+  [p fill];
+  NSDictionary* a = @{
+    NSFontAttributeName : [NSFont systemFontOfSize:44 weight:NSFontWeightHeavy],
+    NSForegroundColorAttributeName : NSColor.whiteColor
+  };
+  NSSize t = [@"Max" sizeWithAttributes:a];
+  [@"Max" drawAtPoint:NSMakePoint(round(NSMidX(b) - t.width / 2), round(NSMidY(b) - t.height / 2 - 3)) withAttributes:a];
 }
 @end
 
@@ -519,6 +584,16 @@ static BOOL PrefsDark(NSView* v) {
 }
 @end
 
+// Arc titles its Settings window with the chosen tab's name.
+@interface SettingsTabsController : NSTabViewController
+@end
+@implementation SettingsTabsController
+- (void)tabView:(NSTabView*)tv didSelectTabViewItem:(NSTabViewItem*)item {
+  [super tabView:tv didSelectTabViewItem:item];
+  if (item.label.length) tv.window.title = item.label;
+}
+@end
+
 @interface SettingsWindowController () <NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate>
 @end
 
@@ -535,6 +610,8 @@ static BOOL PrefsDark(NSView* v) {
   NSTableView* _profileTable;
   NSArray<NSString*>* _profileDirs;
   NSMutableDictionary<NSString*, NSButton*>* _iconTiles;  // icon name -> its radio in the Icon pane
+  NSMutableDictionary<NSString*, NSTextField*>* _iconTags;  // icon name -> its "CURRENT ICON" tag
+  NSButton* _maxButton;                                     // Max: Turn On Max / Turn Off Max
   NSMutableDictionary<NSString*, NSSwitch*>* _checks;   // setting key -> switch
   NSTextField* _devSites;
 }
@@ -605,16 +682,131 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   return f;
 }
 
+// Pane layout markers (Arc's panes are untitled groups): end the open card; a line of text outside any card; any
+// view placed as it is (two columns, a picture).
+- (NSView*)cardBreak {
+  NSView* v = [NSView new];
+  v.identifier = @"settingsCardBreak";
+  return v;
+}
+- (NSTextField*)intro:(NSString*)text {
+  NSTextField* f = [NSTextField wrappingLabelWithString:text];
+  f.font = [NSFont systemFontOfSize:12];
+  f.textColor = NSColor.secondaryLabelColor;
+  f.identifier = @"settingsIntro";
+  return f;
+}
+- (NSTextField*)groupTitle:(NSString*)text {  // a group's caption above it ("Your Data and Settings")
+  NSTextField* f = [NSTextField labelWithString:text];
+  f.font = [NSFont systemFontOfSize:11];
+  f.textColor = NSColor.secondaryLabelColor;
+  f.identifier = @"settingsIntro";
+  return f;
+}
+- (NSTextField*)cardText:(NSString*)text {  // words at the top of a card (Links: what Little Arc and Peek are)
+  NSTextField* f = [NSTextField wrappingLabelWithString:text];
+  f.font = [NSFont systemFontOfSize:12];
+  f.textColor = NSColor.secondaryLabelColor;
+  return f;
+}
+// A switch row with Arc's coloured icon square at the left (Advanced).
+- (NSView*)check:(NSString*)title key:(NSString*)key symbol:(NSString*)symbol color:(NSColor*)color {
+  NSStackView* row = (NSStackView*)[self check:title key:key];
+  [row insertArrangedSubview:[self iconSquare:symbol color:color] atIndex:0];
+  return row;
+}
+- (NSImageView*)iconSquare:(NSString*)symbol color:(NSColor*)color {
+  NSImageSymbolConfiguration* c = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightSemibold];
+  NSImageView* icon = [NSImageView imageViewWithImage:[[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]
+                                                          imageWithSymbolConfiguration:c]];
+  icon.contentTintColor = NSColor.whiteColor;
+  icon.wantsLayer = YES;
+  icon.layer.backgroundColor = color.CGColor;
+  icon.layer.cornerRadius = 5;
+  [icon.widthAnchor constraintEqualToConstant:22].active = YES;
+  [icon.heightAnchor constraintEqualToConstant:22].active = YES;
+  return icon;
+}
+// A view centred across the pane's width (Arc's default-browser pill, "Start with the basics").
+- (NSView*)centered:(NSView*)v {
+  NSView* box = [NSView new];
+  v.translatesAutoresizingMaskIntoConstraints = NO;
+  [box addSubview:v];
+  [NSLayoutConstraint activateConstraints:@[
+    [box.widthAnchor constraintEqualToConstant:kInner], [v.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+    [v.topAnchor constraintEqualToAnchor:box.topAnchor], [v.bottomAnchor constraintEqualToAnchor:box.bottomAnchor]
+  ]];
+  return [self block:box];
+}
+// Arc's pill: a rounded card around a short line and its button.
+- (NSView*)pill:(NSArray<NSView*>*)views {
+  NSStackView* row = [NSStackView stackViewWithViews:views];
+  row.spacing = 10;
+  row.edgeInsets = NSEdgeInsetsMake(6, 14, 6, 6);
+  row.translatesAutoresizingMaskIntoConstraints = NO;
+  SettingsPillView* card = [SettingsPillView new];
+  [card addSubview:row];
+  [NSLayoutConstraint activateConstraints:@[
+    [row.topAnchor constraintEqualToAnchor:card.topAnchor], [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
+    [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor], [row.trailingAnchor constraintEqualToAnchor:card.trailingAnchor]
+  ]];
+  return [self centered:card];
+}
+- (NSView*)block:(NSView*)v {
+  v.identifier = @"settingsBlock";
+  return v;
+}
+
+// Two columns side by side, each a list of rows and cards like a pane's (Arc's Profiles and Shortcuts panes).
+- (NSView*)columns:(NSArray<NSView*>*)left width:(CGFloat)leftWidth right:(NSArray<NSView*>*)right {
+  const CGFloat inner = kInner, gap = 10;
+  NSStackView* l = [self column:left inner:leftWidth];
+  NSStackView* r = [self column:right inner:inner - gap - leftWidth];
+  NSStackView* both = [NSStackView stackViewWithViews:@[ l, r ]];
+  both.alignment = NSLayoutAttributeTop;
+  both.spacing = gap;
+  return [self block:both];
+}
+
+// A wrapping label with a button at the card's right edge (General: "Manage your default search engine...").
+- (NSView*)wrapLabeled:(NSString*)title control:(NSView*)control {
+  NSTextField* label = [NSTextField wrappingLabelWithString:title];
+  label.font = [NSFont systemFontOfSize:13];
+  [label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+  NSStackView* row = [NSStackView stackViewWithViews:@[ label, control ]];
+  row.spacing = 16;
+  row.distribution = NSStackViewDistributionFill;
+  row.identifier = @"settingsSwitchRow";
+  return row;
+}
+
+// Profiles > Your Data and Settings: a coloured icon, the name, and an arrow; the whole row is the button.
+- (NSView*)dataRow:(NSString*)title symbol:(NSString*)symbol color:(NSColor*)color action:(SEL)action {
+  NSImageView* icon = [self iconSquare:symbol color:color];
+  NSButton* b = [NSButton buttonWithTitle:title target:self action:action];
+  b.bordered = NO;
+  b.font = [NSFont systemFontOfSize:13];
+  b.alignment = NSTextAlignmentLeft;
+  NSView* gap = [NSView new];
+  [gap setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+  NSImageView* arrow = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"arrow.right" accessibilityDescription:nil]];
+  arrow.contentTintColor = NSColor.controlAccentColor;
+  NSStackView* row = [NSStackView stackViewWithViews:@[ icon, b, gap, arrow ]];
+  row.spacing = 10;
+  row.identifier = @"settingsSwitchRow";
+  return row;
+}
+
 - (NSStackView*)row:(NSArray<NSView*>*)views {
   NSStackView* row = [NSStackView stackViewWithViews:views];
   row.spacing = 10;
   return row;
 }
 
-// A pane: section titles, each followed by a card of rows; a note sits under the row before it. A fixed width so
-// every pane lines up.
-- (NSView*)pane:(NSArray<NSView*>*)views {
-  const CGFloat inner = kPaneWidth - 56, rowInset = 14;
+// A column of blocks: section titles and intro text outside cards; every other view is a row of the open card (a
+// card break or a title ends it); a note sits under the row before it. `inner` is the cards' width.
+- (NSStackView*)column:(NSArray<NSView*>*)views inner:(CGFloat)inner {
+  const CGFloat rowInset = 14;
   NSMutableArray<NSView*>* blocks = [NSMutableArray array];
   __block NSMutableArray<NSView*>* rows = nil;  // rows of the open card
   void (^flush)(void) = ^{
@@ -648,21 +840,29 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
     rows = nil;
   };
   for (NSView* v in views) {
-    if ([v.identifier isEqualToString:@"settingsHeading"]) {
+    NSString* kind = v.identifier;
+    if ([kind isEqualToString:@"settingsCardBreak"]) {
       flush();
+      continue;
+    }
+    if ([kind isEqualToString:@"settingsHeading"] || [kind isEqualToString:@"settingsIntro"] ||
+        [kind isEqualToString:@"settingsBlock"]) {
+      flush();
+      if ([v isKindOfClass:NSTextField.class] && ((NSTextField*)v).cell.wraps)
+        [v.widthAnchor constraintEqualToConstant:inner].active = YES;
       [blocks addObject:v];
       continue;
     }
     if (!rows) rows = [NSMutableArray array];
     NSStackView* last = (NSStackView*)rows.lastObject;
-    if ([v.identifier isEqualToString:@"settingsNote"] && [last.identifier isEqualToString:@"settingsRow"]) {
+    if ([kind isEqualToString:@"settingsNote"] && [last.identifier isEqualToString:@"settingsRow"]) {
       [v.widthAnchor constraintEqualToConstant:inner - 2 * rowInset].active = YES;
       [last addArrangedSubview:v];  // under the row it explains
       continue;
     }
     if ([v isKindOfClass:NSTextField.class] && ((NSTextField*)v).cell.wraps)
       [v.widthAnchor constraintEqualToConstant:inner - 2 * rowInset].active = YES;
-    if ([v.identifier isEqualToString:@"settingsSwitchRow"])
+    if ([kind isEqualToString:@"settingsSwitchRow"])
       [v.widthAnchor constraintEqualToConstant:inner - 2 * rowInset].active = YES;
     NSStackView* row = [NSStackView stackViewWithViews:@[ v ]];
     row.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -678,8 +878,17 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   stack.alignment = NSLayoutAttributeLeading;
   stack.spacing = 8;
   for (NSUInteger i = 0; i + 1 < blocks.count; ++i)  // more room after a card than after a title
-    if ([blocks[i] isKindOfClass:SettingsCardView.class]) [stack setCustomSpacing:20 afterView:blocks[i]];
-  stack.edgeInsets = NSEdgeInsetsMake(20, 28, 24, 28);
+    if ([blocks[i] isKindOfClass:SettingsCardView.class]) [stack setCustomSpacing:10 afterView:blocks[i]];
+  [stack.widthAnchor constraintEqualToConstant:inner].active = YES;
+  return stack;
+}
+
+// A pane: a column the window's width, with Arc's margins. A fixed width so every pane lines up.
+- (NSView*)pane:(NSArray<NSView*>*)views {
+  NSStackView* stack = [self column:views inner:kInner];
+  for (NSLayoutConstraint* c in stack.constraints)
+    if (c.firstAttribute == NSLayoutAttributeWidth && c.firstItem == stack && !c.secondItem) c.active = NO;
+  stack.edgeInsets = NSEdgeInsetsMake(20, kPaneMargin, 24, kPaneMargin);
   [stack.widthAnchor constraintEqualToConstant:kPaneWidth].active = YES;
   return stack;
 }
@@ -710,25 +919,28 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   NSTabViewItem* item = [NSTabViewItem tabViewItemWithViewController:vc];
   item.identifier = identifier;
   item.label = title;
-  item.image = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:title];
+  item.image = [sfSymbol isEqualToString:@"app"] ? NSApp.applicationIconImage
+                                                 : [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:title];
   [_tabs addTabViewItem:item];
 }
 
-// The panes, in Arc's toolbar order: General, Profiles, Max, Links, Shortcuts, Icon, Advanced (Arc's Account pane has
-// no NotArc equivalent). Space appearance, which Arc sets in its theme picker, also has a row in General.
+// The panes, in Arc's toolbar order (Arc 1.177): its first tab (Arc's account, here NotArc itself: default browser,
+// version, updates), General, Profiles, Max, Links, Shortcuts, Icon, Advanced. NotArc's own settings that Arc keeps
+// elsewhere (Space appearance, Calendar, Translate, ad blocking, Developer Mode) sit in cards of their own.
 - (void)buildPanes {
   _checks = [NSMutableDictionary dictionary];
+  [self addPane:@"notarc" title:@"NotArc" symbol:@"app" view:[self notarcPane]];
   [self addPane:@"general" title:@"General" symbol:@"gearshape" view:[self generalPane]];
   [self addPane:@"profiles" title:@"Profiles" symbol:@"person.crop.circle" view:[self profilesPane]];
   [self addPane:@"max" title:@"Max" symbol:@"sparkles" view:[self maxPane]];  // #58, #59
   [self addPane:@"links" title:@"Links" symbol:@"macwindow.on.rectangle" view:[self linksPane]];
-  [self addPane:@"shortcuts" title:@"Shortcuts" symbol:@"command" view:[self shortcutsPane]];
+  [self addPane:@"shortcuts" title:@"Shortcuts" symbol:@"keyboard" view:[self shortcutsPane]];
   [self addPane:@"icon" title:@"Icon" symbol:@"app.badge" view:[self iconPane]];
   [self addPane:@"advanced" title:@"Advanced" symbol:@"slider.horizontal.3" view:[self advancedPane]];
 }
 
 - (instancetype)init {
-  NSTabViewController* tabs = [NSTabViewController new];
+  NSTabViewController* tabs = [SettingsTabsController new];
   tabs.tabStyle = NSTabViewControllerTabStyleToolbar;
   tabs.transitionOptions = NSViewControllerTransitionCrossfade | NSViewControllerTransitionAllowUserInteraction;
   NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, kPaneWidth, kPaneHeight)
@@ -744,8 +956,21 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   [DownloadManager shared];  // registers the folder default
   [self buildPanes];
   w.contentViewController = tabs;  // after the panes exist, so the toolbar is built with all of them
+  [self selectPane:@"general"];
   [w center];
   return self;
+}
+
+// Arc's size, whichever pane is chosen (NSTabViewController sizes the window to the pane otherwise).
+- (void)fitWindow {
+  NSRect f = self.window.frame;
+  if (NSWidth(f) == kWindowWidth && NSHeight(f) == kWindowHeight) return;
+  [self.window setFrame:NSMakeRect(NSMinX(f), NSMaxY(f) - kWindowHeight, kWindowWidth, kWindowHeight) display:NO];
+}
+
+- (void)showWindow:(id)sender {
+  [self fitWindow];
+  [super showWindow:sender];
 }
 
 - (void)windowDidBecomeKey:(NSNotification*)n {
@@ -760,6 +985,51 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   return out;
 }
 
+- (NSArray<NSString*>*)paneLabels {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSTabViewItem* i in _tabs.tabViewItems) [out addObject:i.label];
+  return out;
+}
+
+static void WalkViews(NSView* v, void (^f)(NSView*)) {
+  f(v);
+  NSArray* kids = [v isKindOfClass:NSStackView.class] ? ((NSStackView*)v).arrangedSubviews : v.subviews;
+  for (NSView* c in kids) WalkViews(c, f);
+  if ([v isKindOfClass:NSStackView.class])  // anything added outside the stack's arrangement
+    for (NSView* c in v.subviews)
+      if (![kids containsObject:c]) WalkViews(c, f);
+}
+
+- (NSArray<NSString*>*)textsOfPane:(NSString*)identifier {
+  NSMutableArray* out = [NSMutableArray array];
+  NSView* pane = _paneViews[identifier];
+  if (pane) WalkViews(pane, ^(NSView* v) {
+    NSString* t = [v isKindOfClass:NSTextField.class] ? ((NSTextField*)v).stringValue
+                  : [v isKindOfClass:NSPopUpButton.class] ? nil
+                  : [v isKindOfClass:NSButton.class] ? ((NSButton*)v).title : nil;
+    if (t.length) [out addObject:t];
+  });
+  return out;
+}
+
+- (NSArray<NSString*>*)headingsOfPane:(NSString*)identifier {
+  NSMutableArray* out = [NSMutableArray array];
+  NSView* pane = _paneViews[identifier];
+  if (pane) WalkViews(pane, ^(NSView* v) {
+    if ([v.identifier isEqual:@"settingsHeading"]) [out addObject:((NSTextField*)v).stringValue];
+  });
+  return out;
+}
+
+- (NSButton*)buttonTitled:(NSString*)title inPane:(NSString*)identifier {
+  __block NSButton* found = nil;
+  NSView* pane = _paneViews[identifier];
+  if (pane) WalkViews(pane, ^(NSView* v) {
+    if (!found && [v isKindOfClass:NSButton.class] && [((NSButton*)v).title isEqual:title]) found = (NSButton*)v;
+  });
+  return found;
+}
+
 - (NSTabViewItem*)paneItem:(NSString*)identifier {
   for (NSTabViewItem* i in _tabs.tabViewItems)
     if ([i.identifier isEqual:identifier]) return i;
@@ -769,6 +1039,8 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 - (void)selectPane:(NSString*)identifier {
   NSTabViewItem* item = [self paneItem:identifier];
   if (item) _tabs.selectedTabViewItemIndex = [_tabs.tabViewItems indexOfObject:item];
+  if (item) self.window.title = item.label;
+  [self fitWindow];
 }
 
 - (NSString*)selectedPane {
@@ -852,6 +1124,7 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 - (NSView*)defaultBrowserRow {
   _defaultLabel = [NSTextField labelWithString:@""];
   _defaultButton = [self button:@"Make NotArc my default browser" action:@selector(makeDefault:) target:self];
+  ((PrefsButton*)_defaultButton).primary = YES;  // Arc's blue button
   [self refreshDefaultBrowser];
   // The choice can change outside NotArc (macOS's own prompt, System Settings > Desktop & Dock): re-read on coming back.
   [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidBecomeActiveNotification object:nil];
@@ -864,7 +1137,8 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   BOOL mine = NotArcIsDefaultBrowser();
   NSURL* app = DefaultBrowserAppURL();
   NSString* name = app ? [NSFileManager.defaultManager displayNameAtPath:app.path].stringByDeletingPathExtension : @"another app";
-  _defaultLabel.stringValue = mine ? @"NotArc is your default browser." : [NSString stringWithFormat:@"Links open in %@.", name];
+  _defaultLabel.stringValue = mine ? @"NotArc is your default browser."
+                                    : [NSString stringWithFormat:@"NotArc isn't your default browser. Links open in %@.", name];
   _defaultButton.hidden = mine;
 }
 
@@ -885,52 +1159,66 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 
 - (BOOL)hasCheckboxForKey:(NSString*)key { return [self checkboxForSetting:key] != nil; }  // tests
 
+// Arc's first tab is its account; NotArc's is NotArc itself: the default-browser line on top, then the app (icon,
+// name, version) beside its updates.
+- (NSView*)notarcPane {
+  NSDictionary* info = NSBundle.mainBundle.infoDictionary;
+  NSImageView* icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+  [icon.widthAnchor constraintEqualToConstant:96].active = YES;
+  [icon.heightAnchor constraintEqualToConstant:96].active = YES;
+  NSTextField* name = [NSTextField labelWithString:@"NotArc"];
+  name.font = [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold];
+  NSTextField* tagline = [NSTextField labelWithString:@"Arc's look and feel, kept alive."];
+  tagline.textColor = NSColor.secondaryLabelColor;
+  NSStackView* app = [NSStackView stackViewWithViews:@[ icon, name, tagline ]];
+  app.orientation = NSUserInterfaceLayoutOrientationVertical;
+  app.spacing = 8;
+  app.edgeInsets = NSEdgeInsetsMake(18, 0, 18, 0);
+  NSString* version = [NSString stringWithFormat:@"%@ (%@)", info[@"CFBundleShortVersionString"] ?: @"",
+                                                 info[@"CFBundleVersion"] ?: @""];
+  NSTextField* v = [NSTextField labelWithString:version];
+  v.textColor = NSColor.secondaryLabelColor;
+  [self defaultBrowserRow];
+  return [self pane:@[
+    [self pill:@[ _defaultLabel, _defaultButton ]],
+    [self columns:@[ app ] width:205
+            right:@[
+              [self labeled:@"Version" control:v],
+              [self labeled:@"Updates" control:[self button:@"Check for Updates\u2026" action:@selector(checkForUpdates:)
+                                                     target:nil]],
+              [self check:@"Check for updates automatically" key:kSettingCheckForUpdates],
+              [self cardBreak],
+              [self labeled:@"Release notes" control:[self button:@"What's New\u2026" action:@selector(showReleaseNotes:)
+                                                           target:nil]],
+            ]],
+  ]];
+}
+
 - (NSView*)generalPane {
-  _engine = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-  NSString* chosen = [NSUserDefaults.standardUserDefaults stringForKey:kSettingSearchEngine];
-  for (NSArray<NSString*>* e in Engines()) {
-    [_engine addItemWithTitle:e[1]];
-    _engine.lastItem.representedObject = e[0];
-    if ([e[0] isEqualToString:chosen]) [_engine selectItem:_engine.lastItem];
-  }
-  _engine.target = self;
-  _engine.action = @selector(engineChanged:);
   _archive = [self popup:AutoArchiveMenuChoices(SettingDouble(kSettingAutoArchiveHours)) key:kSettingAutoArchiveHours
                   action:@selector(archiveChanged:)];
-
-  _folderLabel = [NSTextField labelWithString:[NSUserDefaults.standardUserDefaults stringForKey:kSettingDownloadFolder]
-                                                  .stringByAbbreviatingWithTildeInPath ?: @""];
-  _folderLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
-  _folderLabel.textColor = NSColor.secondaryLabelColor;
-  [_folderLabel.widthAnchor constraintLessThanOrEqualToConstant:260].active = YES;
-  NSButton* choose = [self button:@"Change..." action:@selector(chooseFolder:) target:self];
-
   return [self pane:@[
-    [self heading:@"Default Browser"],
-    [self defaultBrowserRow],
-    [self heading:@"Search"],
-    [self labeled:@"Search engine" control:_engine],
-    [self check:@"Show search suggestions in the command bar" key:kSettingSearchSuggestions],
-    [self heading:@"Tabs"],
+    [self check:@"Warn before quitting" key:kSettingWarnBeforeQuit],
     [self labeled:@"Archive tabs after" control:_archive],  // Arc's words
     [self note:@"Pinned tabs, Favorites and sites in Developer Mode are never archived. Archived tabs stay searchable in the Archive (Cmd+Y)."],
+    [self cardBreak],
+    [self labeled:@"Previews" control:[self button:@"Previews Settings\u2026" action:@selector(showLinksPane:) target:self]],
+    [self wrapLabeled:@"Manage your default search engine, Auto-Archive, and downloads in Profile Settings."
+              control:[self button:@"Profile Settings\u2026" action:@selector(showProfilesPane:) target:self]],
+    [self cardBreak],
     [self check:@"Tidy tab titles when pinning" key:kSettingTidyTitles],
-    [self heading:@"Spaces"],
     [self spaceAppearanceRow],
     [self note:@"For every Space that uses the default. A Space can pick its own in its theme picker."],
-    [self heading:@"Browsing"],
+    [self cardBreak],
     [self check:@"Show my next meeting from Calendar in the sidebar" key:kSettingCalendar],
     [self check:@"Offer to translate pages in other languages" key:kSettingTranslateOffer],
     [self check:@"Block ads & trackers" key:kSettingBlockAds
          accessory:[self button:@"Manage..." action:@selector(showManageAdBlockers:) target:self]],
-    [self heading:@"Media & Feedback"],
-    [self check:@"Open picture-in-picture when leaving a tab with a playing video" key:kSettingAutoPiP],
-    [self check:@"Play sound effects" key:kSettingSoundEffects],
-    [self check:@"Haptic feedback when reordering tabs" key:kSettingReorderHaptics],
-    [self heading:@"Downloads"],
-    [self labeled:@"Download location" control:[self row:@[ _folderLabel, choose ]]],
   ]];
 }
+
+- (void)showLinksPane:(id)sender { [self selectPane:@"links"]; }
+- (void)showProfilesPane:(id)sender { [self selectPane:@"profiles"]; }
 
 // "Label ........ control": a row with the control at the card's right edge.
 - (NSView*)labeled:(NSString*)title control:(NSView*)control {
@@ -979,14 +1267,17 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 
 #pragma mark Profiles
 
+// Arc's Profiles pane: its words on top; the profile list at the left; search, downloads and "Your Data and
+// Settings" at the right.
 - (NSView*)profilesPane {
   _profileTable = [NSTableView new];
-  for (NSArray* c in @[ @[ @"name", @"Profile", @170 ], @[ @"spaces", @"Spaces", @290 ] ]) {
+  for (NSArray* c in @[ @[ @"name", @"Profile", @90 ], @[ @"spaces", @"Spaces", @120 ] ]) {
     NSTableColumn* col = [[NSTableColumn alloc] initWithIdentifier:c[0]];
     col.title = c[1];
     col.width = [c[2] doubleValue];
     [_profileTable addTableColumn:col];
   }
+  _profileTable.headerView = nil;
   _profileTable.usesAlternatingRowBackgroundColors = NO;
   _profileTable.backgroundColor = NSColor.clearColor;
   _profileTable.style = NSTableViewStylePlain;
@@ -1000,21 +1291,81 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   scroll.hasVerticalScroller = YES;
   scroll.borderType = NSNoBorder;
   scroll.drawsBackground = NO;
-  [scroll.widthAnchor constraintEqualToConstant:kPaneWidth - 84].active = YES;
-  [scroll.heightAnchor constraintEqualToConstant:190].active = YES;
+  [scroll.widthAnchor constraintEqualToConstant:205 - 28].active = YES;
+  [scroll.heightAnchor constraintEqualToConstant:300].active = YES;
+  NSTextField* listTitle = [NSTextField labelWithString:@"Your Profiles"];
+  listTitle.font = [NSFont systemFontOfSize:11];
+  listTitle.textColor = NSColor.secondaryLabelColor;
+  NSButton* add = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New Profile"]
+                                     target:self action:@selector(newProfile:)];
+  NSButton* edit = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"square.and.pencil"
+                                                     accessibilityDescription:@"Rename Profile"]
+                                      target:self action:@selector(renameProfile:)];
+  for (NSButton* b in @[ add, edit ]) {
+    b.bordered = NO;
+    b.contentTintColor = NSColor.secondaryLabelColor;
+  }
+  add.toolTip = @"New Profile...";
+  edit.toolTip = @"Rename...";
   [self refreshProfiles];
+
+  _engine = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+  NSString* chosen = [NSUserDefaults.standardUserDefaults stringForKey:kSettingSearchEngine];
+  for (NSArray<NSString*>* e in Engines()) {
+    [_engine addItemWithTitle:e[1]];
+    _engine.lastItem.representedObject = e[0];
+    if ([e[0] isEqualToString:chosen]) [_engine selectItem:_engine.lastItem];
+  }
+  _engine.target = self;
+  _engine.action = @selector(engineChanged:);
+  _folderLabel = [NSTextField labelWithString:[NSUserDefaults.standardUserDefaults stringForKey:kSettingDownloadFolder]
+                                                  .stringByAbbreviatingWithTildeInPath ?: @""];
+  _folderLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  _folderLabel.textColor = NSColor.secondaryLabelColor;
+  [_folderLabel.widthAnchor constraintLessThanOrEqualToConstant:150].active = YES;
+  NSButton* choose = [self button:@"Change..." action:@selector(chooseFolder:) target:self];
+
   return [self pane:@[
-    [self heading:@"Profiles"],
-    [self note:@"Each Space belongs to a profile, with its own logins, history and Favorites. To move a Space to "
-               @"another profile, use its menu (Space name > Profile)."],
-    scroll,
-    [self row:@[ [self button:@"New Profile..." action:@selector(newProfile:) target:self],
-                 [self button:@"Rename..." action:@selector(renameProfile:) target:self] ]],
-    [self heading:@"Import from Arc"],
-    [self button:@"Import Everything from Arc..." action:@selector(importEverythingFromArcMenu:) target:nil],
-    [self note:@"Copies Arc's logins (so you stay signed in), history, extensions, saved passwords, addresses and cards "
-               @"into the matching profiles. Safe to run again: it brings Arc's latest logins and adds nothing twice."],
+    [self intro:@"Profiles help keep your data separate across Spaces, like history, logins, cookies, and extensions. "
+                @"You can use any Profile across one or more Spaces."],
+    [self columns:@[
+      listTitle,
+      scroll,
+      [self row:@[ add, edit ]],
+      [self intro:@"Each Space belongs to a profile, with its own logins, history and Favorites. To move a Space to "
+                  @"another profile, use its menu (Space name > Profile)."],
+    ]
+            width:205
+            right:@[
+              [self labeled:@"Search engine" control:_engine],
+              [self check:@"Include search engine suggestions" key:kSettingSearchSuggestions],
+              [self cardBreak],
+              [self labeled:@"Download location" control:[self row:@[ _folderLabel, choose ]]],
+              [self groupTitle:@"Your Data and Settings"],
+              [self dataRow:@"Privacy and Security" symbol:@"lock.fill" color:NSColor.systemBlueColor
+                     action:@selector(openSiteSettingsPage:)],
+              [self dataRow:@"Passwords" symbol:@"key.fill" color:NSColor.systemGreenColor action:@selector(openPasswords:)],
+              [self dataRow:@"Credit Cards" symbol:@"creditcard.fill" color:NSColor.systemYellowColor
+                     action:@selector(openCards:)],
+              [self dataRow:@"Notifications" symbol:@"bell.fill" color:NSColor.systemOrangeColor
+                     action:@selector(openNotificationsPage:)],
+              [self dataRow:@"Clear Browsing Data" symbol:@"trash.fill" color:NSColor.systemRedColor
+                     action:@selector(clearBrowsingData:)],
+              [self groupTitle:@"Import from Arc"],
+              [self button:@"Import Everything from Arc..." action:@selector(importEverythingFromArcMenu:) target:nil],
+              [self note:@"Copies Arc's logins (so you stay signed in), history, extensions, saved passwords, addresses "
+                         @"and cards into the matching profiles. Safe to run again: it brings Arc's latest logins and "
+                         @"adds nothing twice."],
+            ]],
   ]];
+}
+
+- (void)openSiteSettingsPage:(id)sender { [Browser() openInNewTab:@"chrome://settings/content/all"]; }
+- (void)openNotificationsPage:(id)sender { [Browser() openInNewTab:@"chrome://settings/content/notifications"]; }
+- (void)openPasswords:(id)sender { [Browser() showPasswords:nil]; }
+- (void)openCards:(id)sender {
+  [Browser() showPasswords:nil];
+  [PasswordsWindowController shared].section = 2;  // Passwords, Addresses, Cards
 }
 
 - (void)refreshProfiles {
@@ -1108,9 +1459,17 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   [preview.heightAnchor constraintEqualToConstant:54].active = YES;
   NSTextField* label = [NSTextField labelWithString:AppIconTitle(name)];
   label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightBold];
-  NSStackView* row = [NSStackView stackViewWithViews:@[ radio, preview, label ]];
+  NSTextField* tag = [NSTextField labelWithString:@""];  // Arc: "CURRENT ICON" under the chosen one's name
+  tag.font = [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
+  tag.textColor = NSColor.secondaryLabelColor;
+  NSStackView* words = [NSStackView stackViewWithViews:@[ label, tag ]];
+  words.orientation = NSUserInterfaceLayoutOrientationVertical;
+  words.alignment = NSLayoutAttributeLeading;
+  words.spacing = 2;
+  NSStackView* row = [NSStackView stackViewWithViews:@[ radio, preview, words ]];
   row.spacing = 14;
   _iconTiles[name] = radio;
+  _iconTags[name] = tag;
   return row;
 }
 
@@ -1119,6 +1478,7 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   [_iconTiles enumerateKeysAndObjectsUsingBlock:^(NSString* name, NSButton* radio, BOOL*) {
     radio.state = [name isEqualToString:current] ? NSControlStateValueOn : NSControlStateValueOff;
     radio.needsDisplay = YES;
+    self->_iconTags[name].stringValue = [name isEqualToString:current] ? @"CURRENT ICON" : @"";
   }];
 }
 
@@ -1136,7 +1496,8 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 
 - (NSView*)iconPane {
   _iconTiles = [NSMutableDictionary dictionary];
-  NSMutableArray* rows = [NSMutableArray arrayWithObject:[self heading:@"App Icon"]];
+  _iconTags = [NSMutableDictionary dictionary];
+  NSMutableArray* rows = [NSMutableArray array];
   for (NSString* name in AppIconNames()) [rows addObject:[self iconRow:name]];
   [rows addObject:[self note:@"Shown in the Dock while NotArc is open. Finder, and the Dock when NotArc is closed, show the NotArc icon."]];
   [self refreshIconTiles];
@@ -1171,54 +1532,92 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 
 #pragma mark Links
 
+// Arc's Links pane: Little Arc's words and switches, then Peek's, then Air Traffic Control.
 - (NSView*)linksPane {
   _littleArchive = [self popup:LittleArchiveChoices() key:kSettingLittleArchiveHours action:@selector(littleArchiveChanged:)];
   return [self pane:@[
-    [self heading:@"Peek"],
-    [self check:@"Open a Peek window when clicking on links to other sites" key:kSettingPeekPinnedLinks],
-    [self note:@"Only affects Pinned tabs and Favorites."],
-    [self check:@"Open a Peek window when clicking on links with Shift held" key:kSettingPeekShiftClick],
-    [self heading:@"Little Window"],
-    [self check:@"Open a Little Window when clicking on links with \u2325\u2318 held" key:kSettingLittleModifierClick],
+    [self cardText:@"A Little Window is a smaller, simpler NotArc window for links you open from other apps. Keep "
+                   @"it for a moment, or move it into a Space with one click."],
     [self check:@"Open a Little Window when I press \u2325\u2318N in any app" key:kSettingLittleHotkey],
-    [self heading:@"Links from Other Apps"],
-    [self button:@"Air Traffic Control..." action:@selector(showAirTrafficControl:) target:nil],
+    [self check:@"Open a Little Window when clicking on links with \u2325\u2318 held" key:kSettingLittleModifierClick],
+    [self check:@"Links from other apps open in a Little Window" key:kSettingExternalLinksLittle],
+    [self labeled:@"Archive Little Windows" control:_littleArchive],
+    [self cardBreak],
+    [self cardText:@"Peek is a way to preview a link without opening a new tab. Close it and you're right back "
+                   @"where you were."],
+    [self check:@"Open a Peek window when clicking on links with Shift held" key:kSettingPeekShiftClick],
+    [self check:@"Open a Peek window when clicking on links to other sites" key:kSettingPeekPinnedLinks],
+    [self note:@"Note: This only affects Favorites and Pinned tabs"],
+    [self cardBreak],
+    [self labeled:@"Air Traffic Control" control:[self button:@"Air Traffic Control..." action:@selector(showAirTrafficControl:)
+                                                         target:nil]],
     [self note:@"Rules that send links from other apps to a Space or a Little Window. Your Arc rules come over on first launch."],
-    [self row:@[ [NSTextField labelWithString:@"Archive Little Windows:"], _littleArchive ]],
   ]];
 }
 
 #pragma mark Max
 
-// Arc's Max pane: the main switch, then one switch per feature (off while Max is off).
+// Arc's Max pane: its words, Enable Max with a Turn On Max button, then one card per feature with its switch
+// (off while Max is off), and where the data goes.
 - (NSView*)maxPane {
+  _maxButton = [self button:@"" action:@selector(maxButtonPressed:) target:self];
+  ((PrefsButton*)_maxButton).primary = YES;
   NSView* pane = [self pane:@[
-    [self heading:@"Max"],
-    [self check:@"Turn on Max" key:kSettingMaxEnabled],
-    [self note:[MaxModelStatusText(MaxModelAvailability()) stringByAppendingString:
-                   @" Nothing is sent to a NotArc server. ChatGPT opens chatgpt.com with your own sign-in."]],
-    [self heading:@"Features"],
+    [self intro:@"Let NotArc do more for you with Max, a set of features that use AI on this Mac to save you time."],
+    [self labeled:@"Enable Max" control:_maxButton],
+    [self cardBreak],
     [self check:@"Ask on Page and page summaries (Cmd+Shift+A)" key:kSettingMaxAskOnPage],
     [self check:@"\"Ask ChatGPT\" in the command bar" key:kSettingMaxChatGPT],
     [self check:@"5-second previews: hold Shift while pointing at a link" key:kSettingMaxPreviews],
-    [self check:@"Tidy Tabs: sort Today's tabs into folders" key:kSettingMaxTidyTabs],
+    [self check:@"Tidy Tabs" key:kSettingMaxTidyTabs],
+    [self note:@"Sorts Today's tabs into folders."],
     [self check:@"Tidy tab titles with Apple's model (else the built-in rules)" key:kSettingMaxTidyTitles],
+    [self intro:[MaxModelStatusText(MaxModelAvailability()) stringByAppendingString:
+                    @" Nothing is sent to a NotArc server. ChatGPT opens chatgpt.com with your own sign-in."]],
   ]];
   [self refreshMaxFeatures];
-  return pane;
+  MaxBannerView* banner = [MaxBannerView new];
+  [banner.heightAnchor constraintEqualToConstant:118].active = YES;
+  [banner.widthAnchor constraintEqualToConstant:kPaneWidth].active = YES;
+  NSStackView* all = [NSStackView stackViewWithViews:@[ banner, pane ]];
+  all.orientation = NSUserInterfaceLayoutOrientationVertical;
+  all.spacing = 0;
+  return all;
+}
+- (void)maxButtonPressed:(id)sender {
+  SettingSetBool(kSettingMaxEnabled, !SettingBool(kSettingMaxEnabled));
+  [self refreshMaxFeatures];
 }
 - (void)refreshMaxFeatures {
   BOOL on = SettingBool(kSettingMaxEnabled);
+  _maxButton.title = on ? @"Turn Off Max" : @"Turn On Max";
+  [_maxButton invalidateIntrinsicContentSize];
   for (NSString* k in @[ kSettingMaxAskOnPage, kSettingMaxChatGPT, kSettingMaxPreviews, kSettingMaxTidyTabs, kSettingMaxTidyTitles ])
     _checks[k].enabled = on;
 }
 
 #pragma mark Shortcuts
 
-// Arc's Shortcuts pane: a searchable list of every command and its keys (the editor that used to be its own window).
+// Arc's Shortcuts pane: "Start with the basics" on top; the searchable list of every command and its keys at the
+// left (the editor that used to be its own window); custom shortcuts and Reset All Shortcuts at the right.
 - (NSView*)shortcutsPane {
-  NSView* editor = [[ShortcutsWindowController shared] contentForSettingsPane];
-  return [self pane:@[ [self heading:@"Shortcuts"], editor ]];
+  ShortcutsWindowController* keys = [ShortcutsWindowController shared];
+  NSView* editor = [keys contentForSettingsPaneWithWidth:330 - 28];
+  PrefsButton* learn = (PrefsButton*)[self button:@"Learn the Essential Shortcuts" action:@selector(showEssentialShortcuts:)
+                                           target:keys];
+  learn.primary = YES;
+  NSTextField* basics = [NSTextField labelWithString:@"Start with the basics"];
+  return [self pane:@[
+    [self pill:@[ basics, learn ]],
+    [self columns:@[ [self groupTitle:@"Default Shortcuts"], editor ]
+            width:330
+            right:@[
+              [self groupTitle:@"Custom Shortcuts"],
+              [self intro:@"Double-click a command, then press the keys you want. A key combination belongs to one "
+                          @"command: giving it to another takes it away from the first."],
+              [self block:[self button:@"Reset All Shortcuts" action:@selector(resetAllShortcuts:) target:keys]],
+            ]],
+  ]];
 }
 
 #pragma mark Advanced
@@ -1227,20 +1626,26 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
   _devSites = [self note:@""];
   [self refreshDeveloperSites];
   return [self pane:@[
-    [self heading:@"Pages"],
-    [self check:@"Chrome-style pages (extensions, password manager, autofill)" key:kSettingChromePages],
+    [self check:@"Play NotArc sound effects" key:kSettingSoundEffects symbol:@"speaker.wave.2.fill"
+          color:NSColor.systemBlueColor],
+    [self check:@"Haptic feedback when reordering tabs" key:kSettingReorderHaptics symbol:@"hand.tap.fill"
+          color:NSColor.systemBlueColor],
+    [self check:@"Enable Picture in Picture when you leave a video tab" key:kSettingAutoPiP symbol:@"pip.fill"
+          color:NSColor.systemPurpleColor],
+    [self check:@"Chrome-style pages (extensions, password manager, autofill)" key:kSettingChromePages
+         symbol:@"puzzlepiece.extension.fill" color:NSColor.systemGrayColor],
     [self note:@"Takes effect the next time NotArc starts."],
-    [self heading:@"Developer Mode"],
-    [self check:@"Turn on Developer Mode for localhost, 127.0.0.1 and .local sites" key:kSettingDeveloperModeLocal],
+    [self cardBreak],
+    [self check:@"Turn on Developer Mode for localhost, 127.0.0.1 and .local sites" key:kSettingDeveloperModeLocal
+         symbol:@"hammer.fill" color:NSColor.systemOrangeColor],
     [self note:@"Developer Mode shows a site's full address with its port in the sidebar, keeps its tabs from being "
                @"archived and adds Developer Tools to the address pill. Turn it on for any site with View > Turn On "
                @"Developer Mode for This Site, or in Site Settings."],
     _devSites,
     [self button:@"Reset Developer Mode Sites" action:@selector(resetDeveloperModeSites:) target:self],
-    [self heading:@"Browsing Data"],
-    [self button:@"Clear Browsing Data..." action:@selector(clearBrowsingData:) target:self],
-    [self heading:@"Reset"],
-    [self button:@"Reset All Settings..." action:@selector(resetAllSettings:) target:self],
+    [self cardBreak],
+    [self labeled:@"Browsing data" control:[self button:@"Clear Browsing Data..." action:@selector(clearBrowsingData:) target:self]],
+    [self labeled:@"All settings" control:[self button:@"Reset All Settings..." action:@selector(resetAllSettings:) target:self]],
     [self note:@"Puts every setting in this window back to its default. Spaces, tabs, profiles, history and site "
                @"permissions are kept."],
   ]];
@@ -1271,6 +1676,8 @@ static MainWindowController* Browser() { return [MainWindowController mainContro
 }
 
 - (NSNumber*)checkboxForSetting:(NSString*)settingKey {
+  if ([settingKey isEqualToString:kSettingMaxEnabled] && _maxButton)
+    return @([_maxButton.title isEqualToString:@"Turn Off Max"]);
   NSSwitch* b = _checks[settingKey];
   return b ? @(b.state == NSControlStateValueOn) : nil;
 }

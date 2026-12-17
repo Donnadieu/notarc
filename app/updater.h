@@ -6,6 +6,8 @@
 
 #import <Foundation/Foundation.h>
 
+extern NSString* const kSettingCheckForUpdates;  // BOOL, default YES: look for a new version once a day
+
 // -1, 0, 1 like strcmp; "v0.10.0" > "0.9.3". Non-numeric parts count as 0.
 int UpdaterCompareVersions(NSString* a, NSString* b);
 NSString* UpdaterCurrentVersion(void);

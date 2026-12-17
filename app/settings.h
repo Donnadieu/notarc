@@ -85,6 +85,13 @@ void ResetDeveloperModeHosts(void);                 // forgets every per-site ch
 // page in Developer Mode.
 NSString* SidebarAddressTextForURL(NSString* url);
 
+// Warn before quitting (Arc: Settings > General, on by default): Cmd+Q shows a "Quit NotArc?" card first. Only a quit
+// the person asked for from the menu or keyboard (sender is a menu item) asks; NotArc's own quits never do.
+@class ArcAlert;
+extern NSString* const kSettingWarnBeforeQuit;  // BOOL, default YES
+BOOL QuitShouldWarn(id sender);
+ArcAlert* QuitWarningAlert(void);  // "Quit NotArc?": Quit (Return), Cancel (Esc), "Quit, and don't ask again"
+
 // Reset settings (Settings > Advanced): every preference shown in Settings goes back to its default. Spaces, tabs,
 // profiles, history, site permissions and keyboard shortcuts are kept.
 void ResetAllSettings(void);
@@ -103,6 +110,12 @@ NSArray<NSArray*>* AutoArchiveMenuChoices(double currentHours);
 - (NSString*)defaultBrowserButtonTitle;  // tests
 - (void)addPane:(NSString*)identifier title:(NSString*)title symbol:(NSString*)sfSymbol view:(NSView*)view;
 - (NSArray<NSString*>*)paneIdentifiers;
+- (NSArray<NSString*>*)paneLabels;  // the toolbar tabs' names, in order
+// Tests: every label and button title in a pane, top to bottom (left column before right), hidden ones too; its
+// section titles; a button by its title.
+- (NSArray<NSString*>*)textsOfPane:(NSString*)identifier;
+- (NSArray<NSString*>*)headingsOfPane:(NSString*)identifier;
+- (NSButton*)buttonTitled:(NSString*)title inPane:(NSString*)identifier;
 - (void)selectPane:(NSString*)identifier;
 - (NSString*)selectedPane;
 - (NSView*)viewOfPane:(NSString*)identifier;

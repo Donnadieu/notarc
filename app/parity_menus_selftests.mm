@@ -9,7 +9,10 @@
 #import "app/arc_import.h"
 #import "app/restore_data.h"
 #import "app/sidebar_store.h"
+#import "app/settings.h"
 #import "app/shortcuts.h"
+#import "app/arc_alert.h"
+#import "app/arc_max.h"
 #import "app/space_manager.h"
 
 // Self-tests for the Arc parity of menus, shortcuts, context menus, Settings, Find and New Tab (checklist sections
@@ -1258,8 +1261,118 @@ static void RunSpaceMenuCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// Checklist section 17: Settings laid out as in Arc 1.177 (shots/arc/17/*): a 684x650 window titled with the tab's
+// name, 8 tabs in Arc's order, and each pane's rows in Arc's order and words (NotArc's own settings kept, in cards of
+// their own). Also "Warn before quitting": Arc's "Quit Arc?" card on Cmd+Q, on by default. Never shows the window.
+static void RunSettingsArcCheck(MainWindowController* w, void (^done)(void)) {
+  SettingsWindowController* sw = [SettingsWindowController shared];
+  NSSize size = sw.window.frame.size;
+  BOOL frame = fabs(size.width - 684) <= 4 && fabs(size.height - 650) <= 12;
+  NSArray* ids = @[ @"notarc", @"general", @"profiles", @"max", @"links", @"shortcuts", @"icon", @"advanced" ];
+  NSArray* labels = @[ @"NotArc", @"General", @"Profiles", @"Max", @"Links", @"Shortcuts", @"Icon", @"Advanced" ];
+  BOOL tabs = [sw.paneIdentifiers isEqualToArray:ids] && [sw.paneLabels isEqualToArray:labels];
+  [sw selectPane:@"links"];
+  BOOL title = [sw.window.title isEqualToString:@"Links"];
+  [sw selectPane:@"general"];
+  title = title && [sw.window.title isEqualToString:@"General"];
+  auto has = ^BOOL(NSArray* texts, NSArray* want) {
+    for (NSString* s in want)
+      if (![texts containsObject:s]) return NO;
+    return YES;
+  };
+  auto inOrder = ^BOOL(NSArray* texts, NSArray* want) {
+    NSUInteger last = 0;
+    for (NSString* s in want) {
+      NSUInteger i = [texts indexOfObject:s];
+      if (i == NSNotFound || (s != want.firstObject && i <= last)) return NO;
+      last = i;
+    }
+    return YES;
+  };
+  NSArray* tn = [sw textsOfPane:@"notarc"], *tg = [sw textsOfPane:@"general"], *tp = [sw textsOfPane:@"profiles"];
+  NSArray* ti = [sw textsOfPane:@"icon"], *tl = [sw textsOfPane:@"links"], *ts = [sw textsOfPane:@"shortcuts"];
+  NSArray* tm = [sw textsOfPane:@"max"], *ta = [sw textsOfPane:@"advanced"];
+  BOOL notarc = has(tn, @[ @"Make NotArc my default browser", @"Check for Updates…", @"NotArc" ]) &&
+                [[sw buttonTitled:@"Check for Updates…" inPane:@"notarc"] action] == @selector(checkForUpdates:);
+  BOOL general = [tg.firstObject isEqual:@"Warn before quitting"] &&
+                 inOrder(tg, @[ @"Warn before quitting", @"Archive tabs after", @"Previews", @"Previews Settings…",
+                                @"Profile Settings…" ]) &&
+                 [sw checkboxForSetting:kSettingWarnBeforeQuit] != nil && SettingBool(kSettingWarnBeforeQuit) &&
+                 [sw headingsOfPane:@"general"].count == 0;
+  BOOL profiles = [tp.firstObject hasPrefix:@"Profiles help keep your data separate across Spaces"] &&
+                  inOrder(tp, @[ @"Your Profiles", @"Search engine", @"Include search engine suggestions",
+                                 @"Download location", @"Your Data and Settings", @"Passwords", @"Clear Browsing Data" ]) &&
+                  has(tp, @[ @"Import Everything from Arc..." ]);
+  BOOL icon = [ti indexesOfObjectsPassingTest:^BOOL(NSString* s, NSUInteger, BOOL*) { return [s isEqual:@"CURRENT ICON"]; }]
+                  .count == 1;
+  BOOL links = inOrder(tl, @[ @"Open a Little Window when I press \u2325\u2318N in any app",
+                              @"Open a Little Window when clicking on links with \u2325\u2318 held",
+                              @"Links from other apps open in a Little Window",
+                              @"Open a Peek window when clicking on links with Shift held",
+                              @"Open a Peek window when clicking on links to other sites",
+                              @"Note: This only affects Favorites and Pinned tabs", @"Air Traffic Control..." ]) &&
+               [sw checkboxForSetting:kSettingExternalLinksLittle] != nil;
+  BOOL shortcuts = inOrder(ts, @[ @"Start with the basics", @"Learn the Essential Shortcuts", @"Default Shortcuts",
+                                  @"Custom Shortcuts", @"Reset All Shortcuts" ]) &&
+                   [[sw buttonTitled:@"Reset All Shortcuts" inPane:@"shortcuts"] action] == @selector(resetAllShortcuts:) &&
+                   [[sw buttonTitled:@"Learn the Essential Shortcuts" inPane:@"shortcuts"] action] ==
+                       @selector(showEssentialShortcuts:);
+  // Reset All Shortcuts puts a changed command back on its own keys; the essentials list reads the menu bar.
+  __block NSMenuItem* findNext = nil;
+  __block void (^look)(NSMenu*);
+  void (^lookIn)(NSMenu*) = ^(NSMenu* m) {
+    for (NSMenuItem* i in m.itemArray) {
+      if (i.submenu) look(i.submenu);
+      else if (!findNext && i.action == @selector(findNext:)) findNext = i;
+    }
+  };
+  look = lookIn;
+  look(NSApp.mainMenu);
+  look = nil;
+  NSString* before = ShortcutDisplay(findNext.keyEquivalent, findNext.keyEquivalentModifierMask);
+  if (findNext) SetShortcut(NSApp.mainMenu, ShortcutPath(findNext), @"j", NSEventModifierFlagCommand | NSEventModifierFlagOption);
+  BOOL changed = [ShortcutDisplay(findNext.keyEquivalent, findNext.keyEquivalentModifierMask) isEqual:@"\u2325\u2318J"];
+  ResetAllShortcuts(NSApp.mainMenu);
+  BOOL resetAll = findNext && changed && [before isEqual:@"\u2318G"] &&
+                  [ShortcutDisplay(findNext.keyEquivalent, findNext.keyEquivalentModifierMask) isEqual:before];
+  NSArray* essentials = EssentialShortcutLines(NSApp.mainMenu);
+  shortcuts = shortcuts && resetAll && essentials.count >= 8 && [essentials containsObject:@"New Tab\u2026  \u2318T"] &&
+                   [essentials containsObject:@"Copy URL  \u21e7\u2318C"];
+  BOOL max = inOrder(tm, @[ @"Enable Max", SettingBool(kSettingMaxEnabled) ? @"Turn Off Max" : @"Turn On Max",
+                            @"Tidy Tabs" ]) &&
+             [[sw checkboxForSetting:kSettingMaxEnabled] boolValue] == SettingBool(kSettingMaxEnabled);
+  BOOL advanced = inOrder(ta, @[ @"Play NotArc sound effects", @"Haptic feedback when reordering tabs",
+                                 @"Enable Picture in Picture when you leave a video tab" ]);
+  // Warn before quitting: Cmd+Q (a menu item) asks; quits NotArc starts itself (updates, tests) never do.
+  NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:@"Quit NotArc" action:@selector(terminate:) keyEquivalent:@"q"];
+  BOOL asks = QuitShouldWarn(quit) && !QuitShouldWarn(nil);
+  SettingSetBool(kSettingWarnBeforeQuit, NO);
+  asks = asks && !QuitShouldWarn(quit);
+  SettingSetBool(kSettingWarnBeforeQuit, YES);
+  ArcAlert* a = QuitWarningAlert();
+  NSMutableArray* buttons = [NSMutableArray array];
+  for (NSButton* b in a.buttons) [buttons addObject:b.title];
+  BOOL card = [a.messageText isEqual:@"Quit NotArc?"] &&
+              [buttons isEqualToArray:@[ @"Quit", @"Cancel", @"Quit, and don\u2019t ask again" ]];
+  if (!shortcuts)
+    std::printf("SELFTEST-SETTINGSARC-KEYS resetAll=%d before=%s essentials=[%s]\n", resetAll, before.UTF8String,
+                [essentials componentsJoinedByString:@"|"].UTF8String);
+  std::printf("SELFTEST-SETTINGSARC frame=%d title=%d tabs=%d notarc=%d general=%d profiles=%d icon=%d links=%d "
+              "shortcuts=%d max=%d advanced=%d quitAsks=%d quitCard=%d\n", frame, title, tabs, notarc, general, profiles,
+              icon, links, shortcuts, max, advanced, asks, card);
+  if (!(frame && title && tabs && notarc && general && profiles && icon && links && shortcuts && max && advanced))
+    std::printf("SELFTEST-SETTINGSARC-DEBUG size=%.0fx%.0f title=%s tabs=[%s] notarc=[%s] general=[%s] profiles=[%s] "
+                "links=[%s] shortcuts=[%s] max=[%s] advanced=[%s]\n", size.width, size.height, sw.window.title.UTF8String,
+                [sw.paneLabels componentsJoinedByString:@","].UTF8String, [tn componentsJoinedByString:@"|"].UTF8String,
+                [tg componentsJoinedByString:@"|"].UTF8String, [tp componentsJoinedByString:@"|"].UTF8String,
+                [tl componentsJoinedByString:@"|"].UTF8String, [ts componentsJoinedByString:@"|"].UTF8String,
+                [tm componentsJoinedByString:@"|"].UTF8String, [ta componentsJoinedByString:@"|"].UTF8String);
+  std::fflush(stdout);
+  done();
+}
+
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, ^{ RunFavSplitMenusCheck(w, done); }); }); }); }); }); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, ^{ RunFavSplitMenusCheck(w, ^{ RunSettingsArcCheck(w, done); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -1275,6 +1388,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
   if ([only isEqualToString:@"ctxsidebar"]) run = RunSidebarMenusCheck;
   if ([only isEqualToString:@"ctxfavsplit"]) run = RunFavSplitMenusCheck;
+  if ([only isEqualToString:@"settingsarc"]) run = RunSettingsArcCheck;
   if ([only isEqualToString:@"ctxpage"]) run = RunPageMenusCheck;
   if ([only isEqualToString:@"ctxspace"]) run = RunSpaceMenuCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;

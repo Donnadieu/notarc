@@ -439,6 +439,11 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       [c cancelTabSwitcher];
     } else if ([cmd isEqual:@"little"]) {
       [c openLittleWindow:arg];
+    } else if ([cmd isEqual:@"settings"]) {  // settings <pane>: the Settings window on that pane (Arc's Cmd+,)
+      [SettingsWindowController.shared showWindow:nil];
+      if (arg.length) [SettingsWindowController.shared selectPane:arg];
+    } else if ([cmd isEqual:@"close-settings"]) {
+      [SettingsWindowController.shared.window orderOut:nil];
     } else if ([cmd isEqual:@"place"]) {  // place <window class> <dx> <dy>: put a child/other window next to the main one
       NSArray* a2 = [arg componentsSeparatedByString:@" "];
       for (NSWindow* w in NSApp.windows)
