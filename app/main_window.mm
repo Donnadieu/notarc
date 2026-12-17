@@ -7937,6 +7937,7 @@ static NSString* AdBlockSiteKey(NSString* host) {
   NSRect rowScreen = [self.window convertRectToScreen:[_outline convertRect:[_outline rectOfRow:row] toView:nil]];
   NSPoint at = NSEvent.mouseLocation;
   if (!NSPointInRect(at, rowScreen)) at = NSMakePoint(NSMinX(rowScreen) + 74, NSMidY(rowScreen));
+  at = NSMakePoint(round(at.x), round(at.y));  // windows sit on whole points: keep Arc's 12 / 6 offset exact
   _hoverCardPointer = at;
   [_hoverCard setFrame:NSMakeRect(at.x + 12, at.y - 6 - size.height, size.width, size.height) display:NO];
   [tip setNeedsDisplay:YES];
