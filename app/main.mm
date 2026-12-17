@@ -8352,6 +8352,14 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       BOOL shiftHandled = [w handleOpenURL:@"https://example.net/s" fromBrowser:shown disposition:CEF_WOD_NEW_WINDOW
                                userGesture:YES];
       BOOL shiftWentToTab = shiftHandled && ![w isPeeking];
+      // The shift-clicked link is a tab in Today, looked for right after handleOpenURL's queued openInNewTab (the main
+      // queue runs them in order). Half a second later a timed check running alongside could already have closed it:
+      // the new tab is the shown one, and those checks close the shown tab when they finish (PR #289's run
+      // 50062600263: todayTab=0, lastReason=manual; counting Today's tabs failed once on CI the same way).
+      __block BOOL inToday = NO;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        for (ArcItem* it in w.currentSpace.unpinned.children) inToday = inToday || [it.url hasPrefix:@"https://example.net/s"];
+      });
       [d setVolatileDomain:@{} forName:NSArgumentDomain];
       BOOL restored = [ResolveCommandBarInput(@"x y") hasPrefix:@"https://www.google.com/"];
       [w openLittleWindow:@"https://example.org/idle-little"];
@@ -8366,10 +8374,6 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         std::printf("SELFTEST-SETTINGS-DEBUG little=%lu keyWasOther=%d keyNow=%s\n", (unsigned long)before,
                     keyBefore && keyBefore != w.window, NSApp.keyWindow == w.window ? "main" : NSApp.keyWindow ? "other" : "none");
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
-        // The shift-clicked link is a tab in Today. (Counting Today's tabs failed once on CI: a timed check running
-        // alongside closed one of its own within the same half second.)
-        BOOL inToday = NO;
-        for (ArcItem* it in w.currentSpace.unpinned.children) inToday = inToday || [it.url hasPrefix:@"https://example.net/s"];
         std::printf("SELFTEST-SETTINGS defaults=%d searchEngine=%d restored=%d shiftPeekOffOpensTab=%d todayTab=%d "
                     "idleLittleClosed=%lu lastReason=%s\n", defaultsOK, ddg, restored, shiftWentToTab,
                     inToday, (unsigned long)idleClosed,
