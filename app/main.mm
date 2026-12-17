@@ -5049,11 +5049,43 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w openLittleWindow:@"https://example.com/little-moved"];
       [w openLittleWindow:@"https://example.org/little-closed"];
       std::printf("SELFTEST-LITTLE open=%lu\n", (unsigned long)[w littleWindowCount]);
-      {  // Visual parity V38: Arc's Little Arc frame (Space colour, rounded page card, "Open in" capsule)
+      {  // Arc 1.177's Little Arc (arc-parity 11, shots/arc/11/little-window-*): the Space's colour behind the bar,
+         // the page flush under it (no frame, no rounded card), the site in the bar and an "Open in" capsule.
         NSString* ls = w.littleWindowStyle;
-        BOOL look = [ls hasPrefix:@"tinted=1 card=8 "] && [ls hasSuffix:@" capsule=1"];
+        BOOL look = [ls hasPrefix:@"tinted=1 card=0 "] && [ls hasSuffix:@" capsule=1"];
         std::printf("SELFTEST-LITTLELOOK arcStyle=%d\n", look);
         if (!look) std::printf("SELFTEST-LITTLELOOK-DEBUG %s\n", ls.UTF8String);
+      }
+      {  // Arc 1.177's Little Arc bar, measured (arc-parity 11, shots/arc/11/little-window-{light,dark}.png): a
+         // 1185x832 window (less on a smaller screen); a 47 pt bar with the window buttons centred in it (close 17.5 pt
+         // in); a pill from 83 pt in, 8 pt down, 31 tall, 6 pt corners, black 5.5% (white 10% in dark), with a
+         // magnifier and a link button each centred 15.5 pt from its ends and the site centred in it (13 pt); 8 pt on,
+         // the "Open in <Space> [⌘O] v" capsule, 7 pt from the right, same top and height, 6 pt corners, white (dark:
+         // darker than the bar), ⌘O moves the page; the page flush under the bar.
+        NSString* lb = [w littleBarForTest];
+        double (^V)(NSString*) = ^double(NSString* k) {
+          NSRange r = [lb rangeOfString:[NSString stringWithFormat:@" %@=", k]];
+          return r.location == NSNotFound ? -999 : [[lb substringFromIndex:NSMaxRange(r)] doubleValue];
+        };
+        NSRect vis = NSScreen.mainScreen.visibleFrame;
+        BOOL dark = V(@"dark") == 1;
+        BOOL size = V(@"w") == MIN(1185, floor(NSWidth(vis))) && V(@"h") == MIN(832, floor(NSHeight(vis)));
+        BOOL bar = V(@"bar") == 47 && fabs(V(@"closeCX") - 17.5) <= 1 && fabs(V(@"closeCY") - 23.5) <= 1;
+        BOOL pill = V(@"pillX") == 83 && V(@"pillY") == 8 && V(@"pillH") == 31 && V(@"pillR") == 6 &&
+                    (dark ? V(@"pillWhite") == 1 && fabs(V(@"pillA") - 0.10) < 0.011
+                          : V(@"pillWhite") == 0 && fabs(V(@"pillA") - 0.055) < 0.011);
+        BOOL icons = fabs(V(@"magCX") - 15.5) <= 0.5 && fabs(V(@"linkCX") - 15.5) <= 0.5 && V(@"link") == 1;
+        BOOL host = fabs(V(@"hostDX")) <= 1 && V(@"hostFont") == 13 && [lb containsString:@" host=example.org "];
+        NSRange tr = [lb rangeOfString:@" title="];
+        NSString* title = tr.location == NSNotFound ? @"" : [lb substringFromIndex:NSMaxRange(tr)];
+        BOOL button = V(@"gap") == 8 && V(@"btnR") == 7 && V(@"btnY") == 8 && V(@"btnH") == 31 && V(@"btnRad") == 6 &&
+                      (dark ? V(@"btnDarker") == 1 : V(@"btnWhite") == 1) && V(@"keyBox") == 1 && V(@"cmdO") == 1 &&
+                      V(@"chevron") == 1 && [title isEqualToString:[@"Open in " stringByAppendingString:w.currentSpace.title ?: @"Space"]];
+        BOOL page = V(@"pageX") == 0 && V(@"pageY") == 47 && V(@"pageW") == V(@"w") && V(@"pageH") == V(@"h") - 47;
+        std::printf("SELFTEST-LITTLEBAR size=%d bar=%d pill=%d icons=%d host=%d button=%d page=%d\n", size, bar, pill,
+                    icons, host, button, page);
+        if (!(size && bar && pill && icons && host && button && page))
+          std::printf("SELFTEST-LITTLEBAR-DEBUG %s vis=%.0fx%.0f\n", lb.UTF8String, NSWidth(vis), NSHeight(vis));
       }
       {  // Incognito: in-memory profile, nothing in History or the Archive, wiped when the last window closes.
         NSUInteger histBefore = [w historyVisits].count, archBefore = [w archivedTabs].count;

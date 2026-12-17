@@ -10547,7 +10547,12 @@ NSPasteboard* SelfTestPasteboard(void) {
   NSColor* tint = space.themeColors.count ? ColorFromHex(space.themeColors.firstObject) : nil;
   if (!tint) tint = dark ? ColorFromHex(@"#120C39") : [NSColor colorWithSRGBRed:0.93 green:0.92 blue:0.97 alpha:1];
   [little applySpaceTint:tint dark:dark];
+  little.accentColor = [self libraryAccentColor];
+  little.spaceTitle = space.title ?: @"Space";
   [little showWindow:nil];
+}
+- (NSString*)littleBarForTest {
+  return [(LittleWindowController*)_littleWindows.lastObject littleBarDescription] ?: @"none";
 }
 - (NSString*)littleWindowStyle {  // tests (V38): the newest Little Window
   return [(LittleWindowController*)_littleWindows.lastObject littleStyleDescription] ?: @"none";
