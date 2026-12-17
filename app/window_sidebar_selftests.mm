@@ -1411,6 +1411,13 @@ static void RunSidebarScrollCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-HOVERPRESS (section 20, Arc 1.177 shots/arc/20/row-*, button-*): rowPress: a pressed tab row already shows
+// the selected look (light: the white pill with its shadow; dark: the selected white 20%), not a faint tint;
+// navHover: a top button (toggle, back, forward, reload) shows its rounded square on hover, black 7% in light, white 8%
+// in dark; navPress: held down it gets darker, black 9% / white 10%; tips: "Hide sidebar ⌘S", "Go back ⌘[",
+// "Go forward ⌘]", "Reload this page ⌘R".
+static void RunHoverPressCheck(MainWindowController* w, void (^done)(void));
+
 // Arc 1.177 (shots/arc/3/space-dots-*): hovering a Space's dot shows a 32 pt rounded square (radius 6) behind it, black
 // 10% in light, white 8% in dark, gone when the pointer leaves; its tip is "<Space> ⌃<n>".
 static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
@@ -1435,7 +1442,66 @@ static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
   if (!square || !goes || !tip) std::printf("SELFTEST-SPACEDOTHOVER-DEBUG%s tip=%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@""].UTF8String,
                                             [off[@"tip"] UTF8String]);
   std::fflush(stdout);
-  After(0.3, done);
+  After(0.3, ^{ RunHoverPressCheck(w, done); });
+}
+
+static void RunHoverPressCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  [w openInNewTab:@"about:blank#hp1"];
+  [w openInNewTab:@"about:blank#hp2"];
+  After(0.4, ^{
+    ArcItem* shown = w.shownItem;
+    ArcItem* other = nil;
+    for (ArcItem* t in sp.unpinned.children)
+      if (t != shown) other = t;
+    BOOL rowPress = shown && other, navHover = YES, navPress = YES, tips = YES;
+    NSMutableString* dbg = [NSMutableString string];
+    auto field = ^NSString*(NSString* style, NSString* key) {
+      for (NSString* kv in [style componentsSeparatedByString:@" "])
+        if ([kv hasPrefix:[key stringByAppendingString:@"="]]) return [kv substringFromIndex:key.length + 1];
+      return @"";
+    };
+    for (NSString* mode in @[ @"light", @"dark" ]) {
+      BOOL dark = [mode isEqual:@"dark"];
+      [w setColorScheme:mode forSpace:sp];
+      NSString* sel = [w sidebarRowStyleForItem:shown];
+      [w pressSidebarItem:other down:YES];
+      NSString* pr = [w sidebarRowStyleForItem:other];
+      BOOL lifted = [w sidebarRowLiftedForItem:other];
+      [w pressSidebarItem:other down:NO];
+      if (![field(pr, @"lum") isEqual:field(sel, @"lum")] || ![field(pr, @"alpha") isEqual:field(sel, @"alpha")] ||
+          lifted != !dark)
+        rowPress = NO;
+      [dbg appendFormat:@" %@: sel=[%@] pressed=[%@]", mode, sel, pr];
+      for (NSString* action in @[ @"toggleSidebar:", @"goBack:", @"goForward:", @"reloadPage:" ]) {
+        NSDictionary* h = [w navButtonSquareForTest:action hovered:YES pressed:NO];
+        NSDictionary* p = [w navButtonSquareForTest:action hovered:YES pressed:YES];
+        NSDictionary* off = [w navButtonSquareForTest:action hovered:NO pressed:NO];
+        BOOL always = [action isEqual:@"toggleSidebar:"] || [action isEqual:@"reloadPage:"];
+        if (always && ![h[@"enabled"] boolValue]) navHover = navPress = NO;
+        if (![h[@"enabled"] boolValue]) continue;  // a disabled button shows nothing, as in Arc
+        double wantH = dark ? 0.08 : 0.07, wantP = dark ? 0.10 : 0.09, white = dark ? 1 : 0;
+        if (![h[@"shown"] boolValue] || fabs([h[@"alpha"] doubleValue] - wantH) > 0.005 ||
+            fabs([h[@"white"] doubleValue] - white) > 0.01 || [h[@"radius"] doubleValue] != 6 || [off[@"shown"] boolValue])
+          navHover = NO;
+        if (![p[@"shown"] boolValue] || fabs([p[@"alpha"] doubleValue] - wantP) > 0.005 ||
+            fabs([p[@"white"] doubleValue] - white) > 0.01)
+          navPress = NO;
+        if (!navHover || !navPress) [dbg appendFormat:@" %@ %@ hover=%@ press=%@", mode, action, h, p];
+      }
+    }
+    NSDictionary* want = @{ @"toggleSidebar:" : @"Hide sidebar  \u2318S", @"goBack:" : @"Go back  \u2318[",
+                            @"goForward:" : @"Go forward  \u2318]", @"reloadPage:" : @"Reload this page  \u2318R" };
+    for (NSString* action in want)
+      if (![[w navButtonSquareForTest:action hovered:NO pressed:NO][@"tip"] isEqual:want[action]]) tips = NO;
+    [w setColorScheme:scheme forSpace:sp];
+    std::printf("SELFTEST-HOVERPRESS rowPress=%d navHover=%d navPress=%d tips=%d\n", rowPress, navHover, navPress, tips);
+    if (!(rowPress && navHover && navPress && tips))
+      std::printf("SELFTEST-HOVERPRESS-DEBUG%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+    std::fflush(stdout);
+    done();
+  });
 }
 
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
@@ -1465,6 +1531,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"sidebarscroll"]) {
     After(3, ^{ RunSidebarScrollCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"hoverpress"]) {
+    After(3, ^{ RunHoverPressCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"favhint"]) {

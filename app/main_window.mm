@@ -1256,10 +1256,12 @@ static BOOL IsDark(NSView* v) {
 @end
 
 // Arc's sidebar top-row button: hovering an enabled one shows a rounded square behind its icon (black ~7% in light,
-// white ~8% in dark, radius 6; shots/arc/3/top-*-hover-*). A disabled one shows none.
+// white ~8% in dark, radius 6; shots/arc/3/top-*-hover-*). Held down it's darker (black 9%, white 10%;
+// shots/arc/20/button-press-*). A disabled one shows none.
 @interface NavHoverButton : NSButton
 @property(nonatomic) BOOL hovered;
 - (void)setHoveredForTest:(BOOL)on;
+- (NSDictionary*)squareForTest;
 @end
 @implementation NavHoverButton {
   CALayer* _square;
@@ -1276,6 +1278,16 @@ static BOOL IsDark(NSView* v) {
 - (void)mouseEntered:(NSEvent*)e { self.hovered = YES; }
 - (void)mouseExited:(NSEvent*)e { self.hovered = NO; }
 - (void)setHoveredForTest:(BOOL)on { self.hovered = on; }
+- (void)highlight:(BOOL)flag {
+  [super highlight:flag];
+  [self updateSquare];
+}
+- (NSDictionary*)squareForTest {
+  [self updateSquare];
+  return @{ @"shown" : @(!_square.hidden), @"alpha" : @(CGColorGetAlpha(_square.backgroundColor)),
+            @"white" : @(CGColorGetNumberOfComponents(_square.backgroundColor) >= 2 ? CGColorGetComponents(_square.backgroundColor)[0] : -1),
+            @"radius" : @(_square.cornerRadius), @"enabled" : @(self.enabled), @"tip" : self.toolTip ?: @"" };
+}
 - (void)setEnabled:(BOOL)enabled {
   [super setEnabled:enabled];
   [self updateSquare];
@@ -1301,8 +1313,10 @@ static BOOL IsDark(NSView* v) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   _square.frame = self.layer.bounds;
-  _square.backgroundColor = (dark ? [NSColor colorWithWhite:1 alpha:0.08] : [NSColor colorWithWhite:0 alpha:0.07]).CGColor;
-  _square.hidden = !(_hovered && self.enabled);
+  BOOL down = self.cell.isHighlighted;
+  _square.backgroundColor = (dark ? [NSColor colorWithWhite:1 alpha:down ? 0.10 : 0.08]
+                                  : [NSColor colorWithWhite:0 alpha:down ? 0.09 : 0.07]).CGColor;
+  _square.hidden = !((_hovered || down) && self.enabled);
   [CATransaction commit];
 }
 - (void)layout {
@@ -1598,6 +1612,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
 @interface SidebarRowView : NSTableRowView
 - (CGFloat)todayLineEnd;  // where the Today line stops (before Clear / Tidy while they show)
 - (NSRect)pillRect;  // the row's rounded pill (the Today header's: its bottom 41 pt, "+ New Tab")
+- (BOOL)lifted;      // drawn on the light-mode selected pill's shadow
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL multi;
 @property(nonatomic) BOOL shownRow;  // the tab on screen: Arc keeps its white pill inside a multi-selection
@@ -1657,9 +1672,8 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   if (!self.pressed && !extra && !self.targetForDropOperation && !self.dropTarget &&
       (self.selected || self.hovered))
     return SidebarRowFill(dark, self.selected, self.hovered);
-  if (self.pressed)  // Arc: TabCellBackgroundPressed
-    return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.065]
-                : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.065];
+  if (self.pressed)  // Arc 1.177 (shots/arc/20/row-press-*): a pressed row already shows the selected look
+    return SidebarRowFill(dark, YES, NO);
   if (extra)
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.10] : [NSColor colorWithWhite:0 alpha:0.10];
   if (self.selected) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.20] : [NSColor colorWithWhite:1 alpha:0.85];
@@ -1672,7 +1686,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   NSColor* c = [self fill];
   if (!c) return;
   NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:[self pillRect] xRadius:kRowRadius yRadius:kRowRadius];
-  if (self.selected && !(self.multi && !self.shownRow) && !IsDark(self)) {
+  if ([self lifted]) {
     [NSGraphicsContext saveGraphicsState];
     NSShadow* sh = [NSShadow new];
     sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.20];
@@ -1686,6 +1700,10 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   }
   [c setFill];
   [path fill];
+}
+// The light-mode selected pill (and a pressed row, which already looks selected) sits on a soft shadow.
+- (BOOL)lifted {
+  return !IsDark(self) && ((self.selected && !(self.multi && !self.shownRow)) || self.pressed);
 }
 // Arc draws no system blue drop ring: the target folder's own pill lights up instead (see -fill).
 - (void)drawDraggingDestinationFeedbackInRect:(NSRect)dirtyRect { [self drawPill]; }
@@ -5390,10 +5408,39 @@ static NSString* OriginKey(NSString* origin);
     [cell viewWithTag:85].hidden = [cell viewWithTag:83].hidden || !MaxFeatureOn(kSettingMaxTidyTabs);  // Tidy
   }
 }
+- (NSDictionary*)navButtonSquareForTest:(NSString*)action hovered:(BOOL)hovered pressed:(BOOL)pressed {
+  for (NSView* v in _sidebarNav.subviews) {
+    if (![v isKindOfClass:NavHoverButton.class] || ((NSButton*)v).action != NSSelectorFromString(action)) continue;
+    NavHoverButton* b = (NavHoverButton*)v;
+    BOOL wasHovered = b.hovered;
+    b.hovered = hovered;
+    [b highlight:pressed];
+    NSDictionary* d = [b squareForTest];
+    [b highlight:NO];
+    b.hovered = wasHovered;
+    return d;
+  }
+  return @{};
+}
 - (void)pressSidebarItem:(ArcItem*)item down:(BOOL)down {  // tests
   NSInteger row = [_outline rowForItem:item];
   SidebarRowView* rv = row >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:YES] : nil;
-  if ([rv isKindOfClass:SidebarRowView.class]) rv.pressed = down;
+  if ([rv isKindOfClass:SidebarRowView.class]) {
+    rv.pressed = down;
+    rv.needsDisplay = YES;
+  }
+}
+- (BOOL)sidebarRowLiftedForItem:(ArcItem*)item {  // tests: drawn on the selected pill's soft shadow
+  NSInteger row = [_outline rowForItem:item];
+  SidebarRowView* rv = row >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:YES] : nil;
+  return [rv isKindOfClass:SidebarRowView.class] && [rv lifted];
+}
+- (void)navButtonHoldForTest:(NSString*)action {  // shots: hold one top button down, hovered
+  for (NSView* v in _sidebarNav.subviews)
+    if ([v isKindOfClass:NavHoverButton.class] && ((NSButton*)v).action == NSSelectorFromString(action)) {
+      ((NavHoverButton*)v).hovered = YES;
+      [(NavHoverButton*)v highlight:YES];
+    }
 }
 // Single click on a folder opens or closes it, as in Arc.
 - (void)sidebarClicked:(id)sender {
