@@ -4472,8 +4472,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                              (long)px.pixelsWide, (long)px.pixelsHigh);
       [w showItem:t];
       [w showHoverCardForItem:src];
-      BOOL inCard = w.hoverCardHasThumbnail;
-      NSString* hoverLook = w.hoverCardStyle;  // Visual parity V34: Arc's card (picture edge to edge, link row)
+      // Arc 1.177 (shots/arc/3/probe-hover-*): even a tab that was on screen before gets a text-only hover card; the
+      // pictures are for the Ctrl+Tab switcher.
+      BOOL inCard = !w.hoverCardHasThumbnail && w.hoverCardShown;
+      NSString* hoverLook = w.hoverCardStyle;  // Arc 1.177's tooltip card (was V34's picture card, Arc 1.169)
       [w hideHoverCard];
       [w showHoverCardForItem:t];  // the tab on screen shows no (stale) picture
       BOOL notShown = !w.hoverCardHasThumbnail;
@@ -4523,11 +4525,11 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                     s.started, s.finished, s.failed, s.maxKickoffMs, s.started ? s.totalKickoffMs / s.started : 0, s.maxDeliverMs,
                     s.maxLatencyMs, s.finished ? s.totalLatencyMs / s.finished : 0, s.switches, s.maxSwitchHookMs, flipMax,
                     flipMs.count ? flipSum / flipMs.count : 0);
-        std::printf("SELFTEST-THUMBNAIL taken=%d small=%d page=%d inCard=%d notForShown=%d fast=%d switchFast=%d flipNoCopy=%d\n",
+        std::printf("SELFTEST-THUMBNAIL taken=%d small=%d page=%d cardTextOnly=%d notForShown=%d fast=%d switchFast=%d flipNoCopy=%d\n",
                     taken, small, page, inCard, notShown, fast, switchFast, flipNoCopy);
         std::printf("SELFTEST-TABSWITCHER open=%d order=%d thumbnail=%d stepped=%d switched=%d cancelled=%d\n", open, order,
                     thumb, stepped, switched, cancelled);
-        BOOL hoverOK = [hoverLook isEqual:@"banner=1 edge=1 link=1"];
+        BOOL hoverOK = [hoverLook hasPrefix:@"tip=1 picture=0 lines=2 hint=1 "];
         BOOL switcherOK = [switcherLook hasSuffix:@" neutral=1"] &&
                           [switcherLook containsString:[NSString stringWithFormat:@"tiles=%lu shadows=%lu icons=%lu",
                                                         (unsigned long)items.count, (unsigned long)items.count, (unsigned long)items.count]];
@@ -5831,13 +5833,21 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       ArcItem* t = w.shownItem;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [w showItem:t];  // other timed checks may have opened tabs meanwhile
+        // Arc 1.177 (shots/arc/3/tab-hover-card-*): a small card 12 pt right of and 6 pt under the pointer, with the
+        // row's title and "Double-click to rename"; no page picture.
         NSArray* lines = [w showHoverCardForItem:t];
         BOOL shown = w.hoverCardShown;
-        BOOL host = [lines containsObject:@"example.com"];
-        BOOL url = [lines.lastObject hasPrefix:@"https://www.example.com/hover"];
-        BOOL state = [lines[2] hasPrefix:@"Showing now"];
+        BOOL title = lines.count == 2 && [lines[0] isEqual:(t.displayTitle.length ? t.displayTitle : t.url)];
+        BOOL hint = lines.count == 2 && [lines[1] isEqual:@"Double-click to rename"] &&
+                    [w.hoverCardStyle hasPrefix:@"tip=1 picture=0 lines=2 hint=1 "];
+        NSPoint off = w.hoverCardOffsetForTest;
+        BOOL placed = fabs(off.x - 12) < 0.5 && fabs(off.y - 6) < 0.5;
         [w hideHoverCard];
-        std::printf("SELFTEST-HOVER shown=%d host=%d url=%d state=%d hidden=%d\n", shown, host, url, state, !w.hoverCardShown);
+        std::printf("SELFTEST-HOVER shown=%d title=%d hint=%d noPicture=%d placed=%d hidden=%d\n", shown, title, hint,
+                    !w.hoverCardHasThumbnail, placed, !w.hoverCardShown);
+        if (!title || !hint || !placed)
+          std::printf("SELFTEST-HOVER-DEBUG lines=%s style=%s off=%.1f,%.1f\n",
+                      [lines componentsJoinedByString:@"|"].UTF8String ?: "-", w.hoverCardStyle.UTF8String, off.x, off.y);
       });
     });
     // Media: a tab playing audio gets a speaker in the sidebar and drives the media bar from another tab.
@@ -6205,7 +6215,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               BOOL onAgain = ExtensionLoadPaths(dir, [NSSet setWithArray:SettingObject(kDisabledExtensionsKey) ?: @[]]).count == 1;
               BOOL removed = [w removeExtensionWithID:goodID] && ![fm fileExistsAtPath:root] &&
                              [[w extensionPickerMenuForURL:nil] itemWithTitle:@"No extensions yet"] != nil;
-              BOOL button = [w extensionPickerButtonShown] == ChromePagesEnabled();
+              // Arc 1.177: no puzzle in the pill once no extension is installed (it came back with Chrome pages on).
+              BOOL button = ![w extensionPickerButtonShown] && w.installedExtensionCountForTest == 0;
               NSMenuItem *fileInstall = nil, *fileManage = nil;
               for (NSMenuItem* top in NSApp.mainMenu.itemArray)
                 for (NSMenuItem* mi in top.submenu.itemArray) {
@@ -6283,6 +6294,21 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       NSArray<ArcItem*>* three = [today subarrayWithRange:NSMakeRange(0, 3)];
       NSArray<ArcItem*>* two = [today subarrayWithRange:NSMakeRange(3, 2)];
       ArcItem* shownBefore = w.shownItem;
+      {  // Arc 1.177 (shots/arc/6/multi-selected-light.png): Shift-click a second row: the tab on screen keeps its own
+         // selected pill (white 75% light, 20% dark); the other selected row gets a 10% tint (black light, white dark).
+        ArcItem* other = today[0] == shownBefore ? today[1] : today[0];
+        BOOL setup = shownBefore && [w sidebarRowStyleForItem:shownBefore].length > 0;
+        [w selectSidebarItems:@[ shownBefore ?: other, other ]];
+        NSString* a = setup ? [w sidebarRowStyleForItem:shownBefore] : @"";
+        NSString* b = [w sidebarRowStyleForItem:other];
+        BOOL dark = w.sidebarIsDark;
+        BOOL shownKeeps = [a containsString:@" sel=1 "] && [a hasSuffix:dark ? @"alpha=0.20" : @"alpha=0.75"] &&
+                          [a containsString:@" multi=1 shown=1 "];
+        BOOL otherTint = [b containsString:@" sel=1 "] && [b hasSuffix:@"alpha=0.10"] && [b containsString:@" multi=1 shown=0 "] &&
+                         [b containsString:dark ? @" lum=0.98 " : @" lum=0.00 "];
+        std::printf("SELFTEST-MULTILOOK setup=%d shownKeepsPill=%d otherTinted=%d\n", setup, shownKeeps, otherTint);
+        if (!shownKeeps || !otherTint) std::printf("SELFTEST-MULTILOOK-DEBUG %s | %s\n", a.UTF8String, b.UTF8String);
+      }
       [w selectSidebarItems:three];
       BOOL selected = w.selectedSidebarItems.count == 3 && w.shownItem == shownBefore;
       NSString* links = [w linksForItems:three markdown:NO];
@@ -6325,6 +6351,32 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         BOOL look = [fs isEqual:@"glyph=1 chevron=0 bold=1 indent=16"];
         std::printf("SELFTEST-FOLDERLOOK arcStyle=%d\n", look);
         if (!look) std::printf("SELFTEST-FOLDERLOOK-DEBUG %s\n", fs.UTF8String);
+        // Arc 1.177 (shots/arc/3/folder-{open,closed}-*): open or closed, the glyph is in the Space's colour (Arc's blue
+        // without one): light, a deep outline over a pale wash; dark, a lighter outline over the colour itself.
+        ArcSpace* fsp = w.currentSpace;
+        NSString* fscheme = fsp.colorScheme;
+        BOOL tinted = YES, washed = YES;
+        NSMutableString* inks = [NSMutableString string];
+        for (NSString* mode in @[ @"light", @"dark" ]) {
+          [w setColorScheme:mode forSpace:fsp];
+          for (int k = 0; k < 2; ++k) {
+            [w toggleFolder:folder];
+            NSString* ink = [w folderGlyphInkForTest:folder];
+            [inks appendFormat:@" %@-%@:%@", mode, [w folderExpanded:folder] ? @"open" : @"closed", ink];
+            int sr = 0, sg = 0, sb = 0, fr = 0, fg = 0, fb = 0;
+            float sa = 0, fa = 0;
+            if (std::sscanf(ink.UTF8String, "stroke=%d,%d,%d,%f fill=%d,%d,%d,%f", &sr, &sg, &sb, &sa, &fr, &fg, &fb, &fa) != 8) {
+              tinted = washed = NO;
+              continue;
+            }
+            if (sa < 0.5 || sb - sr < 60 || fa < 0.9 || fb - fr < ([mode isEqual:@"dark"] ? 150 : 10)) tinted = NO;
+            BOOL lighterFill = fr + fg > sr + sg;  // light: the wash is lighter than the outline; dark: the reverse
+            if (lighterFill != [mode isEqual:@"light"]) washed = NO;
+          }
+        }
+        [w setColorScheme:fscheme forSpace:fsp];
+        std::printf("SELFTEST-FOLDERGLYPH tinted=%d washed=%d\n", tinted, washed);
+        if (!tinted || !washed) std::printf("SELFTEST-FOLDERGLYPH-DEBUG%s\n", inks.UTF8String);
         if (!wasOpen) [w toggleFolder:folder];
       }
       std::printf("SELFTEST-MULTI selected=%d links=%d markdown=%d folder=%d archived=%d\n", selected, linksOK, md,
@@ -7596,10 +7648,12 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         NSArray* rows = w.siteSettingsRows;
         BOOL rowsOK = [rows containsObject:@"camera=block"] && [rows containsObject:@"microphone=ask"] &&
                       [rows containsObject:@"secure=1"];
-        {  // Visual parity V49: Arc's site control center (round actions, sectioned rows, clean-up footer)
+        {  // Arc 1.177's site control center (shots/arc/3/pill-site-control-center-*): 236 pt wide, four square actions,
+           // Extensions and Settings, the Settings rows (5 permissions, Developer Mode, Automatic PiP), a Secure chip.
           NSString* sc = w.siteControlsStyle;
-          BOOL look = [sc hasPrefix:@"actions=5 "] && ([sc containsString:@" sections=2 "] || [sc containsString:@" sections=3 "]) &&
-                      [[sc componentsSeparatedByString:@"rows="][1] intValue] >= 7 && ![sc containsString:@" footer=0"];
+          BOOL look = [sc hasPrefix:@"actions=4 "] && [sc containsString:@" sections=2 "] &&
+                      [[sc componentsSeparatedByString:@"rows="][1] intValue] >= 7 && [sc containsString:@" footer=1 "] &&
+                      [sc hasSuffix:@" width=236"];
           std::printf("SELFTEST-SITECONTROLS arcStyle=%d\n", look);
           if (!look) std::printf("SELFTEST-SITECONTROLS-DEBUG %s\n", sc.UTF8String);
           // Omar, Nov 11 (V72): it hangs from the pill's site button, lists this profile's extensions with a pin
@@ -8650,7 +8704,12 @@ int main(int argc, char* argv[]) {
     // NotArcBrowserApp: Chromium's own pages name NotArc where Arc's name Arc (app/app_strings.mm).
     if (!CefInitialize(main_args, settings, NotArcBrowserApp(), nullptr)) return CefGetExitCode();
     SettingsRegisterDefaults();
-    if (selfTest) SettingsUseMemoryOnly();
+    if (selfTest) {
+      SettingsUseMemoryOnly();
+      // Test windows start without Arc's empty-Favorites box, so every layout check sees the same sidebar a returning
+      // user does; SELFTEST-FAVHINT turns it back on to check it.
+      SettingSetBool(kSettingFavoritesHintDismissed, YES);
+    }
     PasswordStoreConfigure(selfTest);  // tests: throwaway in-memory key, never the Keychain
     ApplyContentBlockerSettings();
 

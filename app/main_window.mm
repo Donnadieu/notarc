@@ -746,9 +746,63 @@ static const NSTimeInterval kSpaceSpringDelay = 0.5;
 
 // Arc: Space icons in the switcher can be dragged sideways to reorder the Spaces; the others slide to make room and
 // the icon lands in the open slot. A press without a drag is a click (switch to that Space).
+// Arc 1.177 (shots/arc/3/space-dots-hover*): hovering a Space's dot or icon shows a 32 pt rounded square behind it,
+// black 10% in light, white 8% in dark, with the "Space 1 ⌃1" tip.
 @interface SpaceDotButton : NSButton
+@property(nonatomic) BOOL hovered;
+- (NSDictionary*)hoverSquareForTest;
 @end
-@implementation SpaceDotButton
+@implementation SpaceDotButton {
+  CALayer* _square;
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent*)e { self.hovered = YES; }
+- (void)mouseExited:(NSEvent*)e { self.hovered = NO; }
+- (void)setHovered:(BOOL)hovered {
+  _hovered = hovered;
+  [self updateSquare];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateSquare];
+}
+- (void)layout {
+  [super layout];
+  [self updateSquare];
+}
+- (void)updateSquare {
+  self.wantsLayer = YES;
+  self.layer.masksToBounds = NO;
+  if (!_square) {
+    _square = [CALayer layer];
+    _square.name = @"hoverSquare";
+    _square.cornerRadius = 6;
+    [self.layer insertSublayer:_square atIndex:0];
+  }
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  NSRect b = self.layer.bounds;
+  _square.frame = NSMakeRect(NSMidX(b) - 16, NSMidY(b) - 16, 32, 32);
+  _square.backgroundColor = (dark ? [NSColor colorWithWhite:1 alpha:0.08] : [NSColor colorWithWhite:0 alpha:0.10]).CGColor;
+  _square.hidden = !_hovered;
+  [CATransaction commit];
+}
+- (NSDictionary*)hoverSquareForTest {
+  [self updateSquare];
+  return @{ @"shown" : @(!_square.hidden), @"size" : @(NSWidth(_square.frame)), @"radius" : @(_square.cornerRadius),
+            @"alpha" : @(CGColorGetAlpha(_square.backgroundColor)), @"white" : @(CGColorGetNumberOfComponents(_square.backgroundColor) >= 2 ?
+                                                                                    CGColorGetComponents(_square.backgroundColor)[0] : -1) };
+}
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)mouseDown:(NSEvent*)e {
   SpaceDotsView* bar = [self.superview isKindOfClass:SpaceDotsView.class] ? (SpaceDotsView*)self.superview : nil;
@@ -1055,6 +1109,69 @@ static NSImage* FolderGlyph(BOOL open) {
   return img;
 }
 
+// Arc 1.177 (shots/arc/3/folder-{open,closed}-*): the folder glyph is drawn in the Space's colour, open or closed: in
+// light a deep outline over a pale wash of that colour, in dark the colour itself with a lighter outline.
+static NSImage* FolderGlyphTinted(BOOL open, NSColor* stroke, NSColor* fill) {
+  static NSMutableDictionary<NSString*, NSImage*>* cache;
+  if (!cache) cache = [NSMutableDictionary dictionary];
+  NSColor* s = [stroke colorUsingColorSpace:NSColorSpace.sRGBColorSpace], *f = [fill colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSString* key = [NSString stringWithFormat:@"%d %.3f %.3f %.3f %.3f %.3f %.3f", open, s.redComponent, s.greenComponent,
+                                             s.blueComponent, f.redComponent, f.greenComponent, f.blueComponent];
+  if (cache[key]) return cache[key];
+  NSImage* img = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect) {
+    NSBezierPath* back = [NSBezierPath bezierPath];
+    back.lineWidth = 1.4;
+    back.lineJoinStyle = NSLineJoinStyleRound;
+    [back moveToPoint:NSMakePoint(1.7, 3)];
+    [back lineToPoint:NSMakePoint(1.7, 12.6)];
+    [back lineToPoint:NSMakePoint(5.8, 12.6)];
+    [back lineToPoint:NSMakePoint(7.3, 11)];
+    [back lineToPoint:NSMakePoint(13.6, 11)];
+    [back lineToPoint:NSMakePoint(13.6, open ? 8.4 : 3)];
+    if (!open) [back closePath];
+    NSBezierPath* front = [NSBezierPath bezierPath];
+    front.lineWidth = 1.4;
+    front.lineJoinStyle = NSLineJoinStyleRound;
+    if (open) {
+      [front moveToPoint:NSMakePoint(1.7, 3)];
+      [front lineToPoint:NSMakePoint(4.2, 8.4)];
+      [front lineToPoint:NSMakePoint(15.2, 8.4)];
+      [front lineToPoint:NSMakePoint(12.6, 3)];
+      [front closePath];
+    } else {
+      [front moveToPoint:NSMakePoint(1.7, 9.2)];
+      [front lineToPoint:NSMakePoint(13.6, 9.2)];
+    }
+    [f setFill];
+    if (!open) [back fill];
+    else {
+      NSBezierPath* backFill = [back copy];
+      [backFill lineToPoint:NSMakePoint(1.7, 3)];
+      [backFill closePath];
+      [backFill fill];
+      [front fill];
+    }
+    [s setStroke];
+    [back stroke];
+    [front stroke];
+    return YES;
+  }];
+  img.accessibilityDescription = open ? @"folder-open" : @"folder-closed";
+  cache[key] = img;
+  return img;
+}
+static BOOL IsFolderGlyph(NSImage* img, BOOL open) {
+  return img == FolderGlyph(open) || [img.accessibilityDescription isEqual:open ? @"folder-open" : @"folder-closed"];
+}
+// The Space's colour, made vivid (Arc draws folders in the saturated base of the theme); Arc's own blue without one.
+static NSColor* FolderAccent(NSColor* space) {
+  if (!space) return [NSColor colorWithSRGBRed:31 / 255.0 green:42 / 255.0 blue:1 alpha:1];
+  CGFloat h, sat, b, a;
+  [[space colorUsingColorSpace:NSColorSpace.sRGBColorSpace] getHue:&h saturation:&sat brightness:&b alpha:&a];
+  if (sat < 0.12) return [NSColor colorWithWhite:0.45 alpha:1];  // a grey theme: grey folders
+  return [NSColor colorWithHue:h saturation:MAX(sat, 0.85) brightness:1 alpha:1];
+}
+
 static BOOL IsDark(NSView* v) {
   return [v.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
          NSAppearanceNameDarkAqua;
@@ -1351,6 +1468,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
 - (NSRect)pillRect;  // the row's rounded pill (the Today header's: its bottom 41 pt, "+ New Tab")
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL multi;
+@property(nonatomic) BOOL shownRow;  // the tab on screen: Arc keeps its white pill inside a multi-selection
 @property(nonatomic) BOOL pressed;
 @property(nonatomic) BOOL separatorAbove;  // Arc's hairline between Pinned and Today
 @property(nonatomic) BOOL newTabRow;       // Today header: hairline, then a "+ New Tab" pill at the bottom
@@ -1398,13 +1516,16 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
 }
 - (NSColor*)fill {
   BOOL dark = IsDark(self);
-  if (!self.pressed && !(self.selected && self.multi) && !self.targetForDropOperation && !self.dropTarget &&
+  // Arc 1.177 (shots/arc/6/multi-selected-light.png): in a Shift-click selection the tab on screen keeps its white
+  // pill; the other selected rows get a 10% dark tint.
+  BOOL extra = self.selected && self.multi && !self.shownRow;
+  if (!self.pressed && !extra && !self.targetForDropOperation && !self.dropTarget &&
       (self.selected || self.hovered))
     return SidebarRowFill(dark, self.selected, self.hovered);
   if (self.pressed)  // Arc: TabCellBackgroundPressed
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.065]
                 : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.065];
-  if (self.selected && self.multi)
+  if (extra)
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.10] : [NSColor colorWithWhite:0 alpha:0.10];
   if (self.selected) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.20] : [NSColor colorWithWhite:1 alpha:0.85];
   if (self.targetForDropOperation || self.dropTarget)  // V21: a folder under a dragged tab lights up
@@ -1416,7 +1537,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   NSColor* c = [self fill];
   if (!c) return;
   NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:[self pillRect] xRadius:kRowRadius yRadius:kRowRadius];
-  if (self.selected && !self.multi && !IsDark(self)) {
+  if (self.selected && !(self.multi && !self.shownRow) && !IsDark(self)) {
     [NSGraphicsContext saveGraphicsState];
     NSShadow* sh = [NSShadow new];
     sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.20];
@@ -1477,8 +1598,9 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
 - (BOOL)isEmphasized { return NO; }
 - (NSString*)styleDescription {  // tests
   NSColor* c = [[self fill] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  return [NSString stringWithFormat:@"h=%.0f r=%.0f sel=%d hover=%d pressed=%d sep=%d alpha=%.2f", [self pillRect].size.height, kRowRadius,
-                                    self.selected, self.hovered, self.pressed, self.separatorAbove, c ? c.alphaComponent : 0];
+  return [NSString stringWithFormat:@"h=%.0f r=%.0f sel=%d hover=%d pressed=%d sep=%d multi=%d shown=%d lum=%.2f alpha=%.2f",
+                                    [self pillRect].size.height, kRowRadius, self.selected, self.hovered, self.pressed,
+                                    self.separatorAbove, self.multi, self.shownRow, c ? c.redComponent : -1, c ? c.alphaComponent : 0];
 }
 @end
 
@@ -2067,6 +2189,58 @@ static NSColor* SpaceTitleGlyphColor(void) {
 }
 @end
 
+// Arc 1.177's sidebar hover card (shots/arc/3/tab-hover-card-*): measured fills #E9EAFF (light) and #090C4F (dark),
+// title #090C4F / #DAD9FE, the hint #989AC0 / #5F6296; 9 pt above and below the two lines, 10 pt at the sides.
+static const NSTimeInterval kHoverCardDelay = 0.8;  // Arc: the card is up within a second of resting on a row
+@interface HoverTipView : NSView
+@property(nonatomic, copy) NSString* title;
+@property(nonatomic, copy) NSString* subtitle;
+- (NSSize)fittingSizeForTip;
+- (NSColor*)fillForAppearance:(NSAppearance*)a;
+@end
+@implementation HoverTipView
++ (NSFont*)titleFont { return [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold]; }
++ (NSFont*)hintFont { return [NSFont systemFontOfSize:11]; }
+- (BOOL)darkFor:(NSAppearance*)a {
+  return [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
+}
+- (NSColor*)fillForAppearance:(NSAppearance*)a {
+  return [self darkFor:a] ? [NSColor colorWithSRGBRed:9 / 255.0 green:12 / 255.0 blue:79 / 255.0 alpha:1]
+                          : [NSColor colorWithSRGBRed:233 / 255.0 green:234 / 255.0 blue:1 alpha:1];
+}
+- (NSDictionary*)attrs:(BOOL)title dark:(BOOL)dark {
+  NSColor* c = title ? (dark ? [NSColor colorWithSRGBRed:0xda / 255.0 green:0xd9 / 255.0 blue:0xfe / 255.0 alpha:1]
+                             : [NSColor colorWithSRGBRed:9 / 255.0 green:12 / 255.0 blue:79 / 255.0 alpha:1])
+                     : (dark ? [NSColor colorWithSRGBRed:95 / 255.0 green:98 / 255.0 blue:150 / 255.0 alpha:1]
+                             : [NSColor colorWithSRGBRed:152 / 255.0 green:154 / 255.0 blue:192 / 255.0 alpha:1]);
+  return @{ NSFontAttributeName : title ? HoverTipView.titleFont : HoverTipView.hintFont, NSForegroundColorAttributeName : c };
+}
+- (NSSize)fittingSizeForTip {
+  NSSize t = [self.title ?: @"" sizeWithAttributes:[self attrs:YES dark:NO]];
+  NSSize h = [self.subtitle ?: @"" sizeWithAttributes:[self attrs:NO dark:NO]];
+  return NSMakeSize(ceil(MIN(420, MAX(t.width, h.width) + 20)), 42);
+}
+- (void)drawRect:(NSRect)dirty {
+  BOOL dark = [self darkFor:self.effectiveAppearance];
+  NSRect b = self.bounds;
+  NSBezierPath* card = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.5, 0.5) xRadius:8 yRadius:8];
+  [[self fillForAppearance:self.effectiveAppearance] setFill];
+  [card fill];
+  [[NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.12 : 0.10] setStroke];
+  card.lineWidth = 1;
+  [card stroke];
+  NSMutableParagraphStyle* ps = [NSMutableParagraphStyle new];
+  ps.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSMutableDictionary* ta = [[self attrs:YES dark:dark] mutableCopy];
+  ta[NSParagraphStyleAttributeName] = ps;
+  NSMutableDictionary* ha = [[self attrs:NO dark:dark] mutableCopy];
+  ha[NSParagraphStyleAttributeName] = ps;
+  [self.title ?: @"" drawInRect:NSMakeRect(10, NSHeight(b) - 7 - 16, NSWidth(b) - 20, 16) withAttributes:ta];
+  [self.subtitle ?: @"" drawInRect:NSMakeRect(10, 6, NSWidth(b) - 20, 15) withAttributes:ha];
+}
+@end
+
+
 @interface PeekWindowButtons : NSView
 @property(nonatomic) BOOL pointerInside;
 @end
@@ -2152,6 +2326,7 @@ static NSColor* SpaceTitleGlyphColor(void) {
 - (BOOL)pageDragDropped:(id<NSDraggingInfo>)info;
 - (void)favoriteClicked:(ArcItem*)item;
 - (void)favoriteHovered:(ArcItem*)item rect:(NSRect)rect;
+- (void)dismissFavoritesHint;
 - (NSMenu*)sidebarMenuForItem:(ArcItem*)item;
 - (BOOL)acceptFavoriteDrop:(id<NSDraggingInfo>)info index:(NSUInteger)index;
 - (BOOL)canDropFavorite:(id<NSDraggingInfo>)info;
@@ -2220,6 +2395,9 @@ static NSString* const kFavSpotKey = @"\u00b7spot";
 @property(nonatomic) NSInteger dropIndex;        // the drop spot's slot among the other tiles (-1: none)
 @property(nonatomic) BOOL testDrag;              // hidden self-tests: drag start recorded, no real drag loop
 @property(nonatomic) NSUInteger drawCount;       // tests: drawRect calls (an idle grid draws nothing)
+@property(nonatomic) BOOL showsEmptyHint;        // no Favorites yet: Arc's "Drag to add Favorites" box
+- (BOOL)hintShown;
+- (NSRect)hintCloseRect;
 + (NSUInteger)rowsForCount:(NSUInteger)n;
 - (BOOL)glowAnimating;
 - (CGFloat)heightForWidth:(CGFloat)w;
@@ -2277,7 +2455,65 @@ static NSString* const kFavSpotKey = @"\u00b7spot";
   NSUInteger n = self.slots.count;
   return n == 0 && _ownDrag ? 1 : n;
 }
+// Arc 1.177 (shots/arc/3/favorites-empty-*): with no Favorites the grid's place holds a dashed rounded box, 212 x 95:
+// a blue star badge, "Drag to add Favorites" in bold, "Favorites keep your most used sites and apps close" in two dim
+// centred lines, and an x at the top right that closes it for good. A tab dragged onto it becomes the first Favorite.
+constexpr CGFloat kFavHintHeight = 95;
+- (BOOL)hintShown { return self.showsEmptyHint && self.baseItems.count == 0 && !_ownDrag; }
+- (NSRect)hintCloseRect { return NSMakeRect(NSWidth(self.bounds) - 24, 7, 18, 18); }
+- (void)drawHint:(BOOL)dark {
+  NSRect box = NSInsetRect(NSMakeRect(0, 0, NSWidth(self.bounds), kFavHintHeight), 0.5, 0.5);
+  NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:box xRadius:10 yRadius:10];
+  [[NSColor colorWithWhite:1 alpha:dark ? 0.02 : (_dropIndex >= 0 ? 0.16 : 0.08)] setFill];
+  [p fill];
+  NSColor* dash = dark ? [NSColor colorWithSRGBRed:77 / 255.0 green:82 / 255.0 blue:109 / 255.0 alpha:1]
+                       : [NSColor colorWithSRGBRed:141 / 255.0 green:163 / 255.0 blue:254 / 255.0 alpha:1];
+  [dash setStroke];
+  CGFloat pattern[2] = {4, 3};
+  [p setLineDash:pattern count:2 phase:0];
+  p.lineWidth = 1;
+  [p stroke];
+  CGFloat mid = NSWidth(self.bounds) / 2;
+  NSColor* badge = dark ? [NSColor colorWithSRGBRed:237 / 255.0 green:237 / 255.0 blue:1 alpha:1]
+                        : [NSColor colorWithSRGBRed:31 / 255.0 green:42 / 255.0 blue:1 alpha:1];
+  [badge setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(mid - 8, 13, 16, 16)] fill];
+  NSImage* star = [NSImage imageWithSystemSymbolName:@"star.fill" accessibilityDescription:nil];
+  star = [star imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold]];
+  NSImage* tinted = [NSImage imageWithSize:star.size flipped:NO drawingHandler:^BOOL(NSRect r) {
+    [star drawInRect:r];
+    [(dark ? [NSColor colorWithSRGBRed:9 / 255.0 green:12 / 255.0 blue:79 / 255.0 alpha:1] : NSColor.whiteColor) set];
+    NSRectFillUsingOperation(r, NSCompositingOperationSourceAtop);
+    return YES;
+  }];
+  [tinted drawInRect:NSMakeRect(mid - star.size.width / 2, 21 - star.size.height / 2, star.size.width, star.size.height)
+            fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  NSMutableParagraphStyle* c = [NSMutableParagraphStyle new];
+  c.alignment = NSTextAlignmentCenter;
+  NSColor* ink = dark ? [NSColor colorWithSRGBRed:222 / 255.0 green:223 / 255.0 blue:1 alpha:1]
+                      : [NSColor colorWithSRGBRed:9 / 255.0 green:12 / 255.0 blue:79 / 255.0 alpha:1];
+  NSColor* dim = dark ? [NSColor colorWithSRGBRed:158 / 255.0 green:161 / 255.0 blue:193 / 255.0 alpha:1]
+                      : [NSColor colorWithSRGBRed:66 / 255.0 green:75 / 255.0 blue:130 / 255.0 alpha:1];
+  [@"Drag to add Favorites" drawInRect:NSMakeRect(4, 34, NSWidth(self.bounds) - 8, 18)
+                        withAttributes:@{ NSFontAttributeName : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+                                          NSForegroundColorAttributeName : ink, NSParagraphStyleAttributeName : c }];
+  NSDictionary* small = @{ NSFontAttributeName : [NSFont systemFontOfSize:12], NSForegroundColorAttributeName : dim,
+                           NSParagraphStyleAttributeName : c };
+  [@"Favorites keep your most" drawInRect:NSMakeRect(4, 54, NSWidth(self.bounds) - 8, 16) withAttributes:small];
+  [@"used sites and apps close" drawInRect:NSMakeRect(4, 69, NSWidth(self.bounds) - 8, 16) withAttributes:small];
+  NSRect x = NSInsetRect([self hintCloseRect], 5, 5);
+  NSBezierPath* cross = [NSBezierPath bezierPath];
+  [cross moveToPoint:x.origin];
+  [cross lineToPoint:NSMakePoint(NSMaxX(x), NSMaxY(x))];
+  [cross moveToPoint:NSMakePoint(NSMaxX(x), NSMinY(x))];
+  [cross lineToPoint:NSMakePoint(NSMinX(x), NSMaxY(x))];
+  cross.lineWidth = 1.5;
+  cross.lineCapStyle = NSLineCapStyleRound;
+  [dim setStroke];
+  [cross stroke];
+}
 - (CGFloat)heightForWidth:(CGFloat)w {
+  if ([self hintShown]) return kFavHintHeight;
   NSUInteger rows = [FavoritesGridView rowsForCount:self.layoutCount];
   return rows ? rows * kFavTileHeight + (rows - 1) * kFavRowGap : 0;
 }
@@ -2496,6 +2732,10 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
   BOOL dark = IsDark(self);
   ArcItem* shown = [self.owner shownItem];
   [self noteShown:shown];
+  if ([self hintShown]) {
+    [self drawHint:dark];
+    return;
+  }
   for (id slot in self.slots) {
     NSRect r = [self shownRectForKey:[self keyFor:slot]];
     if (slot == NSNull.null) {
@@ -2565,6 +2805,12 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
   NSInteger pressed = _pressIndex;
   _pressIndex = -1;
   if (_dragItem || _ownDrag) return;  // the end of a drag never opens the site
+  if ([self hintShown]) {
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    if (NSPointInRect(p, NSInsetRect([self hintCloseRect], -4, -4)) && NSPointInRect(_pressPoint, NSInsetRect([self hintCloseRect], -4, -4)))
+      [self.owner dismissFavoritesHint];
+    return;
+  }
   NSInteger i = [self indexAt:[self convertPoint:e.locationInWindow fromView:nil]];
   if (i >= 0 && i == pressed) [self.owner favoriteClicked:self.items[(NSUInteger)i]];
 }
@@ -2982,8 +3228,8 @@ static char kSpaceIconFillerKey;
   BOOL _focusMode;
   CAGradientLayer* _themeGradient;
   CALayer* _themeGrain;  // film grain over the theme (#26)
-  NSPopover* _hoverCard;
-  BOOL _hoverCardHasThumbnail;
+  NSPanel* _hoverCard;      // Arc's sidebar hover card (a small tooltip card next to the pointer)
+  NSPoint _hoverCardPointer;  // where the pointer was when it was placed (screen)
   NSTimer* _thumbTimer;           // tab thumbnails (#65): copy of the shown tab, due 1 s after it settles
   NSUInteger _showGeneration;     // bumped on every tab switch; a copy started before a switch is dropped
   NSDate* _thumbPendingSince;     // a copy is in flight
@@ -3781,6 +4027,11 @@ static char kSpaceIconFillerKey;
   for (ArcItem* f in _space.favorites.children)
     if (f.url.length && !f.isFolder) [items addObject:f];
   _favGrid.items = items;
+  BOOL hint = !SettingBool(kSettingFavoritesHintDismissed) && !_incognito;
+  if (_favGrid.showsEmptyHint != hint) {
+    _favGrid.showsEmptyHint = hint;
+    _favGrid.needsDisplay = YES;
+  }
   [self layoutSidebar];
 }
 
@@ -4939,6 +5190,7 @@ static NSString* OriginKey(NSString* origin);
   rv.hovered = NO;
   rv.pressed = NO;
   rv.multi = ov.selectedRowIndexes.count > 1;
+  rv.shownRow = item && item == [self shownItem];
   rv.separatorAbove = item == _space.unpinned;  // Arc: always a hairline above "+ New Tab"
   rv.newTabRow = item == _space.unpinned;
   return rv;
@@ -5155,8 +5407,8 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   NSInteger row = [_outline rowForItem:folder];
   NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
   // Arc shows the folder's state with its own icon (open / closed folder) instead of a chevron.
-  if (cell.imageView.image == FolderGlyph(YES)) return @"down";
-  if (cell.imageView.image == FolderGlyph(NO)) return @"right";
+  if (IsFolderGlyph(cell.imageView.image, YES)) return @"down";
+  if (IsFolderGlyph(cell.imageView.image, NO)) return @"right";
   return @"";
 }
 - (BOOL)stockDisclosureShown { return !NSIsEmptyRect([_outline frameOfOutlineCellAtRow:0]); }  // tests
@@ -5438,17 +5690,12 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     cell.imageView.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.85] : NSColor.secondaryLabelColor;
     if (a.isFolder && !a.liveKind) {
       BOOL open = [ov isItemExpanded:a];
-      image = FolderGlyph(open);
-      // Arc tints an open folder with the Space's colour (deeper); a closed one matches the text.
-      NSColor* sc = _space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil;
-      if (open && sc) {
-        CGFloat hh, ss, bb, aa;
-        [[sc colorUsingColorSpace:NSColorSpace.sRGBColorSpace] getHue:&hh saturation:&ss brightness:&bb alpha:&aa];
-        cell.imageView.contentTintColor = dark ? [NSColor colorWithHue:hh saturation:MIN(1, ss * 0.6) brightness:MIN(1, bb + 0.45) alpha:1]
-                                               : [NSColor colorWithHue:hh saturation:MIN(1, ss * 1.4 + 0.25) brightness:MAX(0.45, bb * 0.8) alpha:1];
-      } else {
-        cell.imageView.contentTintColor = indigo ? ArcDefaultTabText() : NSColor.labelColor;
-      }
+      NSColor* accent = FolderAccent(_space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil);
+      NSColor* white = NSColor.whiteColor;
+      image = dark ? FolderGlyphTinted(open, [accent blendedColorWithFraction:0.45 ofColor:white], accent)
+                   : FolderGlyphTinted(open, [accent blendedColorWithFraction:0.2 ofColor:white],
+                                       [accent blendedColorWithFraction:0.9 ofColor:white]);
+      cell.imageView.contentTintColor = nil;
     }
   }
   if (a.iconEmoji.length && !a.isSection && !newTab) image = EmojiImage(a.iconEmoji, 16);  // Change Icon…
@@ -5970,6 +6217,25 @@ NSString* FavoritePreviewKind(NSString* url) {
                                         [host isEqualToString:@"www.icloud.com"]) && [path containsString:@"calendar"]))
     return @"calendar";
   return nil;
+}
+- (void)dismissFavoritesHint {  // Arc: the x closes the empty-Favorites box in every window, for good
+  SettingSetBool(kSettingFavoritesHintDismissed, YES);
+  for (MainWindowController* w in gWindows) [w updateFavoritesGrid];
+}
+- (BOOL)favoritesHintShownForTest { return [_favGrid hintShown] && !_favGrid.hidden && NSHeight(_favGrid.frame) == kFavHintHeight; }
+- (NSRect)favoritesHintFrameForTest {  // in the sidebar, y = points from its top
+  NSRect r = [_favGrid convertRect:_favGrid.bounds toView:_sidebar];
+  if (!_sidebar.isFlipped) r.origin.y = NSHeight(_sidebar.bounds) - NSMaxY(r);
+  return r;
+}
+- (void)clickFavoritesHintCloseForTest {
+  NSRect r = [_favGrid hintCloseRect];
+  NSPoint p = [_favGrid convertPoint:NSMakePoint(NSMidX(r), NSMidY(r)) toView:nil];
+  for (NSEventType t : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp}) {
+    NSEvent* e = [NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:0 windowNumber:self.window.windowNumber
+                                     context:nil eventNumber:0 clickCount:1 pressure:1];
+    if (t == NSEventTypeLeftMouseDown) [_favGrid mouseDown:e]; else [_favGrid mouseUp:e];
+  }
 }
 - (void)favoriteHovered:(ArcItem*)item rect:(NSRect)rect {
   if (item == _favPreviewItem) return;
@@ -6942,143 +7208,133 @@ static NSArray<NSArray*>* SiteSettingRows() {
   }
   _siteSettingsOrigin = OriginKey(url);
   BOOL secure = [u.scheme isEqualToString:@"https"];
-  // Arc's site control center: the domain and a row of round actions on top, the connection, then sections
-  // (Boosts, Site Settings) with an icon, a title and a subtitle per row, and the clean-up actions at the bottom.
-  const CGFloat W = 300;
+  // Arc 1.177's site control center (shots/arc/3/pill-site-control-center-*): no title; four square bordered buttons
+  // (Share, Copy Link, Screenshot, Capture), "Extensions" with the profile's extensions and a + tile, "Settings" rows
+  // (a round icon, a bold name and its state), a hairline, then a "Secure" chip and a round ... button with the rest.
+  const CGFloat W = 236, inner = W - 24;
+  BOOL darkPop = [self.window.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+                 NSAppearanceNameDarkAqua;
   NSMutableArray* views = [NSMutableArray array];
-  NSTextField* host = [NSTextField labelWithString:[u.host hasPrefix:@"www."] ? [u.host substringFromIndex:4] : u.host];
-  host.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  host.lineBreakMode = NSLineBreakByTruncatingMiddle;
-  [host.widthAnchor constraintLessThanOrEqualToConstant:W - 32].active = YES;
-  [views addObject:host];
   NSMutableArray* actions = [NSMutableArray array];
-  for (NSArray* a in @[ @[ @"link", @"copyCurrentURL:", @"Copy URL" ], @[ @"square.and.arrow.up", @"siteShare:", @"Share" ],
-                        @[ @"camera.viewfinder", @"captureArea:", @"Capture a portion of this page" ],
-                        @[ @"rectangle.dashed.and.paperclip", @"captureFullPage:", @"Capture the full page" ],
-                        @[ @"paintbrush.pointed", @"editBoost:", @"New Boost" ] ]) {
+  for (NSArray* a in @[ @[ @"square.and.arrow.up", @"siteShare:", @"Share" ], @[ @"link", @"copyCurrentURL:", @"Copy Link" ],
+                        @[ @"camera", @"captureArea:", @"Capture a portion of this page" ],
+                        @[ @"text.viewfinder", @"captureFullPage:", @"Capture the full page" ] ]) {
     NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:a[0] accessibilityDescription:a[2]]
                                      target:self action:NSSelectorFromString(a[1])];
     b.bordered = NO;
     b.toolTip = a[2];
     b.identifier = @"siteAction";
-    b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+    b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightRegular];
+    b.contentTintColor = NSColor.labelColor;
     b.wantsLayer = YES;
-    b.layer.cornerRadius = 17;
-    b.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.07].CGColor;
-    [b.widthAnchor constraintEqualToConstant:50].active = YES;
+    b.layer.cornerRadius = 8;
+    b.layer.borderWidth = 1;
+    b.layer.borderColor = [NSColor colorWithWhite:darkPop ? 1 : 0 alpha:darkPop ? 0.10 : 0.12].CGColor;
+    b.layer.backgroundColor = darkPop ? [NSColor colorWithWhite:0.145 alpha:1].CGColor : [NSColor colorWithWhite:0.996 alpha:1].CGColor;
+    [b.widthAnchor constraintEqualToConstant:49].active = YES;
     [b.heightAnchor constraintEqualToConstant:34].active = YES;
     [actions addObject:b];
   }
   NSStackView* actionRow = [NSStackView stackViewWithViews:actions];
-  actionRow.spacing = 6;
+  actionRow.spacing = 5;
   [views addObject:actionRow];
-  auto row = ^NSView*(NSString* symbol, NSString* title, NSString* subtitle, NSView* accessory, NSColor* tint) {
+  NSColor* blue = darkPop ? [NSColor colorWithSRGBRed:237 / 255.0 green:237 / 255.0 blue:1 alpha:1]
+                          : [NSColor colorWithSRGBRed:31 / 255.0 green:42 / 255.0 blue:1 alpha:1];
+  auto row = ^NSView*(NSString* symbol, NSString* title, NSString* subtitle, NSView* accessory, BOOL on) {
     NSImageView* icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]];
-    icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightSemibold];
-    icon.contentTintColor = tint ?: NSColor.secondaryLabelColor;
-    NSView* tile = [NSView new];
+    icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold];
+    icon.contentTintColor = on ? (darkPop ? [NSColor colorWithSRGBRed:9 / 255.0 green:12 / 255.0 blue:79 / 255.0 alpha:1] : NSColor.whiteColor)
+                               : NSColor.whiteColor;
+    NSView* tile = [NSView new];  // Arc: a 32 pt disc, solid blue when the setting is on, pale when it's off
     tile.wantsLayer = YES;
-    tile.layer.cornerRadius = 7;
-    tile.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.07].CGColor;
+    tile.layer.cornerRadius = 16;
+    tile.layer.backgroundColor = (on ? blue : [blue colorWithAlphaComponent:darkPop ? 0.25 : 0.30]).CGColor;
+    tile.identifier = on ? @"siteIconOn" : @"siteIconOff";
     icon.translatesAutoresizingMaskIntoConstraints = NO;
     [tile addSubview:icon];
     [NSLayoutConstraint activateConstraints:@[
-      [tile.widthAnchor constraintEqualToConstant:28], [tile.heightAnchor constraintEqualToConstant:28],
+      [tile.widthAnchor constraintEqualToConstant:32], [tile.heightAnchor constraintEqualToConstant:32],
       [icon.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor], [icon.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor]
     ]];
     NSTextField* t = [NSTextField labelWithString:title];
-    t.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    t.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    t.lineBreakMode = NSLineBreakByTruncatingTail;
+    [t setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSTextField* st = [NSTextField labelWithString:subtitle ?: @""];
-    st.font = [NSFont systemFontOfSize:11];
+    st.font = [NSFont systemFontOfSize:12];
     st.textColor = NSColor.secondaryLabelColor;
     st.identifier = @"siteSubtitle";
     NSStackView* text = [NSStackView stackViewWithViews:subtitle ? @[ t, st ] : @[ t ]];
     text.orientation = NSUserInterfaceLayoutOrientationVertical;
     text.alignment = NSLayoutAttributeLeading;
     text.spacing = 0;
+    [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSMutableArray* parts = [NSMutableArray arrayWithObjects:tile, text, nil];
     NSView* spacer = [NSView new];
     [spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [parts addObject:spacer];
     if (accessory) [parts addObject:accessory];
     NSStackView* r = [NSStackView stackViewWithViews:parts];
-    r.spacing = 10;
+    r.spacing = 8;
     r.identifier = @"siteRow";
-    [r.widthAnchor constraintEqualToConstant:W - 32].active = YES;
+    [r.widthAnchor constraintEqualToConstant:inner].active = YES;
     return r;
   };
-  auto header = ^NSTextField*(NSString* s) {
+  auto header = ^NSTextField*(NSString* s) {  // Arc: 13 pt semibold, the label colour
     NSTextField* h = [NSTextField labelWithString:s];
-    h.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
-    h.textColor = NSColor.tertiaryLabelColor;
+    h.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    h.textColor = NSColor.labelColor;
     h.identifier = @"siteSection";
     return h;
   };
-  [views addObject:row(secure ? @"lock.fill" : @"exclamationmark.triangle.fill",
-                       secure ? @"Connection is secure" : @"Connection is not secure", nil, nil,
-                       secure ? nil : NSColor.systemOrangeColor)];
-  // Boosts for this site
-  [views addObject:header(@"Boosts")];
-  Boost* boost = [self boostForURL:url];
-  if (boost) {
-    NSSwitch* sw = [NSSwitch new];
-    sw.controlSize = NSControlSizeSmall;
-    sw.state = boost.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-    sw.target = self;
-    sw.action = @selector(toggleBoost:);
-    [views addObject:row(@"paintbrush.pointed.fill", @"Boost", boost.enabled ? @"On" : @"Off", sw, nil)];
-  } else {
-    NSButton* add = [NSButton buttonWithTitle:@"New Boost" target:self action:@selector(editBoost:)];
-    add.controlSize = NSControlSizeSmall;
-    add.bezelStyle = NSBezelStyleInline;
-    [views addObject:row(@"paintbrush.pointed", @"No Boost on this site", nil, add, nil)];
-  }
-  // Extensions (Arc's site control center lists them with a pin button each, and Add Extension; V72, Omar Nov 11).
+  NSColor* chipFill = [NSColor colorWithWhite:darkPop ? 1 : 0 alpha:darkPop ? 0.08 : 0.06];
+  // Extensions: this profile's extensions (each with a pin), then Arc's + tile (Add Extension).
+  [views addObject:header(@"Extensions")];
   NSArray<NotArcExtension*>* exts = [self installedExtensions];
-  if (exts.count) {
-    NSButton* addExt = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add Extension"]
-                                          target:self action:@selector(siteSettingsAddExtension:)];
-    addExt.bordered = NO;
-    addExt.toolTip = @"Add Extension";
-    addExt.identifier = @"siteAddExtension";
-    addExt.contentTintColor = NSColor.tertiaryLabelColor;
-    addExt.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightBold];
-    NSView* hspacer = [NSView new];
-    [hspacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView* extHeader = [NSStackView stackViewWithViews:@[ header(@"Extensions"), hspacer, addExt ]];
-    [extHeader.widthAnchor constraintEqualToConstant:W - 32].active = YES;
-    [views addObject:extHeader];
-    for (NotArcExtension* x in exts) {
-      BOOL pinned = [self extensionIsPinned:x.extensionID];
-      NSButton* pin = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:pinned ? @"pin.fill" : @"pin"
-                                                          accessibilityDescription:pinned ? @"Unpin" : @"Pin"]
-                                         target:self action:@selector(siteSettingsTogglePin:)];
-      pin.bordered = NO;
-      pin.identifier = @"sitePin";
-      pin.toolTip = pinned ? @"Unpin from the address bar" : @"Pin to the address bar";
-      pin.contentTintColor = pinned ? NSColor.labelColor : NSColor.tertiaryLabelColor;
-      pin.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
-      objc_setAssociatedObject(pin, &kSiteExtensionKey, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      NSView* r = row(@"puzzlepiece.extension.fill", x.name ?: x.extensionID, x.enabled ? nil : @"Off", pin, nil);
-      r.identifier = @"siteExtension";
-      NSImage* own = x.iconPath ? [[NSImage alloc] initWithContentsOfFile:x.iconPath] : nil;
-      NSView* tile = ((NSStackView*)r).views.firstObject;
-      NSImageView* iv = (NSImageView*)tile.subviews.firstObject;
-      if (own && [iv isKindOfClass:NSImageView.class]) {
-        own.size = NSMakeSize(16, 16);
-        iv.image = own;
-        iv.contentTintColor = nil;
-      }
-      if (x.popupPage.length && x.enabled) {  // clicking the row opens the extension, like its toolbar button
-        NSClickGestureRecognizer* g = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(siteSettingsOpenExtension:)];
-        [r addGestureRecognizer:g];
-        objc_setAssociatedObject(g, &kSiteExtensionKey, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      }
-      [views addObject:r];
+  for (NotArcExtension* x in exts) {
+    BOOL pinned = [self extensionIsPinned:x.extensionID];
+    NSButton* pin = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:pinned ? @"pin.fill" : @"pin"
+                                                        accessibilityDescription:pinned ? @"Unpin" : @"Pin"]
+                                       target:self action:@selector(siteSettingsTogglePin:)];
+    pin.bordered = NO;
+    pin.identifier = @"sitePin";
+    pin.toolTip = pinned ? @"Unpin from the address bar" : @"Pin to the address bar";
+    pin.contentTintColor = pinned ? NSColor.labelColor : NSColor.tertiaryLabelColor;
+    pin.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
+    objc_setAssociatedObject(pin, &kSiteExtensionKey, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSView* r = row(@"puzzlepiece.extension.fill", x.name ?: x.extensionID, x.enabled ? nil : @"Off", pin, x.enabled);
+    r.identifier = @"siteExtension";
+    NSImage* own = x.iconPath ? [[NSImage alloc] initWithContentsOfFile:x.iconPath] : nil;
+    NSView* tile = ((NSStackView*)r).views.firstObject;
+    NSImageView* iv = (NSImageView*)tile.subviews.firstObject;
+    if (own && [iv isKindOfClass:NSImageView.class]) {
+      own.size = NSMakeSize(18, 18);
+      iv.image = own;
+      iv.contentTintColor = nil;
+      tile.layer.backgroundColor = chipFill.CGColor;
     }
+    if (x.popupPage.length && x.enabled) {  // clicking the row opens the extension, like its toolbar button
+      NSClickGestureRecognizer* g = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(siteSettingsOpenExtension:)];
+      [r addGestureRecognizer:g];
+      objc_setAssociatedObject(g, &kSiteExtensionKey, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [views addObject:r];
   }
-  // Site settings: one row per permission (Ask / Allow / Block), then the site's switches.
-  [views addObject:header(@"Site Settings")];
+  NSButton* addExt = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"Add Extension"]
+                                        target:self action:@selector(siteSettingsAddExtension:)];
+  addExt.bordered = NO;
+  addExt.toolTip = @"Add Extension";
+  addExt.identifier = @"siteAddExtension";
+  addExt.contentTintColor = NSColor.labelColor;
+  addExt.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+  addExt.wantsLayer = YES;
+  addExt.layer.cornerRadius = 8;
+  addExt.layer.backgroundColor = chipFill.CGColor;
+  [addExt.widthAnchor constraintEqualToConstant:48].active = YES;
+  [addExt.heightAnchor constraintEqualToConstant:32].active = YES;
+  [views addObject:addExt];
+  // Settings: this site's permissions (Ask / Allow / Block), Boost, ad blocking, Developer Mode, Picture-in-Picture.
+  [views addObject:header(@"Settings")];
   NSDictionary* saved = [self sitePermissionsForOrigin:_siteSettingsOrigin];
   NSDictionary* symbols = @{ @"camera" : @"video.fill", @"microphone" : @"mic.fill", @"location" : @"location.fill",
                              @"notifications" : @"bell.fill", @"clipboard" : @"doc.on.clipboard.fill" };
@@ -7094,7 +7350,16 @@ static NSArray<NSArray*>* SiteSettingRows() {
     pop.bordered = NO;
     pop.font = [NSFont systemFontOfSize:12];
     NSString* sub = !v ? @"Ask" : (v.boolValue ? @"Allowed" : @"Blocked");
-    [views addObject:row(symbols[r[0]] ?: @"gearshape", r[1], sub, pop, nil)];
+    [views addObject:row(symbols[r[0]] ?: @"gearshape.fill", r[1], sub, pop, v.boolValue)];
+  }
+  Boost* boost = [self boostForURL:url];
+  if (boost) {
+    NSSwitch* sw = [NSSwitch new];
+    sw.controlSize = NSControlSizeSmall;
+    sw.state = boost.enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    sw.target = self;
+    sw.action = @selector(toggleBoost:);
+    [views addObject:row(@"paintbrush.pointed.fill", @"Boost", boost.enabled ? @"On" : @"Off", sw, boost.enabled)];
   }
   if (SettingBool(kSettingBlockAds)) {
     NSSwitch* ads = [NSSwitch new];
@@ -7103,7 +7368,7 @@ static NSArray<NSArray*>* SiteSettingRows() {
     ads.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     ads.target = self;
     ads.action = @selector(siteAdBlockToggled:);
-    [views addObject:row(@"shield.lefthalf.filled", @"Block Ads & Trackers", on ? @"On for this site" : @"Off for this site", ads, nil)];
+    [views addObject:row(@"shield.lefthalf.filled", @"Block Ads & Trackers", on ? @"On" : @"Off", ads, on)];
   }
   if ([u.scheme isEqualToString:@"http"] || [u.scheme isEqualToString:@"https"]) {
     NSSwitch* dev = [NSSwitch new];
@@ -7113,44 +7378,61 @@ static NSArray<NSArray*>* SiteSettingRows() {
     dev.target = self;
     dev.action = @selector(siteDeveloperModeToggled:);
     dev.toolTip = @"Full address with port in the sidebar, never archived, Developer Tools in the address pill";
-    [views addObject:row(@"hammer.fill", @"Developer Mode", on ? @"On" : @"Off", dev, nil)];
+    [views addObject:row(@"hammer.fill", @"Developer Mode", on ? @"On" : @"Off", dev, on)];
   }
-  NSBox* line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, W - 32, 1)];
+  {  // Arc: "Automatic Picture-In-Picture" (NotArc's setting covers every site)
+    NSSwitch* pip = [NSSwitch new];
+    pip.controlSize = NSControlSizeSmall;
+    BOOL on = SettingBool(kSettingAutoPiP);
+    pip.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    pip.target = self;
+    pip.action = @selector(siteAutoPiPToggled:);
+    [views addObject:row(@"gearshape.fill", @"Automatic Picture-In-Picture", on ? @"Allowed" : @"Blocked", pip, on)];
+  }
+  NSBox* line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, inner, 1)];
   line.boxType = NSBoxSeparator;
-  [line.widthAnchor constraintEqualToConstant:W - 32].active = YES;
+  [line.widthAnchor constraintEqualToConstant:inner].active = YES;
   [views addObject:line];
-  // Footer (Arc's footer view): the common clean-ups as text buttons, then a ... menu with Arc's footer menu items
-  // (clear cache, clear cookies, manage / add extensions, all site settings, manage / new Boost) plus NotArc's own.
-  NSMutableArray* footer = [NSMutableArray array];
-  for (NSArray* f in @[ @[ @"Clear Cookies", @"siteSettingsClearCookies:" ], @[ @"Clear Cache", @"siteSettingsClearCache:" ] ]) {
-    NSButton* b = [NSButton buttonWithTitle:f[0] target:self action:NSSelectorFromString(f[1])];
-    b.bordered = NO;
-    b.font = [NSFont systemFontOfSize:12];
-    b.contentTintColor = NSColor.secondaryLabelColor;
-    b.identifier = @"siteFooter";
-    [footer addObject:b];
-  }
+  // Footer: the connection as a chip ("Secure" with a lock), and a round ... button with Arc's footer menu (clear cache,
+  // clear cookies, manage / add extensions, all site settings, manage / new Boost) plus NotArc's own.
+  NSButton* chip = [NSButton buttonWithTitle:secure ? @"Secure" : @"Not Secure" target:nil action:nil];
+  chip.image = [NSImage imageWithSystemSymbolName:secure ? @"lock.fill" : @"exclamationmark.triangle.fill" accessibilityDescription:nil];
+  chip.imagePosition = NSImageLeading;
+  chip.imageHugsTitle = YES;
+  chip.bordered = NO;
+  chip.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+  chip.contentTintColor = secure ? NSColor.labelColor : NSColor.systemOrangeColor;
+  chip.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightSemibold];
+  chip.identifier = @"siteFooter";
+  chip.toolTip = secure ? @"Connection is secure" : @"Connection is not secure";
+  chip.wantsLayer = YES;
+  chip.layer.cornerRadius = 8;
+  chip.layer.backgroundColor = chipFill.CGColor;
+  [chip.widthAnchor constraintEqualToConstant:secure ? 82 : 104].active = YES;
+  [chip.heightAnchor constraintEqualToConstant:32].active = YES;
   NSView* fspacer = [NSView new];
   [fspacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-  [footer addObject:fspacer];
-  NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis.circle" accessibilityDescription:@"More"]
+  NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
                                       target:self action:@selector(siteSettingsFooterMenu:)];
   more.bordered = NO;
-  more.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightRegular];
+  more.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightBold];
   more.toolTip = @"More";
   more.identifier = @"siteFooterMenu";
-  more.contentTintColor = NSColor.secondaryLabelColor;
+  more.contentTintColor = NSColor.labelColor;
+  more.wantsLayer = YES;
+  more.layer.cornerRadius = 16;
+  more.layer.backgroundColor = [NSColor colorWithWhite:darkPop ? 1 : 0 alpha:darkPop ? 0.14 : 0.10].CGColor;
+  [more.widthAnchor constraintEqualToConstant:32].active = YES;
+  [more.heightAnchor constraintEqualToConstant:32].active = YES;
   more.menu = [self siteControlsFooterMenu];
-  [footer addObject:more];
-  NSStackView* foot = [NSStackView stackViewWithViews:footer];
-  foot.spacing = 14;
-  [foot.widthAnchor constraintEqualToConstant:W - 32].active = YES;
+  NSStackView* foot = [NSStackView stackViewWithViews:@[ chip, fspacer, more ]];
+  [foot.widthAnchor constraintEqualToConstant:inner].active = YES;
   [views addObject:foot];
   NSStackView* stack = [NSStackView stackViewWithViews:views];
   stack.orientation = NSUserInterfaceLayoutOrientationVertical;
   stack.alignment = NSLayoutAttributeLeading;
   stack.spacing = 10;
-  stack.edgeInsets = NSEdgeInsetsMake(16, 16, 12, 16);
+  stack.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
   [stack setCustomSpacing:14 afterView:actionRow];
   NSViewController* vc = [NSViewController new];
   vc.view = stack;
@@ -7318,6 +7600,13 @@ static NSString* AdBlockSiteKey(NSString* host) {
   if (auto b = [self currentBrowser]) b->Reload();  // Arc reloaded so the change shows
 }
 
+- (void)siteAutoPiPToggled:(NSButton*)sender {
+  SettingSetBool(kSettingAutoPiP, sender.state == NSControlStateValueOn);
+  for (NSView* v in sender.superview.subviews)  // the row's state follows the switch
+    if ([v isKindOfClass:NSStackView.class])
+      for (NSView* x in v.subviews)
+        if ([x.identifier isEqual:@"siteSubtitle"]) ((NSTextField*)x).stringValue = sender.state == NSControlStateValueOn ? @"Allowed" : @"Blocked";
+}
 - (void)siteDeveloperModeToggled:(NSButton*)sender {
   SetDeveloperMode(sender.state == NSControlStateValueOn, [NSURL URLWithString:_siteSettingsOrigin].host);
 }
@@ -7368,8 +7657,10 @@ static NSString* AdBlockSiteKey(NSString* host) {
   walk2 = w2;
   if (root) walk2(root);
   walk2 = nil;
-  return [NSString stringWithFormat:@"actions=%d rows=%d sections=%d footer=%d anchor=%@ extensions=%d pins=%d addExtension=%d footerMenu=%@",
-                                    actions, rows, sections, footer, _sitePopoverAnchor ?: @"-", extRows, pins, addExt, footerMenu];
+  return [NSString stringWithFormat:@"actions=%d rows=%d sections=%d footer=%d anchor=%@ extensions=%d pins=%d addExtension=%d footerMenu=%@ "
+                                    @"width=%.0f",
+                                    actions, rows, sections, footer, _sitePopoverAnchor ?: @"-", extRows, pins, addExt, footerMenu,
+                                    NSWidth(root.frame)];
 }
 
 - (void)siteSettingsClearCookies:(id)sender {
@@ -7557,15 +7848,8 @@ static NSString* AdBlockSiteKey(NSString* host) {
 
 #pragma mark Hover cards
 
-static NSString* RelativeAgo(NSDate* d) {
-  if (!d) return nil;
-  NSRelativeDateTimeFormatter* f = [NSRelativeDateTimeFormatter new];
-  f.unitsStyle = NSRelativeDateTimeFormatterUnitsStyleFull;
-  return [f localizedStringForDate:d relativeToDate:[NSDate date]];
-}
-
 - (void)mouseMoved:(NSEvent*)event {
-  [self refreshThumbnailOfShownIfOlderThan:2];  // hover cards may be next: keep the shown tab's picture fresh
+  [self refreshThumbnailOfShownIfOlderThan:2];  // the Ctrl+Tab switcher may be next: keep the shown tab's picture fresh
   NSPoint p = [_outline convertPoint:event.locationInWindow fromView:nil];
   NSInteger row = [_outline rowAtPoint:p];
   [self setSidebarHoverRow:row];
@@ -7584,10 +7868,10 @@ static NSString* RelativeAgo(NSDate* d) {
   _hoverItem = item;
   [_hoverTimer invalidate];
   _hoverTimer = nil;
-  if (_hoverCard.shown) [self hideHoverCard];
+  if (_hoverCard.isVisible) [self hideHoverCard];
   if (!item) return;
   __weak MainWindowController* weakSelf = self;
-  _hoverTimer = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:NO block:^(NSTimer* t) {
+  _hoverTimer = [NSTimer scheduledTimerWithTimeInterval:kHoverCardDelay repeats:NO block:^(NSTimer* t) {
     MainWindowController* me = weakSelf;
     if (me && me->_hoverItem == item) [me showHoverCardForItem:item];
   }];
@@ -7601,124 +7885,76 @@ static NSString* RelativeAgo(NSDate* d) {
   [self hideHoverCard];
 }
 
-- (BOOL)hoverCardShown { return _hoverCard.shown; }
-- (BOOL)hoverCardHasThumbnail { return _hoverCard != nil && _hoverCardHasThumbnail; }
-- (NSString*)hoverCardStyle {  // tests (V34): banner edge to edge, a link row
-  NSView* root = _hoverCard.contentViewController.view;
-  __block NSView* banner = nil;
-  __block NSView* link = nil;
-  __block void (^walk)(NSView*);
-  void (^w)(NSView*) = ^(NSView* v) {
-    if ([v.identifier isEqual:@"hoverBanner"]) banner = v;
-    if ([v.identifier isEqual:@"hoverLink"]) link = v;
-    for (NSView* s in v.subviews) walk(s);
-  };
-  walk = w;
-  if (root) walk(root);
-  walk = nil;
-  [root layoutSubtreeIfNeeded];
-  BOOL edge = banner && fabs(banner.frame.size.width - root.bounds.size.width) <= 1 &&
-              fabs(NSMaxY(banner.frame) - root.bounds.size.height) <= 1;
-  return [NSString stringWithFormat:@"banner=%d edge=%d link=%d", banner != nil, edge, link != nil];
+- (BOOL)hoverCardShown { return _hoverCard.isVisible; }
+- (BOOL)hoverCardHasThumbnail { return NO; }  // Arc 1.177: a sidebar row's hover card is text only (no page picture)
+- (NSString*)hoverCardStyle {  // tests: Arc's small tooltip card (two lines, no picture), its fill, where it sits
+  HoverTipView* v = (HoverTipView*)_hoverCard.contentView;
+  if (![v isKindOfClass:HoverTipView.class]) return @"-";
+  return [NSString stringWithFormat:@"tip=1 picture=0 lines=%lu hint=%d size=%.0fx%.0f",
+                                    (unsigned long)(v.subtitle.length ? 2 : 1), [v.subtitle isEqual:@"Double-click to rename"],
+                                    NSWidth(_hoverCard.frame), NSHeight(_hoverCard.frame)];
+}
+- (NSColor*)hoverCardFillForTest { return [(HoverTipView*)_hoverCard.contentView fillForAppearance:_hoverCard.effectiveAppearance]; }
+- (NSPoint)hoverCardOffsetForTest {  // the card's top-left from the pointer it was placed for, in screen points (y down)
+  return NSMakePoint(NSMinX(_hoverCard.frame) - _hoverCardPointer.x, _hoverCardPointer.y - NSMaxY(_hoverCard.frame));
 }
 
 - (void)hideHoverCard {
-  [_hoverCard close];
-  _hoverCard = nil;
+  if (_hoverCard.parentWindow) [_hoverCard.parentWindow removeChildWindow:_hoverCard];
+  [_hoverCard orderOut:nil];
 }
 
+// Arc 1.177 (shots/arc/3/tab-hover-card-*, probe-hover-*): resting on a sidebar row shows a small rounded card 12 pt right
+// of and 6 pt under the pointer: the row's whole title in bold, then "Double-click to rename" in a dimmer line. Light: an
+// indigo-tinted white card with indigo text; dark: a deep indigo card with lavender text. No page picture, no arrow.
 - (NSArray<NSString*>*)showHoverCardForItem:(ArcItem*)item {
   [self hideHoverCard];
   NSInteger row = [_outline rowForItem:item];
   if (row < 0 || !item.url.length) return nil;
   NSString* url = [self itemCurrentURL:item];
-  NSURL* u = [NSURL URLWithString:url];
-  NSString* host = u.host ?: url;
-  if ([host hasPrefix:@"www."]) host = [host substringFromIndex:4];
-  NSMutableArray<NSString*>* lines = [NSMutableArray arrayWithObjects:item.displayTitle ?: host, host, nil];
-  NSString* state = item.browserId ? @"Open" : @"Asleep";
-  if (item == _shown) state = @"Showing now";
-  NSString* ago = RelativeAgo(item.lastActiveAt);
-  [lines addObject:ago ? [NSString stringWithFormat:@"%@ · last used %@", state, ago] : state];
-  if (item.pinnedURL.length && ![item.pinnedURL isEqualToString:url])
-    [lines addObject:[@"Pinned at " stringByAppendingString:item.pinnedURL]];
-  [lines addObject:url];
-
-  // Arc's hover card: the page's picture edge to edge on top, then the title and a link row (site icon + domain).
-  const CGFloat W = 300;
-  NSStackView* stack = [NSStackView new];
-  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-  stack.alignment = NSLayoutAttributeLeading;
-  stack.spacing = 4;
-  stack.edgeInsets = NSEdgeInsetsMake(0, 0, 12, 0);
-  // The page as it looked when last on screen (#65); never for the tab you're looking at.
-  _hoverCardHasThumbnail = NO;
-  if (item.thumbnail && item != _shown) {
-    NSImageView* iv = [NSImageView imageViewWithImage:item.thumbnail];
-    iv.imageScaling = NSImageScaleAxesIndependently;
-    iv.identifier = @"hoverBanner";
-    NSSize s = item.thumbnail.size;
-    CGFloat h = round(MIN(W * 0.56, s.width > 0 ? W * s.height / s.width : 160));
-    [iv.widthAnchor constraintEqualToConstant:W].active = YES;
-    [iv.heightAnchor constraintEqualToConstant:h].active = YES;
-    [stack addArrangedSubview:iv];
-    [stack setCustomSpacing:10 afterView:iv];
-    _hoverCardHasThumbnail = YES;
-  } else {
-    stack.edgeInsets = NSEdgeInsetsMake(12, 0, 12, 0);
+  NSString* title = item.displayTitle.length ? item.displayTitle : url;
+  NSArray<NSString*>* lines = @[ title ?: @"", @"Double-click to rename" ];
+  if (!_hoverCard) {
+    _hoverCard = [[UnconstrainedPanel alloc] initWithContentRect:NSMakeRect(0, 0, 10, 10)
+                                                      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:YES];
+    _hoverCard.opaque = NO;
+    _hoverCard.backgroundColor = NSColor.clearColor;
+    _hoverCard.hasShadow = YES;
+    _hoverCard.ignoresMouseEvents = YES;
+    _hoverCard.hidesOnDeactivate = NO;
+    _hoverCard.releasedWhenClosed = NO;
+    _hoverCard.contentView = [HoverTipView new];
   }
-  auto padded = ^NSView*(NSView* v) {  // text rows sit 14 pt in from the card's edges
-    NSView* box = [NSView new];
-    v.translatesAutoresizingMaskIntoConstraints = NO;
-    [box addSubview:v];
-    [NSLayoutConstraint activateConstraints:@[
-      [v.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
-      [v.trailingAnchor constraintLessThanOrEqualToAnchor:box.trailingAnchor constant:-14],
-      [v.topAnchor constraintEqualToAnchor:box.topAnchor], [v.bottomAnchor constraintEqualToAnchor:box.bottomAnchor],
-      [box.widthAnchor constraintEqualToConstant:W]
-    ]];
-    return box;
-  };
-  NSTextField* title = [NSTextField wrappingLabelWithString:lines[0]];
-  title.preferredMaxLayoutWidth = W - 28;
-  title.maximumNumberOfLines = 2;
-  title.lineBreakMode = NSLineBreakByTruncatingTail;
-  title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-  title.textColor = NSColor.labelColor;
-  [stack addArrangedSubview:padded(title)];
-  NSImageView* fav = [NSImageView imageViewWithImage:[self iconImageForItem:item] ?: [NSImage imageWithSystemSymbolName:@"globe" accessibilityDescription:nil]];
-  fav.imageScaling = NSImageScaleProportionallyUpOrDown;
-  [fav.widthAnchor constraintEqualToConstant:14].active = YES;
-  [fav.heightAnchor constraintEqualToConstant:14].active = YES;
-  NSTextField* link = [NSTextField labelWithString:host];
-  link.font = [NSFont systemFontOfSize:12];
-  link.textColor = NSColor.secondaryLabelColor;
-  link.lineBreakMode = NSLineBreakByTruncatingTail;
-  NSStackView* linkRow = [NSStackView stackViewWithViews:@[ fav, link ]];
-  linkRow.spacing = 6;
-  linkRow.identifier = @"hoverLink";
-  [stack addArrangedSubview:padded(linkRow)];
-  NSTextField* when = [NSTextField labelWithString:lines[2]];
-  when.font = [NSFont systemFontOfSize:11];
-  when.textColor = NSColor.tertiaryLabelColor;
-  [stack addArrangedSubview:padded(when)];
-  NSViewController* vc = [NSViewController new];
-  vc.view = stack;
-  stack.frame = NSMakeRect(0, 0, W, stack.fittingSize.height);
-  _hoverCard = [NSPopover new];
+  HoverTipView* tip = (HoverTipView*)_hoverCard.contentView;
+  tip.title = lines[0];
+  tip.subtitle = lines[1];
   _hoverCard.appearance = self.window.effectiveAppearance;
-  _hoverCard.contentViewController = vc;
-  _hoverCard.behavior = NSPopoverBehaviorApplicationDefined;
-  _hoverCard.animates = NO;
-  [_hoverCard showRelativeToRect:[_outline rectOfRow:row] ofView:_outline preferredEdge:NSRectEdgeMaxX];
+  _hoverCard.alphaValue = self.window.alphaValue < 0.05 ? self.window.alphaValue : 1;  // hidden test windows stay hidden
+  NSSize size = [tip fittingSizeForTip];
+  // The pointer, if it's over this row; else (tests, keyboard) the row's middle.
+  NSRect rowScreen = [self.window convertRectToScreen:[_outline convertRect:[_outline rectOfRow:row] toView:nil]];
+  NSPoint at = NSEvent.mouseLocation;
+  if (!NSPointInRect(at, rowScreen)) at = NSMakePoint(NSMinX(rowScreen) + 74, NSMidY(rowScreen));
+  _hoverCardPointer = at;
+  [_hoverCard setFrame:NSMakeRect(at.x + 12, at.y - 6 - size.height, size.width, size.height) display:NO];
+  [tip setNeedsDisplay:YES];
+  [self.window addChildWindow:_hoverCard ordered:NSWindowAbove];
+  [_hoverCard orderFront:nil];
   return lines;
 }
 
 - (void)outlineViewSelectionDidChange:(NSNotification*)notification {
   BOOL multi = _outline.selectedRowIndexes.count > 1;
+  ArcItem* shownItem = [self shownItem];
   [_outline enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* rv, NSInteger r) {
-    if ([rv isKindOfClass:SidebarRowView.class] && ((SidebarRowView*)rv).multi != multi) {
-      ((SidebarRowView*)rv).multi = multi;
+    if (![rv isKindOfClass:SidebarRowView.class]) return;
+    SidebarRowView* sr = (SidebarRowView*)rv;
+    BOOL shown = shownItem && [self->_outline itemAtRow:r] == shownItem;
+    if (sr.multi != multi || sr.shownRow != shown) {
+      sr.multi = multi;
+      sr.shownRow = shown;
       rv.needsDisplay = YES;
     }
   }];
@@ -11333,6 +11569,35 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 }
 - (IBAction)setSpaceAppearance:(NSMenuItem*)sender { [self setColorScheme:sender.representedObject forSpace:_space]; }
 - (BOOL)sidebarIsDark { return IsDark(_sidebarScroll); }  // tests
+// Tests: the list scrolled to its end (Arc 1.177, shots/arc/3/sidebar-scroll-*): what moved and what stayed put.
+- (NSDictionary*)sidebarScrollToEndForTest {
+  NSRect pill = _addressPill.frame, title = _spaceHeader.frame, bar = _spaceBar.frame, list = _sidebarScroll.frame;
+  CGFloat docH = NSHeight(_outline.frame), clipH = NSHeight(_sidebarScroll.contentView.bounds);
+  [_sidebarScroll.contentView scrollToPoint:NSMakePoint(0, MAX(0, docH - clipH) * (_outline.isFlipped ? 1 : 0))];
+  [_sidebarScroll reflectScrolledClipView:_sidebarScroll.contentView];
+  [self layoutSidebar];
+  CGFloat y = NSMinY(_sidebarScroll.contentView.bounds);
+  NSDictionary* d = @{
+    @"overflows" : @(docH > clipH + 1),
+    @"scrolled" : @(fabs(y) > 1),
+    @"fixed" : @(NSEqualRects(pill, _addressPill.frame) && NSEqualRects(title, _spaceHeader.frame) &&
+                 NSEqualRects(bar, _spaceBar.frame) && NSEqualRects(list, _sidebarScroll.frame)),
+    @"fades" : @(_sidebarScroll.layer.mask != nil || _sidebarScroll.contentView.layer.mask != nil || _sidebar.layer.mask != nil),
+  };
+  [_sidebarScroll.contentView scrollToPoint:NSZeroPoint];
+  [_sidebarScroll reflectScrolledClipView:_sidebarScroll.contentView];
+  return d;
+}
+- (NSDictionary*)spaceDotHoverForTest:(NSUInteger)index hovered:(BOOL)hovered {  // tests: Arc's hover square on a dot
+  NSArray* dots = _spaceIcons.subviews;
+  if (index >= dots.count || ![dots[index] isKindOfClass:SpaceDotButton.class]) return @{};
+  SpaceDotButton* b = dots[index];
+  b.hovered = hovered;
+  NSMutableDictionary* d = [[b hoverSquareForTest] mutableCopy];
+  d[@"tip"] = b.toolTip ?: @"";
+  d[@"switcherShown"] = @(!_spaceIcons.hidden);
+  return d;
+}
 - (BOOL)sidebarScrollerIsOverlay {  // tests: no track, even after the system asks for the legacy (always shown) style
   _sidebarScroll.scrollerStyle = NSScrollerStyleLegacy;
   return _sidebarScroll.scrollerStyle == NSScrollerStyleOverlay && _sidebarScroll.autohidesScrollers &&
@@ -11480,6 +11745,7 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
     }
   return [NSString stringWithFormat:@"%lu/%lu", (unsigned long)shown, (unsigned long)all];
 }
+- (NSUInteger)installedExtensionCountForTest { return [self installedExtensions].count; }
 - (void)setPillHoveredForTest:(BOOL)hovered {
   _pillButtonsForced = hovered;
   [self updatePillButtons];
@@ -13173,8 +13439,28 @@ static NSString* HexOfCGColor(CGColorRef c) {
   BOOL bold = f && [f isEqual:[NSFont systemFontOfSize:f.pointSize weight:NSFontWeightSemibold]];
   NSInteger childRow = open && folder.children.count ? [_outline rowForItem:folder.children.firstObject] : -1;
   CGFloat indent = childRow >= 0 ? NSMinX([_outline frameOfCellAtColumn:0 row:childRow]) - NSMinX([_outline frameOfCellAtColumn:0 row:row]) : -1;
-  return [NSString stringWithFormat:@"glyph=%d chevron=%d bold=%d indent=%.0f", cell.imageView.image == FolderGlyph(open),
+  return [NSString stringWithFormat:@"glyph=%d chevron=%d bold=%d indent=%.0f", IsFolderGlyph(cell.imageView.image, open),
                                     ![cell viewWithTag:77].hidden, bold, indent];
+}
+- (NSString*)folderGlyphInkForTest:(ArcItem*)folder {  // tests: "stroke=r,g,b fill=r,g,b" of the folder row's glyph
+  NSInteger row = [_outline rowForItem:folder];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  NSImage* img = cell.imageView.image;
+  if (!img) return @"-";
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32 bitsPerSample:8
+                                                             samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                              colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  rep.size = NSMakeSize(16, 16);
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [img drawInRect:NSMakeRect(0, 0, 16, 16)];
+  [NSGraphicsContext restoreGraphicsState];
+  // stroke: the left edge (x 1.7 pt, mid height); fill: inside the body (x 8, y 5)
+  NSColor* st = [[rep colorAtX:3 y:16] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSColor* fi = [[rep colorAtX:16 y:22] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  return [NSString stringWithFormat:@"stroke=%.0f,%.0f,%.0f,%.2f fill=%.0f,%.0f,%.0f,%.2f", st.redComponent * 255, st.greenComponent * 255,
+                                    st.blueComponent * 255, st.alphaComponent, fi.redComponent * 255, fi.greenComponent * 255,
+                                    fi.blueComponent * 255, fi.alphaComponent];
 }
 - (NSString*)todayClearState {  // tests (V17): "hidden/shown" before and while the Today header is hovered
   NSInteger hr = [_outline rowForItem:_space.unpinned];
@@ -16284,7 +16570,9 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
 
 - (void)layoutPillButtons {
   if (!_addressPill) return;
-  _extensionsButton.hidden = !(ChromePagesEnabled() || _pillInstalledCount > 0);
+  // Arc 1.177 (shots/arc/3/pill-hover-*): with no extensions the hovered pill holds only Copy URL and Site Controls;
+  // adding one is in the site control center's Extensions section.
+  _extensionsButton.hidden = _pillInstalledCount == 0;
   NSMutableArray<NSButton*>* order = [NSMutableArray array];
   if (!_devToolsButton.hidden) [order addObject:_devToolsButton];
   [order addObjectsFromArray:_pinnedExtensionButtons ?: @[]];
@@ -16643,6 +16931,15 @@ static BOOL RemoveItem(ArcItem* parent, ArcItem* target) {
   return [NSString stringWithFormat:@"close=%d ellipsis=%d room=%d", b && !b.hidden, ellipsis, roomForClose];
 }
 - (void)reloadSidebarItemForTest:(ArcItem*)item { [_outline reloadItem:item]; }
+- (NSUInteger)tabRowBadgesForTest:(ArcItem*)item {  // tests: shown things on a tab row besides its icon, title and x
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  NSUInteger n = 0;
+  for (NSView* v in cell.subviews)
+    if (!v.hidden && v.alphaValue > 0.01 && v != cell.imageView && v != cell.textField && v.tag != 81) ++n;
+  return n;
+}
+
 - (BOOL)pressCloseButtonOfItem:(ArcItem*)item {  // tests
   NSInteger row = [_outline rowForItem:item];
   NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;

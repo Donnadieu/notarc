@@ -2584,6 +2584,39 @@ static void RunLittleOpenCheck(MainWindowController *w, void (^done)(void)) {
       });
 }
 
+// SELFTEST-TABUNREAD (arc-parity 3, "Tab row: renamed tab title, unread badge"). Arc 1.177
+// (shots/arc/3/tab-unread-title-*): a tab whose page title carries an unread
+// count ("(3) Inbox") shows that title as is, with no badge on its row (Arc's
+// count badges are for Favorites and pinned apps). title: the row reads
+// "(3) Inbox"; noBadge: nothing but the icon, title and x is shown on it.
+static void RunTabUnreadCheck(MainWindowController *w, void (^done)(void)) {
+  BrowserClient::SetTestResponse(
+      "https://unread.example/",
+      "<html><head><title>(3) Inbox</title></head><body>u</body></html>");
+  [w openInNewTab:@"https://unread.example/inbox"];
+  ArcItem *t = [w shownItem];
+  TabsWaitUntil(
+      ^{
+        return [t.liveTitle isEqualToString:@"(3) Inbox"];
+      },
+      120,
+      ^{
+        BOOL title = [[w sidebarRowFactsForItem:t][@"title"]
+            isEqualToString:@"(3) Inbox"];
+        NSUInteger badges = [w tabRowBadgesForTest:t];
+        std::printf("SELFTEST-TABUNREAD title=%d noBadge=%d\n", title,
+                    badges == 0);
+        if (!title || badges)
+          std::printf("SELFTEST-TABUNREAD-DEBUG title=%s badges=%lu\n",
+                      [[w sidebarRowFactsForItem:t][@"title"] UTF8String],
+                      (unsigned long)badges);
+        std::fflush(stdout);
+        [w closeCurrentTab];
+        BrowserClient::SetTestResponse("https://unread.example/", "");
+        done();
+      });
+}
+
 typedef void (*TabsCheck)(MainWindowController *, void (^)(void));
 static const struct {
   const char *name;
@@ -2592,6 +2625,7 @@ static const struct {
     {"pinnedaway", RunPinnedAwayCheck},
     {"rowtips", RunRowTipsCheck},
     {"tabrename", RunTabRenameCheck},
+    {"tabunread", RunTabUnreadCheck},
     {"foldersall", RunFoldersAllCheck},
     {"revealtab", RunRevealTabCheck},
     {"tabbasics", RunTabBasicsCheck},
@@ -2666,6 +2700,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"pinnedaway" : [NSValue valueWithPointer:(void *)RunPinnedAwayCheck],
     @"rowtips" : [NSValue valueWithPointer:(void *)RunRowTipsCheck],
     @"tabrename" : [NSValue valueWithPointer:(void *)RunTabRenameCheck],
+    @"tabunread" : [NSValue valueWithPointer:(void *)RunTabUnreadCheck],
     @"foldersall" : [NSValue valueWithPointer:(void *)RunFoldersAllCheck],
     @"revealtab" : [NSValue valueWithPointer:(void *)RunRevealTabCheck],
     @"tabbasics" : [NSValue valueWithPointer:(void *)RunTabBasicsCheck],

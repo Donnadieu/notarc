@@ -21,6 +21,7 @@ NSString* const kSettingAutoPiP = @"autoPictureInPicture";
 NSString* const kSettingCommandPicks = @"commandBarPicks";
 NSString* const kSettingSitePermissions = @"sitePermissions";
 NSString* const kSettingShowSpaceHeader = @"showSpaceHeader";
+NSString* const kSettingFavoritesHintDismissed = @"favoritesHintDismissed";
 
 void SettingsRegisterDefaults(void) {
   [NSUserDefaults.standardUserDefaults registerDefaults:@{
@@ -43,6 +44,7 @@ void SettingsRegisterDefaults(void) {
     kSettingSoundEffects : @YES,
     kSettingReorderHaptics : @YES,
     kSettingShowSpaceHeader : @YES,
+    kSettingFavoritesHintDismissed : @NO,
     kSettingSpaceAppearance : @"auto",
     kSettingDeveloperModeLocal : @YES,
     kSettingAppIcon : @"notarc",  // kAppIconBundle
