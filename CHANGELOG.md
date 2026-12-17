@@ -3,6 +3,21 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.21
+- Split View looks like Arc's: each pane is its own card with a clear gap and a small grip between them, and the
+  focused pane is outlined in the Space's colour. A split shows as one row in the sidebar, a tile per page with its
+  icon and title; point at a tile to close that page.
+- The Little window looks like Arc's: its size, a bar in the Space's colour with the site in a pill, Copy URL, and an
+  "Open in <Space>" button (Cmd-O) that moves the page into the main window.
+- Peek looks like Arc's: the page opens as a card over a frosted window, with round buttons beside it to close it,
+  open it as a tab or open it in Split View, and a short fade and scale in and out.
+- Right-click menus as in Arc for a Favorite (Copy Link, Rename, Edit Pinned Page, Add Split View, Move to, Close Tab,
+  Remove Favorite) and for a split row (Separate All Tabs, Add Tab, Convert to Vertical or Horizontal Split View, a
+  menu for each pane, Archive Item).
+- Self-tests: eight timing races fixed that a busy test machine could trip (EXTPOPUP, TABROW, CMDROWS, MAXPAGE,
+  SETTINGS, LOADINGBAR, MINIREOPENCLICK, PDF), and PERMBACKGROUND takes 1.5 s instead of 19.5 s. No check was
+  loosened.
+
 ## 0.30.20
 - Downloads look like Arc's. Library > Downloads lists files under a day heading, with each file's kind under its name
   (PDF, Image, Zip Archive), a ring with "14.7/40.0 MB · 25s" while it comes in, and a tile and a "…" menu button under
