@@ -3,6 +3,16 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.22
+- Settings look like Arc's: its eight tabs across the top, with NotArc's own options in their places, the shortcuts list
+  with Reset, and "Warn before quitting".
+- The find bar looks like Arc's: a small card at the top right of the page with the count as "1/3", up and down
+  arrows and a close button; with no match it says "NOT FOUND" in red.
+- File > Blank Window works like Arc's: a window of its own outside your Spaces, headed "This Window", with the Command
+  Bar open. Its tabs stay in it and go when it closes; it uses the profile of the Space you opened it from.
+- Motion matched to Arc: no more pop of the page when you switch tabs, new tab rows appear at once, closed ones slide
+  away in 0.2 s, and the sidebar hides and shows in 0.3 s with no bounce.
+
 ## 0.30.21
 - Split View looks like Arc's: each pane is its own card with a clear gap and a small grip between them, and the
   focused pane is outlined in the Space's colour. A split shows as one row in the sidebar, a tile per page with its
