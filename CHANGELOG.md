@@ -3,6 +3,19 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.20
+- Downloads look like Arc's. Library > Downloads lists files under a day heading, with each file's kind under its name
+  (PDF, Image, Zip Archive), a ring with "14.7/40.0 MB · 25s" while it comes in, and a tile and a "…" menu button under
+  the pointer. While a file downloads, the Library button wears a small ring that fills; when it's done, the file's
+  icon stands there for 30 seconds. Point at the Library button to see the latest downloads.
+- Sound in the sidebar, as in Arc: a playing tab's speaker sits right after its icon (click to mute), the mini player
+  is nearly opaque and dims back and forward when the page has no previous or next track. Favorites show unread
+  badges only for Gmail, Outlook, X and WhatsApp, as Arc does.
+- Sidebar details matched to Arc: the tab hover card, the Favorites hint, multi-select, folder icons in the Space's
+  colour, the Space dots and the site controls card size.
+- Self-tests: the hang check no longer competes with the page checks for the shown tab (fixes CI flakes in NOTIFY,
+  PDF, BOOST and AUTOFILL).
+
 ## 0.30.19
 - With Chrome-style pages, a click into the page no longer greys out the window's menu commands: View > Show/Hide
   Sidebar (Cmd-S), New Tab, Reload and the others keep working, as in Arc. Copy, Select All and the page's own commands
