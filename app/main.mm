@@ -5349,7 +5349,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                      UnreadCountFromTitle(@"Arc 1.169 release notes") == 0;
         ArcItem* fav = w.currentSpace.favorites.children.firstObject;
         BOOL toggle = YES;
-        if (fav.url.length) {
+        if (fav.url.length && !UnreadBadgeSiteForURL(fav.url)) {
+          // Arc 1.177 (shots/arc/3/fav-unread-menu-light.png): no "Show Unread Badge" on a site without a badge.
+          toggle = [[w sidebarMenuForItem:fav] itemWithTitle:@"Show Unread Badge"] == nil;
+        } else if (fav.url.length) {
           NSMenuItem* mi = [[w sidebarMenuForItem:fav] itemWithTitle:@"Show Unread Badge"];
           BOOL before = mi && mi.state == NSControlStateValueOn;
           [NSApp sendAction:mi.action to:mi.target from:mi];
@@ -5358,6 +5361,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           toggle = before && hidden && !fav.hideUnreadBadge;
         }
         std::printf("SELFTEST-UNREAD parse=%d toggle=%d\n", parse, toggle);
+        // Arc 1.177: only its own fetchers' sites (Gmail, Outlook, X, WhatsApp) get a badge on the tile; a page titled
+        // "(3) Inbox" elsewhere gets none (shots/arc/3/fav-unread-*), and nothing shows for playing sound (fav-media-*).
+        BOOL sites = UnreadBadgeSiteForURL(@"https://mail.google.com/mail/u/0/#inbox") &&
+                     UnreadBadgeSiteForURL(@"https://outlook.live.com/mail/0/") &&
+                     UnreadBadgeSiteForURL(@"https://outlook.office.com/mail/") && UnreadBadgeSiteForURL(@"https://x.com/home") &&
+                     UnreadBadgeSiteForURL(@"https://twitter.com/") && UnreadBadgeSiteForURL(@"https://web.whatsapp.com/");
+        BOOL others = !UnreadBadgeSiteForURL(@"http://127.0.0.1:8765/inbox.html") &&
+                      !UnreadBadgeSiteForURL(@"https://example.com/(3)") && !UnreadBadgeSiteForURL(@"https://notx.com/") &&
+                      !UnreadBadgeSiteForURL(@"https://mail.google.com.evil.test/") && !UnreadBadgeSiteForURL(nil);
+        std::printf("SELFTEST-FAVUNREAD sites=%d others=%d\n", sites, others);
         BOOL swipe = SwipeDirectionForScroll(12, 1, YES, YES) == -1 && SwipeDirectionForScroll(-12, 1, YES, YES) == 1 &&
                      SwipeDirectionForScroll(3, 10, YES, YES) == 0 && SwipeDirectionForScroll(12, 0, NO, YES) == 0 &&
                      SwipeDirectionForScroll(12, 0, YES, NO) == 0;
@@ -5897,6 +5910,15 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               BOOL clock = [MediaBarTitle(@"brain.fm (2:52)") isEqualToString:@"brain.fm"] &&
                            [MediaBarTitle(@"\u25B6 Song - Artist 1:02 / 3:40") isEqualToString:@"Song - Artist"] &&
                            [MediaBarTitle(@"Lisbon - Wikipedia") isEqualToString:@"Lisbon - Wikipedia"];
+              {  // Arc 1.177 (shots/arc/3/media-away-*): a nearly opaque card (light 253,253,255), back / forward
+                 // dimmed when the page has no previous / next track handler (this page handles only next).
+                NSString* look = w.mediaCardLookForTest;
+                BOOL dark = [look containsString:@"dark=1"];
+                BOOL fill = [look containsString:dark ? @"fill=0.00,0.75" : @"fill=1.00,0.97"];
+                BOOL dims = [look containsString:@"prevOn=0 nextOn=1"];
+                std::printf("SELFTEST-MINIPLAYERLOOK fill=%d dims=%d\n", fill, dims);
+                if (!fill || !dims) std::printf("SELFTEST-MINIPLAYERLOOK-DEBUG %s\n", look.UTF8String);
+              }
               [w mediaBarNext:nil];
               std::printf("SELFTEST-MINIPLAYER meta=%d buttons=%d noText=%d size=%d clock=%d\n", meta, buttons, noText, size,
                           clock);
@@ -5911,6 +5933,22 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
             BOOL speakerOK = [sp1 isEqual:@"speaker=1 muted=0"] && [sp2 isEqual:@"speaker=1 muted=1"];
             std::printf("SELFTEST-SPEAKER arcStyle=%d\n", speakerOK);
             if (!speakerOK) std::printf("SELFTEST-SPEAKER-DEBUG %s | %s\n", sp1.UTF8String, sp2.UTF8String);
+            {  // Arc 1.177 (shots/arc/3/media-*): the speaker right after the favicon (ink x 44-62), the title pushed
+               // from x 44 to 70 (+26), a slashed speaker when muted, at the same place.
+              NSDictionary* l1 = [w speakerLayoutForItem:m];
+              [w toggleMuteItem:m];
+              NSDictionary* l2 = [w speakerLayoutForItem:m];
+              [w toggleMuteItem:m];
+              CGFloat mid = [l1[@"speakerMidX"] doubleValue], iconMax = [l1[@"iconMaxX"] doubleValue],
+                      title = [l1[@"titleX"] doubleValue];
+              BOOL afterIcon = mid > iconMax && mid < title && fabs(mid - 43) < 0.6;
+              BOOL titleShift = fabs(title - 60) < 0.6;
+              BOOL mutedSame = fabs([l2[@"speakerMidX"] doubleValue] - mid) < 0.1 && fabs([l2[@"titleX"] doubleValue] - title) < 0.1 &&
+                               [l2[@"symbol"] isEqual:@"speaker.slash.fill"] && [l1[@"symbol"] isEqual:@"speaker.wave.2.fill"];
+              std::printf("SELFTEST-ROWSPEAKER afterIcon=%d titleShift=%d mutedSame=%d\n", afterIcon, titleShift, mutedSame);
+              if (!afterIcon || !titleShift || !mutedSame)
+                std::printf("SELFTEST-ROWSPEAKER-DEBUG %s | %s\n", l1.description.UTF8String, l2.description.UTF8String);
+            }
             [w togglePlayItem:m];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
               BOOL paused = !m.mediaPlaying && m.mediaPaused && w.mediaBarItem == m;
