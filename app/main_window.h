@@ -202,7 +202,10 @@ NSPasteboard* SelfTestPasteboard(void);
 // A split is one sidebar item (Arc does the same). Dragging a divider resizes the panes on either side.
 - (ArcItem*)splitGroupOfShown;                                   // nil when the shown tab isn't split
 - (void)moveDivider:(NSUInteger)index toPosition:(CGFloat)position;  // position: 0-1 along the split
-- (NSUInteger)dividerCount;                                      // tests
+- (NSUInteger)dividerCount;
+- (NSString*)paneChromeForTest;  // the focused pane's outline, the gap between panes, the divider's grip
+- (NSString*)splitRowStateForItem:(ArcItem*)split hovered:(BOOL)hovered;
+- (NSString*)splitTileCloseTipForTest:(ArcItem*)split;                                      // tests
 
 // Peek: links clicked on a Pinned tab or Favorite that leave its site open in an overlay instead
 // of navigating the tab away, so the pinned page stays put.

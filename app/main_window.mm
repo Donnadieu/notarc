@@ -573,6 +573,7 @@ static CGColorRef GrainPatternColor() {
 // The view sits behind the card; the card itself clips the page, so its own layer can't cast the shadow.
 @interface CardEdgeView : NSView
 @property(nonatomic, weak) NSView* card;
+@property(nonatomic, copy) NSArray<NSValue*>* paneRects;  // split panes (card coordinates): a card each, the gap clear
 @end
 @implementation CardEdgeView
 - (BOOL)wantsUpdateLayer { return YES; }
@@ -582,8 +583,16 @@ static CGColorRef GrainPatternColor() {
   BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
               NSAppearanceNameDarkAqua;
   CGFloat radius = self.card.layer.cornerRadius;
-  CGPathRef path = CGPathCreateWithRoundedRect(self.bounds, radius, radius, nullptr);
-  BOOL shadow = !dark && radius > 0;
+  BOOL split = _paneRects.count > 1;
+  CGPathRef path;
+  if (split) {  // Arc 1.177: each split pane is its own card; nothing is drawn in the gap between them
+    CGMutablePathRef m = CGPathCreateMutable();
+    for (NSValue* v in _paneRects) CGPathAddRoundedRect(m, nullptr, v.rectValue, radius, radius);
+    path = m;
+  } else {
+    path = CGPathCreateWithRoundedRect(self.bounds, radius, radius, nullptr);
+  }
+  BOOL shadow = !dark && radius > 0 && !split;  // split: the panes' shadow comes from the path alone
   // Hidden under the card; a shadow needs something to cast it. Clear when there's no shadow (dark, or a square card):
   // then nothing white can ever show around a page.
   self.layer.backgroundColor = shadow ? NSColor.whiteColor.CGColor : NSColor.clearColor.CGColor;
@@ -607,7 +616,7 @@ static CGColorRef GrainPatternColor() {
   tight.shadowRadius = 1;
   tight.shadowOpacity = dark || radius == 0 ? 0 : 0.06;
   CGPathRelease(path);
-  self.card.layer.borderWidth = radius == 0 ? 0 : 1;
+  self.card.layer.borderWidth = radius == 0 || split ? 0 : 1;
   self.card.layer.borderColor = (dark ? [NSColor colorWithWhite:1 alpha:0.05] : [NSColor colorWithWhite:0 alpha:0.05]).CGColor;
 }
 @end
@@ -1398,6 +1407,89 @@ static const NSFontWeight kRowCrossWeight = NSFontWeightBold;
 }
 @end
 
+// Arc 1.177's split pane chrome (shots/arc/10/pane-focus-*): a 2x24 grip in the gap between panes, black (white in
+// dark) 20%; and the focused pane's 2 pt outline in the Space's colour, inside its edges, on the card's corners.
+@interface SplitGripView : NSView
+@end
+@implementation SplitGripView
+- (NSView*)hitTest:(NSPoint)p { return nil; }
++ (CGFloat)alpha { return 0.2; }
+- (void)drawRect:(NSRect)r {
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  [[NSColor colorWithWhite:dark ? 1 : 0 alpha:SplitGripView.alpha] setFill];
+  CGFloat rad = MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 2;
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:rad yRadius:rad] fill];
+}
+@end
+@interface PaneOutlineView : NSView
+@end
+@implementation PaneOutlineView
+- (NSView*)hitTest:(NSPoint)p { return nil; }
+@end
+
+// Arc 1.177's split row (shots/arc/10/sidebar-row-*): a rounded tile per pane inside the row's pill, 4 pt in from it
+// and 4 pt apart, 28 pt tall (black 7% in light, white 7% in dark), each with its page's icon and title; hovering the
+// row shows an x at each tile's end (tip "Archive", closes that pane).
+static const CGFloat kSplitTileInset = 4, kSplitTileGap = 4, kSplitTileHeight = 28;
+@interface SplitTilesView : NSView
+@property(nonatomic) NSUInteger count;
+@property(nonatomic) BOOL showsClose;
+@end
+@implementation SplitTilesView
+- (NSView*)hitTest:(NSPoint)p {
+  NSView* v = [super hitTest:p];
+  return [v isKindOfClass:NSButton.class] ? v : nil;  // the row takes every other click, as before
+}
+- (NSRect)pillInSelf {
+  NSView* row = self.superview;
+  while (row && ![row isKindOfClass:NSTableRowView.class]) row = row.superview;
+  if (row && [row respondsToSelector:NSSelectorFromString(@"pillRect")]) {
+    NSRect pill = [[row valueForKey:@"pillRect"] rectValue];  // SidebarRowView's 36 pt pill
+    return [self convertRect:pill fromView:row];
+  }
+  return NSInsetRect(self.bounds, 0, (NSHeight(self.bounds) - 36) / 2);
+}
+- (NSArray<NSValue*>*)tileFrames {
+  NSRect in = NSInsetRect([self pillInSelf], kSplitTileInset, 0);
+  NSUInteger n = MAX(1u, _count);
+  CGFloat x0 = round(NSMinX(in)), x1 = round(NSMaxX(in));
+  CGFloat w = floor((x1 - x0 - kSplitTileGap * (n - 1)) / n);  // whole points; the last tile takes what's left
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSUInteger k = 0; k < n; ++k) {
+    CGFloat x = x0 + k * (w + kSplitTileGap);
+    [out addObject:[NSValue valueWithRect:NSMakeRect(x, round(NSMidY(in) - kSplitTileHeight / 2), k + 1 == n ? x1 - x : w,
+                                                     kSplitTileHeight)]];
+  }
+  return out;
+}
+- (void)layout {
+  [super layout];
+  NSArray<NSValue*>* f = [self tileFrames];
+  NSUInteger k = 0;
+  for (NSView* tile in self.subviews) {
+    if (k >= f.count) break;
+    NSRect t = f[k++].rectValue;
+    tile.frame = t;
+    for (NSView* v in tile.subviews) {
+      if ([v isKindOfClass:NSButton.class]) {
+        v.frame = NSMakeRect(NSWidth(t) - 26, 2, 24, 24);  // Arc: the x centred 13.5 pt from the tile's end
+        v.hidden = !_showsClose;
+      } else if ([v isKindOfClass:NSTextField.class]) {
+        v.frame = NSMakeRect(33, 5, MAX(10, NSWidth(t) - 33 - (_showsClose ? 28 : 6)), 18);
+      } else {
+        v.frame = NSMakeRect(6, 6, 16, 16);
+      }
+    }
+  }
+}
+- (void)setShowsClose:(BOOL)s {
+  if (s == _showsClose) return;
+  _showsClose = s;
+  self.needsLayout = YES;
+}
+@end
+
 // The mini player card: tells its owner when the pointer enters or leaves (mute shows only while it's inside).
 static const CGFloat kMediaCardHeight = 32;  // Arc (Omar's screenshot): x 8-264, 32 pt, 46 pt above the window bottom
 @interface MediaCardView : NSView
@@ -1511,6 +1603,8 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   for (NSView* cell in self.subviews) {
     RowCloseButton* b = [cell viewWithTag:81];
     if (![b isKindOfClass:RowCloseButton.class]) continue;
+    for (NSView* v in cell.subviews)  // Arc: a split row's tiles show their x while the row is hovered
+      if ([v isKindOfClass:SplitTilesView.class]) ((SplitTilesView*)v).showsClose = self.hovered && !v.hidden;
     BOOL show = b.applies && self.hovered;  // Arc's own videos: the selected row shows no cross until hovered
     b.hidden = !show;
     if (show) {  // Arc: centred 18.5 pt from the pill's end (set here: autoresizing left some rows half a point off)
@@ -3350,6 +3444,7 @@ static char kSpaceIconFillerKey;
   BOOL _pendingSplitHorizontal;
   ArcItem* _splitGroup;  // sidebar item of the split being shown
   NSMutableArray<NSView*>* _dividers;
+  PaneOutlineView* _paneOutline;  // the focused split pane's outline (Arc 1.177)
   NSMutableArray<LittleWindowController*>* _littleWindows;
   CefRefPtr<CefRequestContext> _incognitoContext;
   BOOL _incognitoReady;
@@ -5590,7 +5685,8 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.toolTip = @"Close Tab";
     [cell addSubview:close];
   }
-  close.applies = !a.isSection && !a.isFolder && !newTab && (a.url.length || a.isSplit || a.noteID || a.easelID);
+  // A split row has no x of its own: each pane's tile carries one (Arc 1.177).
+  close.applies = !a.isSection && !a.isFolder && !newTab && !a.isSplit && (a.url.length || a.noteID || a.easelID);
   if (close.applies) {  // Arc's tooltips: what the button does in this section
     ArcItem* section = [self sectionContaining:a];
     close.toolTip = section == _space.unpinned ? @"Archive this tab"
@@ -5624,44 +5720,50 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     speaker.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
   }
   if ([cell.superview isKindOfClass:SidebarRowView.class]) [(SidebarRowView*)cell.superview syncCloseButton];
-  // Arc's split row: each pane's icon and title side by side, split by a thin slash; the pane on screen is brighter.
-  NSView* segs = nil;
+  // Arc 1.177's split row: a tile per pane in the row's pill (SplitTilesView), none dimmed.
+  SplitTilesView* segs = nil;
   for (NSView* v in cell.subviews)
-    if ([v.identifier isEqual:@"splitSegments"]) segs = v;
+    if ([v.identifier isEqual:@"splitSegments"]) segs = (SplitTilesView*)v;
   if (a.isSplit && a.children.count) {
     if (!segs) {
-      segs = [[NSView alloc] initWithFrame:NSZeroRect];
+      segs = [[SplitTilesView alloc] initWithFrame:cell.bounds];
       segs.identifier = @"splitSegments";
-      segs.autoresizingMask = NSViewMaxYMargin;
+      segs.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       [cell addSubview:segs];
     }
+    segs.frame = cell.bounds;
     for (NSView* v in [segs.subviews copy]) [v removeFromSuperview];
-    CGFloat x0 = 10, W = cell.bounds.size.width - x0 - 8, n = a.children.count;
-    segs.frame = NSMakeRect(x0, 4, W, 33);
-    CGFloat slash = 12, segW = (W - slash * (n - 1)) / n;
-    BOOL anyShown = [a.children containsObject:_shown];
+    NSUInteger n = a.children.count;
+    segs.count = n;
     NSColor* text = indigo ? ArcDefaultTabText() : NSColor.labelColor;
     for (NSUInteger k = 0; k < n; ++k) {
       ArcItem* pane = a.children[k];
-      CGFloat sx = k * (segW + slash);
-      CGFloat alpha = !anyShown || pane == _shown ? 1 : 0.55;
+      NSView* tile = [[NSView alloc] initWithFrame:NSZeroRect];
+      tile.identifier = @"splitTile";
+      tile.wantsLayer = YES;
+      tile.layer.cornerRadius = 6;
+      tile.layer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.07].CGColor;
+      tile.toolTip = pane.displayTitle;  // Arc: the page's title
       NSImageView* ic = [NSImageView imageViewWithImage:[self iconImageForItem:pane]];
       ic.imageScaling = NSImageScaleProportionallyUpOrDown;
-      ic.frame = NSMakeRect(sx, 8.5, 16, 16);
-      ic.alphaValue = alpha;
-      [segs addSubview:ic];
+      [tile addSubview:ic];
       NSTextField* l = [NSTextField labelWithString:pane.displayTitle ?: @""];
-      l.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];  // as a tab row's title
+      l.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
       l.textColor = text;
       l.lineBreakMode = NSLineBreakByTruncatingTail;
-      l.frame = NSMakeRect(sx + 25, 7.5, MAX(10, segW - 27), 18);
-      l.alphaValue = alpha;
-      [segs addSubview:l];
-      if (k + 1 < n) {  // Arc: TabCellSlash, white (black) 30%
-        SplitSlashView* s = [[SplitSlashView alloc] initWithFrame:NSMakeRect(sx + segW + 2, 6, slash - 4, 21)];
-        [segs addSubview:s];
-      }
+      [tile addSubview:l];
+      NSButton* x = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Archive"]
+                                       target:self action:@selector(splitTileCloseClicked:)];
+      x.bordered = NO;
+      x.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightSemibold];
+      x.contentTintColor = [text colorWithAlphaComponent:0.7];
+      x.toolTip = @"Archive";  // Arc's tip
+      x.identifier = [NSString stringWithFormat:@"%lu", (unsigned long)k];
+      [tile addSubview:x];
+      [segs addSubview:tile];
     }
+    segs.showsClose = [cell.superview isKindOfClass:SidebarRowView.class] && ((SidebarRowView*)cell.superview).hovered;
+    segs.needsLayout = YES;
     segs.hidden = NO;
     cell.textField.hidden = YES;
     cell.imageView.hidden = YES;
@@ -8533,10 +8635,50 @@ static const CGFloat kPaneGap = 10;
     d.owner = self;
     d.index = i;
     d.horizontal = _splitHorizontal;
+    SplitGripView* g = [[SplitGripView alloc] initWithFrame:_splitHorizontal ? NSMakeRect(0, 0, 24, 2) : NSMakeRect(0, 0, 2, 24)];
+    g.frameOrigin = NSMakePoint(round(NSMidX(d.bounds) - NSWidth(g.frame) / 2), round(NSMidY(d.bounds) - NSHeight(g.frame) / 2));
+    g.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+    [d addSubview:g];
     [_content addSubview:d positioned:NSWindowAbove relativeTo:nil];
     [_dividers addObject:d];
   }
 }
+
+// Arc 1.177 (shots/arc/10/pane-focus-*): split panes are separate cards, the window showing in the gap between them,
+// and the focused one has a 2 pt outline in the Space's colour on its edges and corners.
+- (void)layoutPaneChrome:(NSArray<ArcItem*>*)panes frames:(NSArray<NSValue*>*)frames split:(BOOL)split {
+  for (auto& kv : _browsers) {
+    NSView* v = [self pageViewForBrowser:kv.second];
+    BOOL inSplit = NO;
+    for (ArcItem* p in panes) inSplit = inSplit || p.browserId == kv.first;
+    if (!split || !inSplit) {
+      if (v.layer.cornerRadius != 0) v.layer.cornerRadius = 0;
+      continue;
+    }
+    v.wantsLayer = YES;
+    v.layer.cornerRadius = kCardRadius;
+    v.layer.masksToBounds = YES;
+  }
+  NSUInteger focus = split ? [panes indexOfObject:_shown] : NSNotFound;
+  if (focus != NSNotFound && focus < frames.count) {
+    if (!_paneOutline) {
+      _paneOutline = [[PaneOutlineView alloc] initWithFrame:NSZeroRect];
+      _paneOutline.wantsLayer = YES;
+      _paneOutline.layer.borderWidth = 2;
+      _paneOutline.layer.cornerRadius = kCardRadius;
+    }
+    _paneOutline.layer.borderColor = [self libraryAccentColor].CGColor;
+    _paneOutline.frame = frames[focus].rectValue;
+    [_content addSubview:_paneOutline positioned:NSWindowAbove relativeTo:nil];
+    _paneOutline.hidden = NO;
+  } else {
+    _paneOutline.hidden = YES;
+  }
+  [self applyCardFill];
+  _cardEdge.paneRects = split ? frames : nil;
+  _cardEdge.needsDisplay = YES;
+}
+- (BOOL)splitPanesOnScreen { return _splitItems.count > 1 && [_splitItems containsObject:_shown] && !_maximizedPane; }
 
 // Moves the boundary between pane index and index+1; each pane keeps at least 10%.
 - (void)moveDivider:(NSUInteger)index toPosition:(CGFloat)position {
@@ -8583,6 +8725,7 @@ static const CGFloat kPaneGap = 10;
     kv.second->GetHost()->WasHidden(!visible);
   }
   [self layoutDividers:panes.count > 1 && !maxi ? frames : @[]];
+  [self layoutPaneChrome:panes frames:frames split:panes.count > 1 && !maxi];
   // A maximized pane (#37) fills the card; a note in it gets the whole card too.
   if (maxi && [panes indexOfObject:maxi] != NSNotFound)
     [self layoutNoteEditorsForPanes:@[ maxi ] frames:@[ [NSValue valueWithRect:_content.bounds] ]];
@@ -10284,6 +10427,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   ArcItem* next = rest[MIN(index, rest.count - 1)];
   [self showItem:next];  // first, so closing the page doesn't pick some other tab to show
   [self closeSidebarTab:page];
+  [self layoutPanes];  // the split may be gone now: no divider, outline or open gap left behind
 }
 
 - (IBAction)focusNextPane:(id)sender {
@@ -11681,6 +11825,10 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 // Arc's second tone: a page card with nothing on it is a lighter, greyer panel over the Space colour (Omar's Arc
 // screenshot, Dec 8: card #2C2654 over a #19133F sidebar; white 20% here renders #2B264D). A page covers it.
 - (void)applyCardFill {
+  if ([self splitPanesOnScreen]) {  // Arc: between split panes the window shows, not a card
+    _content.layer.backgroundColor = NSColor.clearColor.CGColor;
+    return;
+  }
   if (_incognito) {  // Arc 1.177: an empty incognito card is #1e2023, in light mode too
     _content.layer.backgroundColor = [NSColor colorWithSRGBRed:0x1e / 255.0 green:0x20 / 255.0 blue:0x23 / 255.0 alpha:1].CGColor;
     return;
@@ -13487,6 +13635,98 @@ static NSString* HexOfCGColor(CGColorRef c) {
     a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [bar.layer addAnimation:a forKey:@"sway"];
   }
+}
+- (void)splitTileCloseClicked:(NSButton*)b {
+  NSInteger row = [_outline rowForView:b];
+  ArcItem* split = row >= 0 ? [_outline itemAtRow:row] : nil;
+  NSUInteger k = (NSUInteger)b.identifier.integerValue;
+  if (!split.isSplit || k >= split.children.count) return;
+  [self showItem:split.children[k]];  // Arc: the tile's x closes that pane (to the Archive), the others stay split
+  [self closeSplitPane:nil];
+}
+- (NSString*)paneChromeForTest {
+  NSArray<NSValue*>* frames = [self paneFrames];
+  NSUInteger panes = _splitItems && [_splitItems containsObject:_shown] && !_maximizedPane ? _splitItems.count : 1;
+  NSInteger focus = _splitItems ? (NSInteger)[_splitItems indexOfObject:_shown] : 0;
+  PaneOutlineView* o = _paneOutline;
+  BOOL outline = o && !o.hidden && o.superview == _content;
+  NSColor* bc = o.layer.borderColor ? [NSColor colorWithCGColor:o.layer.borderColor] : nil;
+  NSColor* acc = [[self libraryAccentColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  bc = [bc colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  BOOL accent = bc && acc && fabs(bc.redComponent - acc.redComponent) < 0.01 && fabs(bc.greenComponent - acc.greenComponent) < 0.01 &&
+                fabs(bc.blueComponent - acc.blueComponent) < 0.01 && bc.alphaComponent > 0.99;
+  BOOL onPane = outline && focus >= 0 && (NSUInteger)focus < frames.count && NSEqualRects(o.frame, frames[(NSUInteger)focus].rectValue);
+  CGFloat corners = -1;
+  for (ArcItem* p in _splitItems ?: @[]) {
+    auto it = _browsers.find(p.browserId);
+    if (it == _browsers.end()) continue;
+    NSView* v = [self pageViewForBrowser:it->second];
+    corners = corners < 0 ? v.layer.cornerRadius : MIN(corners, v.layer.cornerRadius);
+  }
+  NSView* d = _dividers.firstObject;
+  SplitGripView* g = nil;
+  for (NSView* v in d.subviews)
+    if ([v isKindOfClass:SplitGripView.class]) g = (SplitGripView*)v;
+  BOOL centred = g && fabs(NSMidX(g.frame) - NSMidX(d.bounds)) < 0.6 && fabs(NSMidY(g.frame) - NSMidY(d.bounds)) < 0.6;
+  [_cardEdge displayIfNeeded];
+  CGFloat gapFill = MAX(_content.layer.backgroundColor ? CGColorGetAlpha(_content.layer.backgroundColor) : 0,
+                        _cardEdge.layer.backgroundColor ? CGColorGetAlpha(_cardEdge.layer.backgroundColor) : 0);
+  if (_content.layer.borderWidth > 0) gapFill = MAX(gapFill, 0.01);
+  return [NSString stringWithFormat:@" panes=%lu focus=%ld outline=%d width=%.0f accent=%d onPane=%d radius=%.0f card=%.0f "
+                                    @"gapFill=%.2f paneCorners=%.0f gripW=%.0f gripH=%.0f gripCentred=%d gripAlpha=%.2f",
+                                    (unsigned long)panes, (long)focus, outline, o.layer.borderWidth, accent, onPane,
+                                    o.layer.cornerRadius, kCardRadius, gapFill, corners, NSWidth(g.frame), NSHeight(g.frame),
+                                    centred, g ? SplitGripView.alpha : 0];
+}
+- (NSString*)splitRowStateForItem:(ArcItem*)split hovered:(BOOL)hovered {
+  NSInteger row = [_outline rowForItem:split];
+  if (row < 0) return @"";
+  [self setSidebarHoverRow:hovered ? row : -1];
+  SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:YES];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:row makeIfNecessary:YES];
+  SplitTilesView* segs = nil;
+  for (NSView* v in cell.subviews)
+    if ([v isKindOfClass:SplitTilesView.class]) segs = (SplitTilesView*)v;
+  [segs layoutSubtreeIfNeeded];
+  NSUInteger labels = 0, tiles = 0, slashes = 0, dim = 0, xs = 0;
+  NSRect pill = [rv respondsToSelector:@selector(pillRect)] ? [segs convertRect:[[rv valueForKey:@"pillRect"] rectValue] fromView:rv]
+                                                            : NSZeroRect;
+  CGFloat inset = -1, h = -1, gap = -1, lastMax = -1;
+  for (NSView* t in segs.subviews) {
+    if ([t isKindOfClass:SplitSlashView.class]) {
+      ++slashes;
+      continue;
+    }
+    ++tiles;
+    if (inset < 0) inset = NSMinX(t.frame) - NSMinX(pill);
+    h = NSHeight(t.frame);
+    if (lastMax >= 0) gap = NSMinX(t.frame) - lastMax;
+    lastMax = NSMaxX(t.frame);
+    for (NSView* v in t.subviews) {
+      if ([v isKindOfClass:NSButton.class]) xs += !v.hidden;
+      else if ([v isKindOfClass:NSTextField.class]) {
+        ++labels;
+        if (v.alphaValue < 0.9) ++dim;
+      }
+    }
+  }
+  RowCloseButton* rowX = [cell viewWithTag:81];
+  NSString* s = [NSString stringWithFormat:@"segments=%lu tiles=%lu slashes=%lu dim=%lu single=%d inset=%.0f h=%.0f gap=%.0f x=%lu rowX=%d",
+                                           (unsigned long)labels, (unsigned long)tiles, (unsigned long)slashes, (unsigned long)dim,
+                                           segs && !segs.hidden && cell.textField.hidden, inset, h, gap, (unsigned long)xs,
+                                           rowX && !rowX.hidden];
+  [self setSidebarHoverRow:-1];
+  return s;
+}
+- (NSString*)splitTileCloseTipForTest:(ArcItem*)split {
+  NSInteger row = [_outline rowForItem:split];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  for (NSView* v in cell.subviews)
+    if ([v isKindOfClass:SplitTilesView.class])
+      for (NSView* t in v.subviews)
+        for (NSView* b in t.subviews)
+          if ([b isKindOfClass:NSButton.class]) return b.toolTip;
+  return nil;
 }
 - (NSString*)splitRowStateForItem:(ArcItem*)split {  // tests (V19): segments, slashes, the dimmed pane count
   NSInteger row = [_outline rowForItem:split];

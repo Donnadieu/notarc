@@ -1675,6 +1675,64 @@ static void RunSplitGapCheck(MainWindowController *w, void (^done)(void)) {
 // asks first in Arc's words (Arc 1.x strings): "Delete your <name> Space?" /
 // "This will archive all the tabs and folders inside it." with Delete
 // (destructive) and Cancel; the Space's tabs go to the Archive.
+// The numbers in a "key=value key=value" description.
+static double PaneVal(NSString *d, NSString *key) {
+  NSRange r = [d rangeOfString:[@" " stringByAppendingString:[key stringByAppendingString:@"="]]];
+  return r.location == NSNotFound ? -999 : [[d substringFromIndex:NSMaxRange(r)] doubleValue];
+}
+
+// SELFTEST-PANECHROME (arc-parity 10, "Pane chrome"). Arc 1.177
+// (shots/arc/10/pane-focus-{left,right}-*): the focused pane has a 2 pt
+// outline in the Space's colour inside its edges, following the card's
+// corners; the other pane has none, and the outline moves with the focus.
+// The panes are separate cards: the 10 pt gap shows the window behind them
+// (no card fill in it), with a 2x24 grip centred in it. No header on a pane.
+// outline / moves / gap / grip / single (one pane: no outline, the card's
+// fill back).
+static void RunPaneChromeCheck(MainWindowController *w, void (^done)(void)) {
+  [w openInNewTab:@"https://example.com/pane-chrome-a"];
+  After(0.6, ^{
+    [w openInSplit:@"https://example.com/pane-chrome-b" horizontal:NO];
+    After(0.8, ^{
+      [w focusPreviousPane:nil];
+      NSString *first = [w paneChromeForTest];
+      [w focusNextPane:nil];
+      NSString *second = [w paneChromeForTest];
+      BOOL outline = PaneVal(first, @"panes") == 2 &&
+                     PaneVal(first, @"outline") == 1 &&
+                     PaneVal(first, @"width") == 2 &&
+                     PaneVal(first, @"accent") == 1 &&
+                     PaneVal(first, @"onPane") == 1 &&
+                     PaneVal(first, @"radius") == PaneVal(first, @"card");
+      BOOL moves = PaneVal(first, @"focus") == 0 &&
+                   PaneVal(second, @"focus") == 1 &&
+                   PaneVal(second, @"onPane") == 1;
+      BOOL gap = PaneVal(first, @"gapFill") == 0 &&
+                 PaneVal(first, @"paneCorners") == PaneVal(first, @"card");
+      BOOL grip = PaneVal(first, @"gripW") == 2 &&
+                  PaneVal(first, @"gripH") == 24 &&
+                  PaneVal(first, @"gripCentred") == 1 &&
+                  PaneVal(first, @"gripAlpha") >= 0.15 &&
+                  PaneVal(first, @"gripAlpha") <= 0.25;
+      [w closeSplitPane:nil];
+      After(0.3, ^{
+        NSString *one = [w paneChromeForTest];
+        BOOL single = PaneVal(one, @"outline") == 0 &&
+                      PaneVal(one, @"gapFill") > 0;
+        std::printf("SELFTEST-PANECHROME outline=%d moves=%d gap=%d grip=%d "
+                    "single=%d\n",
+                    outline, moves, gap, grip, single);
+        if (!outline || !moves || !gap || !grip || !single)
+          std::printf("SELFTEST-PANECHROME-DEBUG first=%s second=%s one=%s\n",
+                      first.UTF8String, second.UTF8String, one.UTF8String);
+        std::fflush(stdout);
+        [w closeCurrentTab];
+        done();
+      });
+    });
+  });
+}
+
 @interface NSView (SpaceReorderForTest)
 - (void)beginReorderOf:(NSButton *)dot;
 - (void)reorderMovedTo:(CGFloat)x;
@@ -2645,6 +2703,7 @@ static const struct {
     {"fileonpage", RunFileOnPageCheck},
     {"tabout", RunTabOutCheck},
     {"splitgap", RunSplitGapCheck},
+    {"panechrome", RunPaneChromeCheck},
     {"spaceedit", RunSpaceEditCheck},
     {"spacereorder", RunSpaceReorderCheck},
     {"peeklinks", RunPeekLinksCheck},
@@ -2720,6 +2779,7 @@ BOOL RunTabsParitySelfTest(MainWindowController *window, NSString *only,
     @"fileonpage" : [NSValue valueWithPointer:(void *)RunFileOnPageCheck],
     @"tabout" : [NSValue valueWithPointer:(void *)RunTabOutCheck],
     @"splitgap" : [NSValue valueWithPointer:(void *)RunSplitGapCheck],
+    @"panechrome" : [NSValue valueWithPointer:(void *)RunPaneChromeCheck],
     @"spaceedit" : [NSValue valueWithPointer:(void *)RunSpaceEditCheck],
     @"spacereorder" : [NSValue valueWithPointer:(void *)RunSpaceReorderCheck],
     @"peeklinks" : [NSValue valueWithPointer:(void *)RunPeekLinksCheck],
