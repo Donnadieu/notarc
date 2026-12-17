@@ -1270,8 +1270,86 @@ static void RunIncognitoLookCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// Arc 1.177 (shots/arc/3/favorites-empty-*): no Favorites shows a dashed 212 x 95 box at the grid's place
+// (8 pt in, 90 pt down the sidebar), "Drag to add Favorites" with a star badge; its x closes it for good, in every window.
+static void RunFavoritesHintCheck(MainWindowController* w, void (^done)(void)) {
+  CGFloat startWidth = w.sidebarWidth;
+  [w setSidebarWidth:228];
+  SettingSetBool(kSettingFavoritesHintDismissed, NO);
+  // Favorites belong to the profile, not the Space: set the test profile's aside while the box is checked.
+  NSMutableArray<ArcItem*>* favs = w.currentSpace.favorites.children;
+  NSArray<ArcItem*>* kept = [favs copy];
+  [favs removeAllObjects];
+  [w updateFavoritesGrid];
+  After(0.6, ^{
+    BOOL shown = w.favoritesHintShownForTest;
+    NSRect f = w.favoritesHintFrameForTest;
+    BOOL box = NSMinX(f) == 8 && NSWidth(f) == 212 && NSHeight(f) == 95 && NSMinY(f) == 90;
+    [w clickFavoritesHintCloseForTest];
+    After(0.3, ^{
+      BOOL closed = !w.favoritesHintShownForTest && SettingBool(kSettingFavoritesHintDismissed) &&
+                    NSHeight(w.favoritesHintFrameForTest) == 0;
+      std::printf("SELFTEST-FAVHINT shown=%d box=%d closes=%d\n", shown, box, closed);
+      if (!shown || !box || !closed) std::printf("SELFTEST-FAVHINT-DEBUG frame=%s\n", NSStringFromRect(f).UTF8String);
+      std::fflush(stdout);
+      SettingSetBool(kSettingFavoritesHintDismissed, YES);
+      [favs addObjectsFromArray:kept];
+      [w updateFavoritesGrid];
+      [w setSidebarWidth:startWidth];
+      After(0.3, done);
+    });
+  });
+}
+
+// Arc 1.177 (shots/arc/3/sidebar-scroll-{top,bottom}-*): a long list scrolls on its own under the fixed pill, Favorites
+// and Space title, above the fixed bottom bar, with an overlay scroller and no fade at either edge.
+static void RunSidebarScrollCheck(MainWindowController* w, void (^done)(void)) {
+  NSUInteger before = w.currentSpace.unpinned.children.count;
+  for (int i = 0; i < 24; ++i) [w openInNewTab:[NSString stringWithFormat:@"about:blank#scroll-%d", i] background:YES];
+  After(1.0, ^{
+    NSDictionary* d = [w sidebarScrollToEndForTest];
+    BOOL overlay = w.sidebarScrollerIsOverlay;
+    std::printf("SELFTEST-SIDEBARSCROLL overflows=%d scrolls=%d fixedTopBottom=%d noFades=%d overlay=%d\n", [d[@"overflows"] boolValue],
+                [d[@"scrolled"] boolValue], [d[@"fixed"] boolValue], ![d[@"fades"] boolValue], overlay);
+    std::fflush(stdout);
+    NSMutableArray* extra = [NSMutableArray array];
+    for (ArcItem* t in w.currentSpace.unpinned.children)
+      if ([t.url hasPrefix:@"about:blank#scroll-"]) [extra addObject:t];
+    [w archiveItems:extra];
+    (void)before;
+    After(0.5, done);
+  });
+}
+
+// Arc 1.177 (shots/arc/3/space-dots-*): hovering a Space's dot shows a 32 pt rounded square (radius 6) behind it, black
+// 10% in light, white 8% in dark, gone when the pointer leaves; its tip is "<Space> ⌃<n>".
+static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  BOOL square = YES;
+  NSMutableString* dbg = [NSMutableString string];
+  for (NSString* mode in @[ @"light", @"dark" ]) {
+    [w setColorScheme:mode forSpace:sp];
+    NSDictionary* d = [w spaceDotHoverForTest:0 hovered:YES];
+    BOOL dark = [mode isEqual:@"dark"];
+    if (![d[@"shown"] boolValue] || [d[@"size"] doubleValue] != 32 || [d[@"radius"] doubleValue] != 6 ||
+        fabs([d[@"alpha"] doubleValue] - (dark ? 0.08 : 0.10)) > 0.005 || fabs([d[@"white"] doubleValue] - (dark ? 1 : 0)) > 0.01)
+      square = NO;
+    [dbg appendFormat:@" %@=%@", mode, d];
+  }
+  NSDictionary* off = [w spaceDotHoverForTest:0 hovered:NO];
+  BOOL goes = off.count && ![off[@"shown"] boolValue];
+  BOOL tip = [off[@"tip"] hasSuffix:@" \u23031"] && [off[@"switcherShown"] boolValue];
+  [w setColorScheme:scheme forSpace:sp];
+  std::printf("SELFTEST-SPACEDOTHOVER square=%d goes=%d tip=%d\n", square, goes, tip);
+  if (!square || !goes || !tip) std::printf("SELFTEST-SPACEDOTHOVER-DEBUG%s tip=%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@""].UTF8String,
+                                            [off[@"tip"] UTF8String]);
+  std::fflush(stdout);
+  After(0.3, done);
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, ^{ RunPeekButtonsCheck(window, ^{ RunFullScreenLayoutCheck(window, ^{ RunToolbarLookCheck(window, ^{ RunNewWindowLookCheck(window, ^{ RunIncognitoLookCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, ^{ RunPeekButtonsCheck(window, ^{ RunFullScreenLayoutCheck(window, ^{ RunToolbarLookCheck(window, ^{ RunNewWindowLookCheck(window, ^{ RunIncognitoLookCheck(window, ^{ RunFavoritesHintCheck(window, ^{ RunSidebarScrollCheck(window, ^{ RunSpaceDotHoverCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -1289,6 +1367,18 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"tabrow"]) {
     After(3, ^{ RunTabRowCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"spacedothover"]) {
+    After(3, ^{ RunSpaceDotHoverCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"sidebarscroll"]) {
+    After(3, ^{ RunSidebarScrollCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"favhint"]) {
+    After(3, ^{ RunFavoritesHintCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"incognitolook"]) {

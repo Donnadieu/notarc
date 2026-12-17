@@ -659,6 +659,14 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)navButtonState;                    // tests (V11)
 - (NSString*)pillButtonState;                   // tests (V12)
 - (void)setPillHoveredForTest:(BOOL)hovered;
+- (NSUInteger)installedExtensionCountForTest;  // this Space's profile
+- (BOOL)favoritesHintShownForTest;              // Arc's empty-Favorites "Drag to add Favorites" box
+- (NSRect)favoritesHintFrameForTest;            // in the sidebar, y from its top
+- (void)clickFavoritesHintCloseForTest;         // its x
+- (NSUInteger)tabRowBadgesForTest:(ArcItem*)item;  // shown things besides the icon, title and x
+- (NSString*)folderGlyphInkForTest:(ArcItem*)folder;  // "stroke=r,g,b,a fill=r,g,b,a"
+- (NSDictionary*)sidebarScrollToEndForTest;     // overflows, scrolled, fixed (pill, title, bottom bar), fades
+- (NSDictionary*)spaceDotHoverForTest:(NSUInteger)index hovered:(BOOL)hovered;  // shown, size, radius, alpha, white, tip
 - (void)updateNavButtons;
 - (NSString*)sidebarPeekState;                  // tests (V23)
 - (void)setNativeFullScreenForTest:(BOOL)on;  // tests: lay out as in macOS full screen (a hidden window never enters it)
@@ -681,7 +689,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)speakerStateForItem:(ArcItem*)item;  // tests (V26)
 - (NSString*)crashViewStyleForItem:(ArcItem*)item;  // tests (V10)
 - (NSString*)updateBannerState;                 // tests (V27)
-- (NSString*)hoverCardStyle;                    // tests (V34)
+- (NSString*)hoverCardStyle;                    // tests: "tip=1 picture=0 lines=2 hint=1 size=WxH"
+- (NSColor*)hoverCardFillForTest;
+- (NSPoint)hoverCardOffsetForTest;              // the card's top-left from the pointer (x right, y down)
 - (NSString*)tabSwitcherStyle;                  // tests (V33)
 - (NSMenu*)newItemMenu;                         // the sidebar's + menu (V25)
 - (NSString*)siteControlsStyle;                 // tests (V49)

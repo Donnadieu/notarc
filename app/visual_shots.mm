@@ -423,6 +423,16 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       [c openLibraryRowForTest:(NSUInteger)arg.integerValue];
     } else if ([cmd isEqual:@"site-controls"]) {
       [c showSiteSettings:nil];
+    } else if ([cmd isEqual:@"no-favorites"]) {  // set the profile's Favorites aside (Arc's empty-Favorites box)
+      [c.currentSpace.favorites.children removeAllObjects];
+      [c updateFavoritesGrid];
+    } else if ([cmd isEqual:@"select-rows"]) {  // select-rows <title>,<title>: a Shift-click selection
+      NSMutableArray* items = [NSMutableArray array];
+      for (NSString* title in [arg componentsSeparatedByString:@","]) {
+        ArcItem* t = FindTab(c.currentSpace, title);
+        if (t) [items addObject:t];
+      }
+      [c selectSidebarItems:items];
     } else if ([cmd isEqual:@"hovercard"]) {
       ArcItem* t = FindTab(c.currentSpace, arg);
       if (t) [c showHoverCardForItem:t];
