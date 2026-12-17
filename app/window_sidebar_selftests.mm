@@ -97,8 +97,9 @@ static void RunStatusBubbleCheck(MainWindowController* w, void (^done)(void)) {
 
 // SELFTEST-REDUCEMOTION: macOS's Reduce Motion turns NotArc's animations off, as Arc's do (Arc wraps its animations in
 // AnimationRespectingReduceMotionModifier). The check forces Reduce Motion off, then on, whatever this Mac is set to.
-// Fields (each: animates with it off AND doesn't with it on): spaceSlide (switching Space slides the sidebar), cardPop
-// (the page card pops on tab change), rowGrow (a new tab's row grows in), sidebarSlide (Cmd+S slides the sidebar out
+// Fields (each: animates with it off AND doesn't with it on): spaceSlide (switching Space slides the sidebar),
+// noCardPop (Arc 1.177, shots/arc/20/card-pop-*: the page card never pops on tab change, with Reduce Motion off or on),
+// rowGrow (a new tab's row grows in), sidebarSlide (Cmd+S slides the sidebar out
 // and back in).
 static void RunReduceMotionCheck(MainWindowController* w, void (^done)(void)) {
   ArcSpace* home = [w currentSpace];
@@ -119,9 +120,13 @@ static void RunReduceMotionCheck(MainWindowController* w, void (^done)(void)) {
     NSString* slideB = w.lastSpaceSlide;
     BOOL slide = ![slideA isEqual:@"none"] && ![slideB isEqual:@"none"] && slideA.length && slideB.length;
     NSArray<ArcItem*>* tabs = home.unpinned.children;
-    NSUInteger pops = w.cardPopCount;
-    if (tabs.count > 1) { [w showItem:tabs[1]]; [w showItem:tabs[0]]; }
-    BOOL pop = w.cardPopCount > pops;
+    BOOL pop = NO;
+    if (tabs.count > 1) {
+      [w showItem:tabs[1]];
+      pop = w.cardAnimationKeysForTest.count > 0;
+      [w showItem:tabs[0]];
+      pop = pop || w.cardAnimationKeysForTest.count > 0;
+    }
     [w openInNewTab:[NSString stringWithFormat:@"https://motion.example/row%d", on]];
     BOOL row = [w.sidebarRowMotion hasPrefix:@"grow=1 "];
     [w closeCurrentTab];
@@ -139,7 +144,8 @@ static void RunReduceMotionCheck(MainWindowController* w, void (^done)(void)) {
       NSArray* a = [off componentsSeparatedByString:@" "], *b = [onPass componentsSeparatedByString:@" "];
       int f[4];
       for (int i = 0; i < 4; ++i) f[i] = [a[i] intValue] == 1 && [b[i] intValue] == 0;
-      std::printf("SELFTEST-REDUCEMOTION spaceSlide=%d cardPop=%d rowGrow=%d sidebarSlide=%d\n", f[0], f[1], f[2], f[3]);
+      f[1] = [a[1] intValue] == 0 && [b[1] intValue] == 0;  // Arc: no pop either way
+      std::printf("SELFTEST-REDUCEMOTION spaceSlide=%d noCardPop=%d rowGrow=%d sidebarSlide=%d\n", f[0], f[1], f[2], f[3]);
       if (!(f[0] && f[1] && f[2] && f[3]))
         std::printf("SELFTEST-REDUCEMOTION-DEBUG motionOff=[%s] motionOn=[%s] (slide pop row sidebar)\n", off.UTF8String,
                     onPass.UTF8String);
@@ -147,6 +153,59 @@ static void RunReduceMotionCheck(MainWindowController* w, void (^done)(void)) {
       BrowserClient::SetTestResponse("https://motion.example/", "");
       done();
     });
+  });
+}
+
+// SELFTEST-ARCMOTION (section 20, Arc 1.177 frames 0.1 s apart in shots/arc/20): noPop: changing tab swaps the card's
+// page at once (no scale, fade or slide on the card); rowIn: a new tab's row is in place within Arc's first frame
+// (grows over 0.1 s or less); rowOut: a closed row leaves and the rows below slide up over 0.2 s or less; sidebar:
+// Cmd+S hides and shows the sidebar, done within 0.3 s each way (Arc's first frame). Reduce Motion: no motion at all.
+static void RunArcMotionCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* home = w.currentSpace;
+  BrowserClient::SetTestResponse("https://arcmotion.example/", "<html><head><title>M</title></head><body>m</body></html>");
+  [w openInNewTab:@"https://arcmotion.example/a"];
+  [w openInNewTab:@"https://arcmotion.example/b"];
+  After(1.0, ^{
+    SetReduceMotionForTest(0);
+    NSArray<ArcItem*>* tabs = home.unpinned.children;
+    [w showItem:tabs[1]];
+    NSArray* k1 = w.cardAnimationKeysForTest;
+    [w showItem:tabs[0]];
+    NSArray* k2 = w.cardAnimationKeysForTest;
+    BOOL noPop = k1.count == 0 && k2.count == 0;
+    [w openInNewTab:@"https://arcmotion.example/c"];
+    NSString* open = w.sidebarRowMotion;
+    [w closeCurrentTab];
+    NSString* close = w.sidebarRowMotion;
+    NSDictionary* (^parse)(NSString*) = ^NSDictionary*(NSString* l) {
+      NSMutableDictionary* d = [NSMutableDictionary dictionary];
+      for (NSString* kv in [l componentsSeparatedByString:@" "]) {
+        NSArray* p = [kv componentsSeparatedByString:@"="];
+        if (p.count == 2) d[p[0]] = p[1];
+      }
+      return d;
+    };
+    NSDictionary* o = parse(open), *c = parse(close);
+    BOOL rowIn = [o[@"grow"] intValue] == 1 && o[@"growSecs"] && [o[@"growSecs"] doubleValue] <= 0.1001;
+    BOOL rowOut = [c[@"ghosts"] intValue] == 1 && c[@"slideSecs"] && [c[@"slideSecs"] doubleValue] <= 0.2001 &&
+                  [c[@"ghostSecs"] doubleValue] <= 0.2001;
+    [w toggleSidebar:nil];
+    double hideSecs = w.lastSidebarMotionSecsForTest;
+    NSString* hideMotion = w.lastSidebarMotion;
+    [w toggleSidebar:nil];
+    double showSecs = w.lastSidebarMotionSecsForTest;
+    NSString* showMotion = w.lastSidebarMotion;
+    BOOL sidebar = [hideMotion hasPrefix:@"slide=1"] && [showMotion hasPrefix:@"slide=1"] && hideSecs > 0 &&
+                   hideSecs <= 0.3001 && showSecs > 0 && showSecs <= 0.3001;
+    SetReduceMotionForTest(-1);
+    std::printf("SELFTEST-ARCMOTION noPop=%d rowIn=%d rowOut=%d sidebar=%d\n", noPop, rowIn, rowOut, sidebar);
+    if (!(noPop && rowIn && rowOut && sidebar))
+      std::printf("SELFTEST-ARCMOTION-DEBUG card=[%s|%s] open=[%s] close=[%s] sidebar=%.3f/%.3f\n",
+                  [k1 componentsJoinedByString:@","].UTF8String, [k2 componentsJoinedByString:@","].UTF8String,
+                  open.UTF8String, close.UTF8String, hideSecs, showSecs);
+    std::fflush(stdout);
+    BrowserClient::SetTestResponse("https://arcmotion.example/", "");
+    done();
   });
 }
 
@@ -1380,7 +1439,7 @@ static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
 }
 
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, ^{ RunPeekButtonsCheck(window, ^{ RunFullScreenLayoutCheck(window, ^{ RunToolbarLookCheck(window, ^{ RunNewWindowLookCheck(window, ^{ RunIncognitoLookCheck(window, ^{ RunFavoritesHintCheck(window, ^{ RunSidebarScrollCheck(window, ^{ RunSpaceDotHoverCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, ^{ RunPeekButtonsCheck(window, ^{ RunFullScreenLayoutCheck(window, ^{ RunToolbarLookCheck(window, ^{ RunNewWindowLookCheck(window, ^{ RunIncognitoLookCheck(window, ^{ RunFavoritesHintCheck(window, ^{ RunSidebarScrollCheck(window, ^{ RunSpaceDotHoverCheck(window, ^{ RunArcMotionCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -1410,6 +1469,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"favhint"]) {
     After(3, ^{ RunFavoritesHintCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"arcmotion"]) {
+    After(3, ^{ RunArcMotionCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"incognitolook"]) {

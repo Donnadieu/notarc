@@ -5259,11 +5259,12 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                     [menu containsObject:@"Delete Space"];  // Arc 1.177's words (shots/arc/16/ctx-space-title-*)
       std::printf("SELFTEST-SPACEBAR icons=%d current=%d click=%d header=%d menu=%d\n", barCount, barMarked, barClick, header,
                   menuOK);
-      // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page pops.
+      // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page card
+      // doesn't pop (Arc 1.177, shots/arc/20/card-pop-*).
       BOOL reduce = NotArcReduceMotion();
       NSUInteger madeIdx = [w.spaces indexOfObject:made];
-      NSUInteger popsBefore = w.cardPopCount;
       [w selectSpaceAtIndex:0];
+      BOOL popped = w.cardAnimationKeysForTest.count > 0 && ![w.cardAnimationKeysForTest isEqual:@[ @"cardGrow" ]];
       NSString* back = w.lastSpaceSlide;
       [w selectSpaceAtIndex:madeIdx];
       NSString* fwd = w.lastSpaceSlide;
@@ -5273,8 +5274,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-SPACEMOTION spring=%d\n", springSlide);
       if (!springSlide) std::printf("SELFTEST-SPACEMOTION-DEBUG %s\n", motion.UTF8String);
       BOOL slide = reduce ? [back isEqualToString:@"none"] : ([back isEqualToString:@"left"] && [fwd isEqualToString:@"right"]);
-      BOOL pop = reduce || w.cardPopCount > popsBefore;
-      std::printf("SELFTEST-MOTION slide=%d pop=%d reduceMotion=%d\n", slide, pop, reduce);
+      popped = popped || (w.cardAnimationKeysForTest.count > 0 && ![w.cardAnimationKeysForTest isEqual:@[ @"cardGrow" ]]);
+      BOOL noPop = !popped;
+      std::printf("SELFTEST-MOTION slide=%d noPop=%d reduceMotion=%d\n", slide, noPop, reduce);
       // Arc per-Space appearance: Light/Dark switch the sidebar rows to Arc's light/dark values; Automatic follows macOS.
       {
         ArcSpace* sp = w.currentSpace;
