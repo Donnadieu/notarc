@@ -201,6 +201,10 @@ static BOOL gCrashTestDone = NO;
 // 49971181208, release 49979940770: NOTIFY shim=0, PDF title=-, BOOST on=[Example Domain], AUTOFILL noFillOnLoad=0).
 // The hang check waits for these four to print first.
 static int gShownTabChecksPrinted = 0;
+// A Space switch closes an open extension popup (its page runs in the old Space's profile). LITTLESPACE switches Spaces;
+// on CI it ran while EXTPOPUP's third popup waited on the page's window.close() and closed it first (main's 49990927718
+// and PR #287's 50010149077: scriptClose=0, reason3=space). LITTLESPACE waits for EXTPOPUP to print first.
+static BOOL gExtPopupPrinted = NO;
 static const int kShownTabChecks = 4;
 static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Folder checks printed
 static BOOL gMaxTestDone = NO;    // self-test: the Arc Max checks (#58, #59) printed
@@ -6148,6 +6152,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                       sizedBy.UTF8String ?: "-", f.size.width, f.size.height, p.pageSize.width, p.pageSize.height, NSMinY(a),
                       NSMaxY(f), p3.closeReason.UTF8String ?: "-", settled);
           std::fflush(stdout);
+          gExtPopupPrinted = YES;
           if (!ChromePagesEnabled()) {
             std::printf("SELFTEST-EXTPAGES chromePagesOff=1\n");
             return;
@@ -6650,8 +6655,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-CALENDAR links=%d pick=%d bar=%d off=%d\n", links, pick, bar, off);
       std::printf("SELFTEST-FAVPREVIEW kinds=%d gmail=%d calendar=%d\n", kinds, gmail, calRows);
     });
-    // Little Window -> another Space via its Move to Space menu.
+    // Little Window -> another Space via its Move to Space menu (after EXTPOPUP: see gExtPopupPrinted).
     SelfTestSlot(62, dispatch_get_main_queue(), ^{
+     WaitUntil(^{ return gExtPopupPrinted; }, 45, ^{
       MainWindowController* w = self.window;
       ArcSpace* start = w.currentSpace;
       NSUInteger target = NSNotFound;
@@ -6671,6 +6677,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w switchToSpace:start];
         std::printf("SELFTEST-LITTLESPACE inOtherSpace=%d switched=%d closedNotArchived=%d\n", there, switched, closed);
       });
+     });
     });
     // Closing a Peek offers Undo: toast shown, Undo reopens the same page; opening as a tab offers nothing.
     SelfTestSlot(64, dispatch_get_main_queue(), ^{
