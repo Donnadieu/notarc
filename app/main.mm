@@ -7043,6 +7043,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w openInNewTab:@"https://example.org/selftest/dummy.pdf"];
       ArcItem* t = w.shownItem;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // Once NOTIFY, BOOST and AUTOFILL, which run beside it and show their own tabs, have printed: while they held
+        // the shown tab the hidden PDF tab never ran the script (main's 50027555932, PR #295's 50123226001: viewer=0,
+        // the tab's title still "dummy.pdf" at the end of the run).
+        WaitUntil(^{ return (BOOL)(gShownTabChecksPrinted >= kShownTabChecks - 1); }, 30, ^{
         // Asks the page what it is until it answers, up to 10 s: a busy CI Mac hadn't run the script after 2 s once
         // (title still "dummy.pdf").
         [w showItem:t];
@@ -7058,6 +7062,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           BOOL viewer = [title hasPrefix:@"pdf:application/pdf"];
           std::printf("SELFTEST-PDF viewer=%d notDownloaded=%d stayed=%d title=%s\n", viewer, notDownloaded, stayed, title.UTF8String);
           ++gShownTabChecksPrinted;
+        });
         });
       });
     });
