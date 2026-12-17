@@ -606,7 +606,12 @@ NSPasteboard* SelfTestPasteboard(void);
 + (MainWindowController*)mainController;            // the first browser window (Settings reads profiles from it)
 + (void)settingsDidChange;                          // every window re-reads appearance, toolbar, header, pill
 - (NSRect)sidebarAddressFrame;
-- (NSString*)sidebarRowStyleForItem:(ArcItem*)item;  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
+- (NSString*)sidebarRowStyleForItem:(ArcItem*)item;
+// Tests (section 20): the sidebar top button with this action, hovered and/or held down: shown, alpha, white, radius,
+// enabled, tip.
+- (NSDictionary*)navButtonSquareForTest:(NSString*)action hovered:(BOOL)hovered pressed:(BOOL)pressed;
+- (void)navButtonHoldForTest:(NSString*)action;  // shots
+- (BOOL)sidebarRowLiftedForItem:(ArcItem*)item;  // tests  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
 - (void)hoverSidebarItem:(ArcItem*)item;
 - (NSArray<NSString*>*)spaceBarIcons;   // tests: one per Space, "*" marks the current one
 - (void)clickSpaceBarIcon:(NSUInteger)index;

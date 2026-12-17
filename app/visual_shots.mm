@@ -479,6 +479,12 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       if (t) [c clickSidebarItemForTest:t atCellPoint:NSMakePoint(80, 20) clicks:2];
     } else if ([cmd isEqual:@"nav-hover"]) {  // nav-hover <toggle|back|forward|reload>: its hover square
       for (NSString* k in @[ @"toggle", @"back", @"forward", @"reload" ]) [c navButtonStateForTest:k hovered:[k isEqual:arg]];
+    } else if ([cmd isEqual:@"row-press"]) {  // row-press <tab>: the row held down (Arc: already the selected look)
+      ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
+      if (t) [c pressSidebarItem:t down:YES];
+      [c.window.contentView setNeedsDisplay:YES];
+    } else if ([cmd isEqual:@"nav-press"]) {  // nav-press <toggleSidebar:|reloadPage:|...>: that top button held down
+      [c navButtonHoldForTest:arg];
     } else if ([cmd isEqual:@"pill-hover"]) {  // show the address pill's hover row (V69)
       [c setPillHoveredForTest:arg.length == 0 || arg.boolValue];
     } else if ([cmd isEqual:@"fake-extension"] && args.count >= 2) {  // fake-extension <name> <#hex>: a lettered icon
