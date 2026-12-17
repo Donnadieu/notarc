@@ -26,8 +26,16 @@ typedef void (^LittleWindowMoveToSpace)(NSString* url, NSUInteger spaceIndex);
 - (void)openInSpaceAtIndex:(NSUInteger)index;
 // Peek: shown as an overlay attached to `parent`, button reads "Open as Tab", Esc closes it.
 - (void)presentAsPeekOver:(NSWindow*)parent;
-- (void)presentAsPeekOver:(NSWindow*)parent inRect:(NSRect)screenRect;  // the card's frame, in screen points
+// `screenRect` is the area the Peek covers (the parent window's frame); the card sits in it as Arc's does.
+- (void)presentAsPeekOver:(NSWindow*)parent inRect:(NSRect)screenRect;
+// Arc 1.177's Peek buttons: white with the Space's accent icons in light, darker than the frame with white icons in dark.
+- (void)applyPeekColoursFrame:(NSColor*)frame accent:(NSColor*)accent dark:(BOOL)dark;
+// Closes a Peek: tells its owner at once (so the page underneath is usable), then fades the card away.
+- (void)dismissPeek;
+@property(nonatomic, copy) LittleWindowMove onSplit;  // the Peek's split button: the page beside the current tab
 - (NSString*)peekStyleDescription;  // tests
+- (NSString*)peekCardDescription;   // tests: the card, buttons and animations, measured (arc-parity 12)
+- (NSString*)peekAnimationDescription;  // tests: the close animation and whether the window is gone
 // Little Arc look: frame in the Space's colour, the page as a rounded card, the site and an "Open in" capsule on top.
 - (void)applySpaceTint:(NSColor*)tint dark:(BOOL)dark;
 - (NSString*)littleStyleDescription;  // tests

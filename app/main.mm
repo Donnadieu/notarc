@@ -5150,10 +5150,39 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                   [w shouldPeekFromItem:today toURL:@"https://en.wikipedia.org/wiki/Peek"]);
       [w openPeek:@"https://example.net/peeked"];
       BOOL open = [w isPeeking];
-      NSString* peekStyle = w.peekStyle;  // Visual parity V39: Arc's floating card, no title bar, page dimmed
-      BOOL peekLook = [peekStyle isEqual:@"peek=1 titlebar=0 radius=10 buttons=2 clear=1 scrim=1"];
+      // Visual parity V39 and Arc 1.177 (arc-parity 12): a floating card, no title bar, the window frosted behind it,
+      // three round buttons (close, open as tab, split).
+      NSString* peekStyle = w.peekStyle;
+      BOOL peekLook = [peekStyle isEqual:@"peek=1 titlebar=0 radius=10 buttons=3 clear=1 scrim=1"];
       std::printf("SELFTEST-PEEKLOOK card=%d\n", peekLook);
       if (!peekLook) std::printf("SELFTEST-PEEKLOOK-DEBUG %s\n", peekStyle.UTF8String);
+      {  // Arc 1.177's Peek, measured (arc-parity 12, shots/arc/12/peek-card-{light,dark}.png, 1280x800 window): the
+         // card 80% of the window's width, centred, 12 pt from its top and bottom, 10 pt corners, a soft shadow; 13 pt
+         // right of it a column of 34 pt circles, the first 9 pt below the card's top, 43 pt apart: close, open as a
+         // tab, split ("Create Split View"); white with the Space's accent icons in light, dark (darker than the
+         // frame) with white icons in dark, each with a soft shadow. The whole window behind is frosted in the
+         // frame's colour (no black scrim). It opens and closes with a quick fade and scale (no in-between frame was
+         // caught at 10 frames a second): under 0.12 s each way.
+        NSString* pc = [w peekCardForTest];
+        double (^V)(NSString*) = ^double(NSString* k) {
+          NSRange r = [pc rangeOfString:[NSString stringWithFormat:@" %@=", k]];
+          return r.location == NSNotFound ? -999 : [[pc substringFromIndex:NSMaxRange(r)] doubleValue];
+        };
+        double W = V(@"winW"), H = V(@"winH");
+        BOOL dark = V(@"dark") == 1;
+        BOOL card = W > 0 && fabs(V(@"cardW") - round(W * 0.8)) <= 1 && fabs(V(@"cardX") - (W - V(@"cardW")) / 2) <= 1 &&
+                    V(@"cardTop") == 12 && V(@"cardH") == H - 24 && V(@"radius") == 10 && V(@"shadow") == 1;
+        BOOL buttons = V(@"btns") == 3 && V(@"btnD") == 34 && V(@"btnGap") == 13 && V(@"btnTop") == 9 &&
+                       V(@"btnStep") == 43 && [pc containsString:@" order=close,tab,split "] &&
+                       [pc containsString:@" splitTip=Create Split View "] && V(@"btnShadow") == 1;
+        BOOL colours = dark ? V(@"btnDark") == 1 && V(@"iconWhite") == 1 : V(@"btnWhite") == 1 && V(@"iconAccent") == 1;
+        BOOL backdrop = V(@"frosted") == 1 && V(@"within") == 1 && V(@"covers") == 1 && V(@"tintFrame") == 1 &&
+                        fabs(V(@"tintA") - (dark ? 0.7 : 0.8)) < 0.011 && V(@"black") == 0;
+        BOOL in = V(@"in") > 0 && V(@"in") <= 0.12 && V(@"inFrom") == 0 && fabs(V(@"inScale") - 0.97) < 0.001;
+        std::printf("SELFTEST-PEEKCARD card=%d buttons=%d colours=%d backdrop=%d open=%d\n", card, buttons, colours,
+                    backdrop, in);
+        if (!(card && buttons && colours && backdrop && in)) std::printf("SELFTEST-PEEKCARD-DEBUG %s\n", pc.UTF8String);
+      }
       [w promotePeekToTab];
       std::printf("SELFTEST-PEEK opened=%d afterPromote=%d promotedInSidebar=%d\n", open, [w isPeeking],
                   [w tabWithURLPrefix:@"https://example.net/peeked"] != nil);
@@ -5161,6 +5190,22 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w closePeek];
       std::printf("SELFTEST-PEEK afterClose=%d discardedInSidebar=%d\n", [w isPeeking],
                   [w tabWithURLPrefix:@"https://example.net/discarded"] != nil);
+      {  // Arc 1.177 (arc-parity 12): closing fades and shrinks the card away (under 0.12 s), the page underneath
+         // usable at once; then the card's window is gone.
+        NSString* a = [w peekAnimationForTest];
+        double (^V)(NSString*) = ^double(NSString* k) {
+          NSRange r = [a rangeOfString:[NSString stringWithFormat:@" %@=", k]];
+          return r.location == NSNotFound ? -999 : [[a substringFromIndex:NSMaxRange(r)] doubleValue];
+        };
+        BOOL out = V(@"out") > 0 && V(@"out") <= 0.12 && V(@"outTo") == 0 && fabs(V(@"outScale") - 0.97) < 0.001 &&
+                   V(@"fading") == 1 && V(@"key") == 0;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          NSString* b = [w peekAnimationForTest];
+          BOOL gone = [b containsString:@" gone=1"];
+          std::printf("SELFTEST-PEEKANIM close=%d gone=%d\n", out, gone);
+          if (!(out && gone)) std::printf("SELFTEST-PEEKANIM-DEBUG %s | %s\n", a.UTF8String, b.UTF8String);
+        });
+      }
     });
     SelfTestSlot(21, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;

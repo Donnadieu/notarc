@@ -3302,7 +3302,10 @@ static char kSpaceIconFillerKey;
   NSButton* _navReload;  // Arc: turns into Stop (an X) while the page loads
   NSButton* _navToggle;
   NSButton* _navMore;    // Arc's "..." in a narrow sidebar: the toggle and reload
-  NSView* _peekScrim;
+  NSVisualEffectView* _peekScrim;  // Arc 1.177: the window frosted in the frame's colour behind a Peek
+  CALayer* _peekTint;
+  NSUInteger _peekScrimGen;
+  __weak LittleWindowController* _lastPeek;
   NSBox* _updateBanner;
   NSDictionary* _siteSearch;
   NSTextField* _siteCapsule;
@@ -10916,28 +10919,79 @@ static NSString* SiteOf(NSString* url) {
       onClose:^(LittleWindowController*, NSString* closedURL, NSString*, BOOL moved) {
         [weakSelf peekClosed:closedURL moved:moved];
       }];
-  // Arc: the Peek card sits over the page card, a little inset, with the page dimmed behind it.
-  NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
-  NSRect area = NSMakeRect(NSMinX(card) + card.size.width * 0.05, NSMinY(card) + card.size.height * 0.04,
-                           card.size.width * 0.90, card.size.height * 0.96 - 8);
+  _peek.onSplit = ^(NSString* splitURL) { [weakSelf openInSplit:splitURL horizontal:NO]; };
+  _lastPeek = _peek;
+  // Arc 1.177: the card floats over the whole window (sidebar too), which is frosted behind it.
+  BOOL dark = IsDark(self.window.contentView);
+  [_peek applyPeekColoursFrame:[self peekFrameColor] accent:[self libraryAccentColor] dark:dark];
   [self showPeekScrim:YES];
-  [_peek presentAsPeekOver:self.window inRect:area];
+  [_peek presentAsPeekOver:self.window inRect:self.window.frame];
   [self hideToast];
 }
+// The colour of the window's frame: the Space's theme as drawn, else Arc's default Space colours.
+- (NSColor*)peekFrameColor {
+  id first = _themeView.hidden ? nil : _themeGradient.colors.firstObject;
+  if (first) return [NSColor colorWithCGColor:(__bridge CGColorRef)first];
+  return IsDark(self.window.contentView) ? ColorFromHex(@"#120C39") : [NSColor colorWithSRGBRed:0.93 green:0.92 blue:0.97 alpha:1];
+}
 - (void)showPeekScrim:(BOOL)show {
-  if (!show) {
-    [_peekScrim removeFromSuperview];
+  NSUInteger gen = ++_peekScrimGen;
+  if (!show) {  // fades with the card
+    NSVisualEffectView* s = _peekScrim;
+    if (!s.superview) return;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.1;
+      s.animator.alphaValue = 0;
+    }
+        completionHandler:^{
+          if (gen == self->_peekScrimGen) [s removeFromSuperview];
+        }];
     return;
   }
   if (!_peekScrim) {
-    _peekScrim = [[NSView alloc] initWithFrame:NSZeroRect];
+    _peekScrim = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+    _peekScrim.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    _peekScrim.material = NSVisualEffectMaterialFullScreenUI;
+    _peekScrim.state = NSVisualEffectStateActive;
     _peekScrim.wantsLayer = YES;
-    _peekScrim.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.35].CGColor;
-    _peekScrim.layer.cornerRadius = kCardRadius;
+    _peekScrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _peekTint = [CALayer layer];
+    _peekTint.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+    [_peekScrim.layer addSublayer:_peekTint];
   }
-  _peekScrim.frame = _content.frame;
-  [self.window.contentView addSubview:_peekScrim positioned:NSWindowAbove relativeTo:_content];
+  BOOL dark = IsDark(self.window.contentView);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _peekTint.backgroundColor = [[self peekFrameColor] colorWithAlphaComponent:dark ? 0.7 : 0.8].CGColor;  // Arc's frost
+  NSView* root = self.window.contentView;
+  _peekScrim.frame = root.bounds;
+  _peekTint.frame = _peekScrim.bounds;
+  [CATransaction commit];
+  _peekScrim.alphaValue = 1;
+  [root addSubview:_peekScrim positioned:NSWindowAbove relativeTo:nil];
 }
+- (NSString*)peekCardForTest {
+  NSView* root = self.window.contentView;
+  NSColor* tint = [[NSColor colorWithCGColor:_peekTint.backgroundColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSColor* frame = [[self peekFrameColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  BOOL tintFrame = tint && frame && fabs(tint.redComponent - frame.redComponent) < 0.01 &&
+                   fabs(tint.greenComponent - frame.greenComponent) < 0.01 && fabs(tint.blueComponent - frame.blueComponent) < 0.01;
+  BOOL black = NO;
+  for (NSView* v in root.subviews)
+    if (v.layer.backgroundColor && !v.hidden && v.alphaValue > 0) {
+      NSColor* c = [[NSColor colorWithCGColor:v.layer.backgroundColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      if (c.alphaComponent > 0.2 && c.redComponent + c.greenComponent + c.blueComponent < 0.05 && v != _peekScrim &&
+          NSEqualRects(v.frame, _content.frame))
+        black = YES;
+    }
+  return [NSString stringWithFormat:@" dark=%d winW=%.0f winH=%.0f frosted=%d within=%d covers=%d tintFrame=%d tintA=%.2f black=%d%@",
+                                    IsDark(root), NSWidth(root.bounds), NSHeight(root.bounds),
+                                    _peekScrim.superview == root && _peekScrim.state == NSVisualEffectStateActive,
+                                    _peekScrim.blendingMode == NSVisualEffectBlendingModeWithinWindow,
+                                    NSEqualRects(_peekScrim.frame, root.bounds) && root.subviews.lastObject == _peekScrim,
+                                    tintFrame, tint.alphaComponent, black, [_peek peekCardDescription] ?: @" none"];
+}
+- (NSString*)peekAnimationForTest { return [_lastPeek peekAnimationDescription] ?: @" gone=1"; }
 - (NSString*)peekStyle {  // tests (V39)
   return [NSString stringWithFormat:@"%@ scrim=%d", [_peek peekStyleDescription] ?: @"none", _peekScrim.superview != nil];
 }
@@ -11155,7 +11209,7 @@ static NSString* SiteOf(NSString* url) {
 }
 - (BOOL)isPeeking { return _peek != nil; }
 - (void)promotePeekToTab { [_peek openInMainWindow:nil]; }
-- (void)closePeek { [_peek.window close]; }
+- (void)closePeek { [_peek dismissPeek]; }
 
 #pragma mark Spaces
 
