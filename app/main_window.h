@@ -692,6 +692,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)folderRowStateForItem:(ArcItem*)folder;  // tests (V18)
 - (NSString*)peekStyle;                         // tests (V39)
 - (NSString*)littleWindowStyle;                 // tests (V38)
+- (NSString*)littleBarForTest;                  // tests: the newest Little Window's bar, measured (arc-parity 11)
 - (NSString*)speakerStateForItem:(ArcItem*)item;  // tests (V26)
 - (NSDictionary*)speakerLayoutForItem:(ArcItem*)item;  // tests (ROWSPEAKER)
 - (NSString*)crashViewStyleForItem:(ArcItem*)item;  // tests (V10)

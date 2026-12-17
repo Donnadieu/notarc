@@ -31,6 +31,10 @@ typedef void (^LittleWindowMoveToSpace)(NSString* url, NSUInteger spaceIndex);
 // Little Arc look: frame in the Space's colour, the page as a rounded card, the site and an "Open in" capsule on top.
 - (void)applySpaceTint:(NSColor*)tint dark:(BOOL)dark;
 - (NSString*)littleStyleDescription;  // tests
+- (NSString*)littleBarDescription;    // tests: the bar's parts, measured (arc-parity 11)
+// "Open in <Space>": the Space a moved page lands in, and its accent colour.
+@property(nonatomic, copy) NSString* spaceTitle;
+@property(nonatomic, strong) NSColor* accentColor;
 @property(nonatomic, readonly) NSString* currentURL;
 @property(nonatomic, readonly) NSString* pageTitle;
 // Incognito (#40): dark window, nothing saved (in-memory profile), no history, no archive, can't move into a Space.
