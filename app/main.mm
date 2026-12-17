@@ -8356,11 +8356,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           if (it.isSplit && it.children.count == 3 && it.splitFractions.count == 3 &&
               fabs(it.splitFractions[0].doubleValue - 0.5) < 0.03)
             persisted = YES;
-      {  // Visual parity V19: Arc's split row, one icon + title per pane with slashes, other panes dimmed.
-        NSString* sr = group ? [w splitRowStateForItem:group] : @"";
-        BOOL splitRow = [sr isEqual:@"segments=3 slashes=2 dim=2 single=1"];
-        std::printf("SELFTEST-SPLITROW arcStyle=%d\n", splitRow);
-        if (!splitRow) std::printf("SELFTEST-SPLITROW-DEBUG %s\n", sr.UTF8String);
+      {  // Arc 1.177's split row (arc-parity 10, shots/arc/10/sidebar-row-*): a rounded tile per pane side by side
+         // in the row's pill, 4 pt in from it and 4 pt apart, 28 pt tall, each its icon and title, none dimmed, no
+         // slashes. Hovering the row shows an x on each tile (tip "Archive"); the row's own x stays hidden.
+        NSString* sr = group ? [w splitRowStateForItem:group hovered:NO] : @"";
+        NSString* hr = group ? [w splitRowStateForItem:group hovered:YES] : @"";
+        BOOL splitRow = [sr isEqual:@"segments=3 tiles=3 slashes=0 dim=0 single=1 inset=4 h=28 gap=4 x=0 rowX=0"];
+        BOOL hover = [hr isEqual:@"segments=3 tiles=3 slashes=0 dim=0 single=1 inset=4 h=28 gap=4 x=3 rowX=0"] &&
+                     [w splitTileCloseTipForTest:group] && [[w splitTileCloseTipForTest:group] isEqual:@"Archive"];
+        std::printf("SELFTEST-SPLITROW arcStyle=%d hover=%d\n", splitRow, hover);
+        if (!splitRow || !hover) std::printf("SELFTEST-SPLITROW-DEBUG %s | %s\n", sr.UTF8String, hr.UTF8String);
       }
       std::printf("SELFTEST-SPLIT3 oneSidebarItem=%d dividers=%lu dragResized=%d persisted=%d\n", oneItem,
                   (unsigned long)dividers, resized, persisted);
