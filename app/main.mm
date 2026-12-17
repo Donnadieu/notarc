@@ -2696,10 +2696,13 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
             ArcItem* f = nil;
             for (ArcItem* x in w.currentSpace.allTabs)
               if ([x.url hasPrefix:@"https://perm-f.example"]) f = x;
-            WaitUntil(^{ return (BOOL)(f && !f.loading && [f.liveTitle isEqualToString:@"perm"]); }, 10, ^{
-              [w runJS:ask inItem:f];
-              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                [w showItem:f];
+            // A background tab gets its web view when first shown (openInNewTab:background:), so it can't load or ask
+            // before that: waiting here for its page and for an answer always ran out (10 s + 6 s, the slowest check
+            // in parts 3 and 4, which then ran past their 3 minutes on PR #295). It's shown, loads, and asks then.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+              [w showItem:f];
+              WaitUntil(^{ return (BOOL)(f && !f.loading && [f.liveTitle isEqualToString:@"perm"]); }, 10, ^{
+                [w runJS:ask inItem:f];
                 WaitUntil(^{ return (BOOL)[f.liveTitle hasPrefix:@"n:"]; }, 6, ^{
                   std::printf("SELFTEST-PERMBACKGROUND survived=1\n");  // Chromium holds a hidden tab's request; nothing to answer
                   std::printf("PERMBACKGROUND-DEBUG title=%s\n", f.liveTitle.UTF8String ?: "-");
