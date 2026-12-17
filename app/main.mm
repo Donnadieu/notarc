@@ -2144,6 +2144,10 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
         double ct0 = pre.count == 2 ? pre[0].doubleValue : -1, dur = pre.count == 2 ? pre[1].doubleValue : 0;
         CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
         [w setMediaCardHoveredForTest:YES];  // the pointer is on the card: the reopen button shows
+        // ...once the card knows its tab has a video: case=space's tab is in another Space and profile, and on a busy CI
+        // Mac that poll came late, so the click found the button still hidden (PR #294's run 50084080576: hit=hidden).
+        WaitUntil(^{ [w pollMediaNow]; [w setMediaCardHoveredForTest:YES];
+                     return (BOOL)[w.miniPlayerState containsString:@"reopen=1"]; }, 6, ^{
         NSString* hit = [w clickMiniPlayerControl:@"reopen"];
         WaitUntil(floating, 6, ^{
           BOOL floated = floating();
@@ -2174,6 +2178,7 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
             [w runJS:@"document.title='Media test page'" inItem:t];
             next();
           });
+        });
         });
       });
     });
