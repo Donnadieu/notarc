@@ -776,19 +776,22 @@ static void RunTodayHeaderCheck(MainWindowController* w, void (^done)(void)) {
       BOOL clearHover = fabs([C[@"clearInk"] doubleValue] - 0.85) < 0.01 && fabs([D[@"clearInk"] doubleValue] - 0.8) < 0.01;
       BOOL newTab = fabs([A[@"newTabTextX"] doubleValue] - 45) <= 0.5 && fabs([A[@"newTabIconMid"] doubleValue] - 25) <= 1 &&
                     fabs([A[@"newTabInk"] doubleValue] - 0.5) < 0.01 && [A[@"newTabFont"] isEqual:@"14 regular"];
+      // "+ New Tab" was drawn white on a light sidebar after a switch from dark (test Mac, Dec 17): its ink was fixed
+      // when the row was made. It follows the mode as drawn now, in both modes.
+      BOOL newTabFollows = [A[@"newTabInkFollows"] boolValue] && [D[@"newTabInkFollows"] boolValue];
       // Over the line: Clear shows and the New Tab pill stays plain; over the row: both.
       BOOL hoverArea = [lineHover[@"clear"] boolValue] && ![lineHover[@"pill"] boolValue] && [rowHover[@"clear"] boolValue] &&
                        [rowHover[@"pill"] boolValue];
       BOOL click = rowClick && lineClick;
       std::printf("SELFTEST-TODAYHEADER height=%d line=%d lineShort=%d clearPlace=%d clearLook=%d clearInk=%d clearHover=%d "
-                  "newTab=%d hoverArea=%d click=%d\n", height, line, lineShort, clearPlace, clearLook, clearInk, clearHover,
-                  newTab, hoverArea, click);
+                  "newTab=%d newTabFollows=%d hoverArea=%d click=%d\n", height, line, lineShort, clearPlace, clearLook, clearInk,
+                  clearHover, newTab, newTabFollows, hoverArea, click);
       if (!hoverArea)
         std::printf("SELFTEST-TODAYHEADER-DEBUG line=%s row=%s\n",
                     [[lineHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
                     [[rowHover description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
       if (!click) std::printf("SELFTEST-TODAYHEADER-DEBUG rowClick=%d lineClick=%d\n", rowClick, lineClick);
-      if (!(height && line && lineShort && clearPlace && clearLook && clearInk && clearHover && newTab && hoverArea && click))
+      if (!(height && line && lineShort && clearPlace && clearLook && clearInk && clearHover && newTab && newTabFollows && hoverArea && click))
         std::printf("SELFTEST-TODAYHEADER-DEBUG A=%s B=%s C=%s D=%s\n",
                     [[A description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
                     [[B description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String,
@@ -974,8 +977,273 @@ static void RunSpaceTitleCheck(MainWindowController* w, void (^done)(void)) {
   });
 }
 
+// SELFTEST-PEEKBUTTONS: with the sidebar hidden, the floating sidebar that slides out shows the window's close,
+// minimise and zoom buttons in its top row, as Arc's does (shots/arc/2/sidebar-hidden-edge-hover-*). With Chrome-style
+// pages the floating sidebar is a window of its own above the page and covered NotArc's real buttons (test Mac, Dec 17).
+// Fields: shown (at each button's spot, the top window has a visible button there), acts (that button closes, minimises
+// or zooms NotArc's window, not the floating sidebar's), placed (the three sit on the sidebar's top row, left to right,
+// inside the floating sidebar), gone (once it hides, NotArc's own buttons are hidden again, no stray copies on screen).
+static void RunPeekButtonsCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  BOOL wasHidden = [w sidebarHidden];
+  if (!wasHidden) [w toggleSidebar:nil];
+  After(0.6, ^{
+    [w beginSidebarPeekForTest];
+    After(0.6, ^{
+      BOOL shown = YES, acts = YES, placed = YES;
+      NSMutableString* dbg = [NSMutableString string];
+      NSPoint toggle = [w sidebarToggleScreenPoint];  // the top row's sidebar toggle, right of the three buttons
+      CGFloat lastX = -1;
+      SEL acts3[3] = {@selector(performClose:), @selector(performMiniaturize:), @selector(performZoom:)};
+      NSWindowButton kinds[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+      for (int i = 0; i < 3; ++i) {
+        NSButton* real = [win standardWindowButton:kinds[i]];
+        NSPoint at = [win convertPointToScreen:[real convertPoint:NSMakePoint(NSMidX(real.bounds), NSMidY(real.bounds)) toView:nil]];
+        NSWindow* top = [w topWindowAtScreenPointForTest:at];
+        NSView* frameView = top.contentView.superview ?: top.contentView;
+        NSView* hit = [frameView hitTest:[top convertPointFromScreen:at]];
+        while (hit && ![hit isKindOfClass:NSButton.class]) hit = hit.superview;
+        NSButton* b = (NSButton*)hit;
+        BOOL visible = b && !b.hidden && b.alphaValue > 0.5 && !real.hidden;
+        BOOL right = b && ((b == real && top == win) || (b.action == acts3[i] && b.target == win));
+        [dbg appendFormat:@" b%d:top=%@ hit=%@ realHidden=%d action=%@", i, top == win ? @"main" : NSStringFromClass(top.class),
+                          b ? NSStringFromClass(b.class) : @"nil", real.hidden, b ? NSStringFromSelector(b.action) : @"-"];
+        if (!visible) shown = NO;
+        if (!right) acts = NO;
+        NSRect panel = w.sidebarToggleWindow.frame;
+        if (at.x <= lastX || at.x >= toggle.x || !NSPointInRect(at, panel) || fabs(at.y - toggle.y) > 1) placed = NO;
+        if (i == 0) [dbg appendFormat:@" close@%.1f,%.1f toggle@%.1f,%.1f panelX=%.1f", at.x, at.y, toggle.x, toggle.y, NSMinX(panel)];
+        // As docked: the close button's centre 19.5 pt in from the sidebar's left edge (Arc: 20).
+        if (i == 0 && fabs(at.x - (NSMinX(panel) + [w sidebarPeekInsetForTest] + 19.5)) > 1) placed = NO;
+        lastX = at.x;
+      }
+      [w endSidebarPeekForTest];
+      After(0.4, ^{
+        BOOL gone = YES;
+        for (NSWindow* x in NSApp.windows)
+          if (x != win && x.isVisible && x.parentWindow == win && [x isKindOfClass:NSPanel.class]) gone = NO;
+        for (NSWindowButton k : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton})
+          if (![win standardWindowButton:k].hidden && [w sidebarHidden] && ![w toolbarShown]) gone = NO;
+        if (!wasHidden) [w toggleSidebar:nil];
+        std::printf("SELFTEST-PEEKBUTTONS shown=%d acts=%d placed=%d gone=%d\n", shown, acts, placed, gone);
+        if (!(shown && acts && placed && gone)) std::printf("SELFTEST-PEEKBUTTONS-DEBUG%s\n", dbg.UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-FULLSCREENLAYOUT: the page card in macOS full screen, as in Arc 1.177 (test Mac, Dec 17,
+// shots/arc/2/fullscreen-*). shownInset: with the sidebar shown it stays docked and the card keeps its 10 pt inset and
+// radius. hiddenFills: with the sidebar hidden the card fills the whole screen, edge to edge, square corners.
+// edgeReachable: the 6 pt edge strip is the top window at the screen's left edge, above the page.
+// peekNoButtons: the floating sidebar there has no window buttons (macOS shows them only with the menu bar).
+// exitBack: out of full screen, the hidden sidebar's card has its 10 pt margin and radius again.
+static void RunFullScreenLayoutCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  // ways: every way in reaches macOS full screen (Omar, Dec 15): View > Enter Full Screen on Ctrl+Cmd+F (Fn/Globe+F
+  // runs that menu item), and the green button, which macOS makes a full-screen button for a resizable window that
+  // allows full screen (seen filling the test Mac's 1728x1117 screen all three ways, arcvm/sec2_notarc_full.json).
+  NSMenuItem* enter = nil;
+  for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+    for (NSMenuItem* it in top.submenu.itemArray)
+      if (it.action == @selector(toggleFullScreen:)) enter = it;
+  NSWindowCollectionBehavior cb = win.collectionBehavior;
+  BOOL ways = enter && [enter.keyEquivalent isEqualToString:@"f"] &&
+              (enter.keyEquivalentModifierMask & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) ==
+                  (NSEventModifierFlagCommand | NSEventModifierFlagControl) &&
+              (win.styleMask & NSWindowStyleMaskResizable) && !(cb & NSWindowCollectionBehaviorFullScreenNone) &&
+              !(cb & NSWindowCollectionBehaviorFullScreenAuxiliary) && [win standardWindowButton:NSWindowZoomButton] != nil;
+  if ([w sidebarHidden]) [w toggleSidebar:nil];
+  [w setNativeFullScreenForTest:YES];
+  NSRect b = win.contentView.bounds, c = w.pageCardFrame;
+  BOOL shownInset = NSMinX(c) == w.sidebarWidth && NSMaxX(b) - NSMaxX(c) == 10 && NSMinY(c) == 10 &&
+                    NSMaxY(b) - NSMaxY(c) == 10 && w.pageCardRadius == 8;
+  NSString* shownDbg = NSStringFromRect(c);
+  [w toggleSidebar:nil];
+  After(0.5, ^{
+    NSRect c2 = w.pageCardFrame, b2 = win.contentView.bounds;
+    BOOL hiddenFills = NSEqualRects(c2, b2) && w.pageCardRadius == 0;
+    NSString* hiddenDbg = NSStringFromRect(c2);
+    // edgeReachable: the page now reaches the screen's left edge, so the edge strip must stay on top of it (Chrome-style
+    // pages are windows above this one) or hovering there could never bring the sidebar back.
+    NSRect wf = win.frame;
+    NSPoint edge = NSMakePoint(NSMinX(wf) + 2, NSMidY(wf));
+    NSWindow* top = [w topWindowAtScreenPointForTest:edge];
+    BOOL edgeReachable = top && [w edgeStripWindowForTest] == top;
+    [w beginSidebarPeekForTest];
+    After(0.5, ^{
+      BOOL peekNoButtons = [w.sidebarPeekState hasPrefix:@"peeking=1"];
+      NSWindow* panel = w.sidebarToggleWindow;
+      for (NSView* v in @[ panel.contentView ?: [NSView new] ])
+        for (NSView* sub in v.subviews)
+          for (NSView* x in sub.subviews)
+            if ([x isKindOfClass:NSButton.class] && ((NSButton*)x).action == @selector(performClose:) && !x.isHiddenOrHasHiddenAncestor)
+              peekNoButtons = NO;
+      [w endSidebarPeekForTest];
+      [w setNativeFullScreenForTest:NO];
+      After(0.3, ^{
+        NSRect c3 = w.pageCardFrame, b3 = win.contentView.bounds;
+        BOOL exitBack = NSMinX(c3) == 10 && NSMaxX(b3) - NSMaxX(c3) == 10 && NSMinY(c3) == 10 &&
+                        NSMaxY(b3) - NSMaxY(c3) == 10 && w.pageCardRadius == 8;
+        [w toggleSidebar:nil];
+        std::printf("SELFTEST-FULLSCREENLAYOUT ways=%d shownInset=%d hiddenFills=%d edgeReachable=%d peekNoButtons=%d exitBack=%d\n",
+                    ways, shownInset, hiddenFills, edgeReachable, peekNoButtons, exitBack);
+        if (!(ways && shownInset && hiddenFills && edgeReachable && peekNoButtons && exitBack))
+          std::printf("SELFTEST-FULLSCREENLAYOUT-DEBUG bounds=%s shown=%s hidden=%s exit=%s\n", NSStringFromRect(b).UTF8String,
+                      shownDbg.UTF8String, hiddenDbg.UTF8String, NSStringFromRect(c3).UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-TOOLBARLOOK: View > Show Toolbar (Shift+Cmd+D) as in Arc 1.177 (test Mac, Dec 17,
+// shots/arc/2/toolbar-mode-*). inCard: a 32 pt bar is the top of the page card (same left and width, 10 pt under the
+// window top), the page right under it. nav: back, forward, reload at its left, centred 21 / 58 / 95 pt into the card
+// and on the bar's middle. right: Site Controls then Split View at its right end. domain: the site (host without "www.")
+// centred on the card, a link icon left of it, #616161 text. look: #f3f3f3 bar with a #e2e2e2 line under it, in light
+// and dark alike. lean: the sidebar drops its address pill and back / forward / reload, keeps its toggle, and what's
+// under the pill moves up 46 pt. back: hiding the toolbar brings the sidebar's pill and buttons back.
+static void RunToolbarLookCheck(MainWindowController* w, void (^done)(void)) {
+  if ([w sidebarHidden]) [w toggleSidebar:nil];
+  BOOL wasShown = [w toolbarShown];
+  if (wasShown) [w toggleToolbar:nil];
+  NSDictionary* before = [w toolbarLookForTest];
+  [w toggleToolbar:nil];
+  After(0.4, ^{
+    NSDictionary* d = [w toolbarLookForTest];
+    NSRect bar = [d[@"bar"] rectValue], card = [d[@"page"] rectValue], b = [d[@"bounds"] rectValue];
+    BOOL inCard = [w toolbarShown] && NSMinX(bar) == NSMinX(card) && NSWidth(bar) == NSWidth(card) &&
+                  NSMaxY(bar) == NSMaxY(b) - 10 && NSHeight(bar) == 32 && NSMaxY(card) == NSMinY(bar);
+    NSArray* btns = d[@"buttons"];
+    BOOL nav = btns.count >= 3, right = btns.count == 5;
+    NSArray* want = @[ @"goBack:", @"goForward:", @"reloadPage:" ];
+    CGFloat cx[3] = {21, 58, 95};
+    for (NSUInteger i = 0; nav && i < 3; ++i) {
+      NSRect f = [btns[i][@"frame"] rectValue];
+      if (![btns[i][@"action"] isEqual:want[i]] || fabs(NSMidX(f) - NSMinX(bar) - cx[i]) > 1 || fabs(NSMidY(f) - NSMidY(bar)) > 1)
+        nav = NO;
+    }
+    if (right) {
+      NSRect f3 = [btns[3][@"frame"] rectValue], f4 = [btns[4][@"frame"] rectValue];
+      right = [btns[3][@"action"] isEqual:@"showSiteSettings:"] && [btns[4][@"action"] isEqual:@"addVerticalSplit:"] &&
+              NSMaxX(f3) <= NSMinX(f4) && NSMaxX(bar) - NSMaxX(f4) <= 8 && NSMaxX(bar) - NSMaxX(f4) >= 2;
+    }
+    NSRect label = [d[@"domainFrame"] rectValue], icon = [d[@"iconFrame"] rectValue];
+    NSString* host = [NSURL URLWithString:d[@"url"] ?: @""].host ?: @"";
+    if ([host hasPrefix:@"www."]) host = [host substringFromIndex:4];
+    BOOL domain = [d[@"domain"] isEqual:host] && fabs(NSMidX(label) - NSMidX(card)) <= 1 && NSMaxX(icon) <= NSMinX(label) &&
+                  NSMinX(label) - NSMaxX(icon) <= 12 && fabs(NSMidY(icon) - NSMidY(bar)) <= 1.5 &&
+                  [d[@"domainInk"] isEqual:@"616161"];
+    BOOL look = [d[@"barColor"] isEqual:@"f3f3f3"] && [d[@"lineColor"] isEqual:@"e2e2e2"];
+    BOOL lean = [d[@"pillHidden"] boolValue] && [d[@"navHidden"] boolValue] && ![d[@"toggleHidden"] boolValue] &&
+                ![before[@"pillHidden"] boolValue] && [before[@"contentTop"] doubleValue] - [d[@"contentTop"] doubleValue] == 46;
+    NSAppearance* oldLook = w.window.appearance;
+    w.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    After(0.3, ^{
+      NSDictionary* dk = [w toolbarLookForTest];
+      BOOL lookDark = [dk[@"barColor"] isEqual:@"f3f3f3"] && [dk[@"lineColor"] isEqual:@"e2e2e2"] &&
+                      [dk[@"domainInk"] isEqual:@"616161"];
+      w.window.appearance = oldLook;
+      [w toggleToolbar:nil];
+      After(0.3, ^{
+        NSDictionary* a = [w toolbarLookForTest];
+        BOOL back = ![w toolbarShown] && ![a[@"pillHidden"] boolValue] && ![a[@"navHidden"] boolValue] &&
+                    [a[@"contentTop"] isEqual:before[@"contentTop"]];
+        if (wasShown) [w toggleToolbar:nil];
+        std::printf("SELFTEST-TOOLBARLOOK inCard=%d nav=%d right=%d domain=%d look=%d lookDark=%d lean=%d back=%d\n", inCard,
+                    nav, right, domain, look, lookDark, lean, back);
+        if (!(inCard && nav && right && domain && look && lookDark && lean && back))
+          std::printf("SELFTEST-TOOLBARLOOK-DEBUG before=%s shown=%s dark=%s\n",
+                      [before description].UTF8String, [d description].UTF8String, [dk description].UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-NEWWINDOWLOOK: File > New Window as in Arc 1.177 (test Mac, Dec 17, shots/arc/2/new-window-*, arcvm/sec2d.json).
+// cascade: the new window is the same size, 29 pt right of and 29 pt below the one it came from. pill: with no page
+// shown its address pill reads "Search or Enter URL..." (Arc's placeholder). restored: saved and opened again (next
+// launch), it comes back at that size and place. closed: both extra windows are gone afterwards.
+static void RunNewWindowLookCheck(MainWindowController* w, void (^done)(void)) {
+  NSUInteger before = [MainWindowController openWindowCount];
+  [w newWindow:nil];
+  After(0.6, ^{
+    MainWindowController* w2 = nil;
+    for (MainWindowController* x in [MainWindowController allWindowControllersForTest])
+      if (x != w && !x.isMainWindowController) w2 = x;
+    NSRect f = w.window.frame, g = w2.window.frame;
+    BOOL cascade = w2 && NSEqualSizes(f.size, g.size) && NSMinX(g) - NSMinX(f) == 29 && NSMaxY(f) - NSMaxY(g) == 29;
+    BOOL pill = w2 && !w2.shownItem && [w2.sidebarAddressPlaceholder isEqualToString:@"Search or Enter URL..."];
+    NSArray<NSDictionary*>* list = [MainWindowController windowStateList];
+    [w2.window close];
+    After(0.5, ^{
+      NSArray<MainWindowController*>* again = [w restoreWindowsFromList:list];
+      MainWindowController* w3 = again.firstObject;
+      BOOL restored = again.count == 1 && NSEqualRects(w3.window.frame, g);
+      NSString* dbg = [NSString stringWithFormat:@"main=%@ new=%@ again=%@ placeholder=%@", NSStringFromRect(f), NSStringFromRect(g),
+                                                 NSStringFromRect(w3.window.frame), w2.sidebarAddressPlaceholder];
+      [w3.window close];
+      After(0.5, ^{
+        BOOL closed = [MainWindowController openWindowCount] == before;
+        std::printf("SELFTEST-NEWWINDOWLOOK cascade=%d pill=%d restored=%d closed=%d\n", cascade, pill, restored, closed);
+        if (!(cascade && pill && restored && closed)) std::printf("SELFTEST-NEWWINDOWLOOK-DEBUG %s\n", dbg.UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+    });
+  });
+}
+
+// SELFTEST-INCOGNITOLOOK: File > New Incognito Window as in Arc 1.177 (test Mac, Dec 17, shots/arc/2/incognito-window-*,
+// arcvm/sec2d.json). window: a full browser window (not a Little window), same size, cascaded +29, +29. frame: an
+// opaque #0d0f13 frame and an empty #1e2023 page card, dark in light mode too. sidebar: "Incognito Tabs" heading, no
+// Favorites, no Pinned section, the pill reads "Search or Enter URL...". apart: its Space is its own (not added to the
+// other windows' Spaces, not saved with the windows). memory: its tab runs in the in-memory incognito profile.
+// wiped: closing it closes the window and forgets that profile.
+static void RunIncognitoLookCheck(MainWindowController* w, void (^done)(void)) {
+  NSUInteger before = [MainWindowController openWindowCount], spacesBefore = w.spaces.count;
+  [w newIncognitoWindow:nil];
+  After(1.0, ^{
+    MainWindowController* iw = nil;
+    for (MainWindowController* x in [MainWindowController allWindowControllersForTest])
+      if (x.isIncognito) iw = x;
+    NSRect f = w.window.frame, g = iw.window.frame;
+    BOOL window = iw && NSEqualSizes(f.size, g.size) && NSMinX(g) - NSMinX(f) == 29 && NSMaxY(f) - NSMaxY(g) == 29;
+    NSDictionary* d = [iw incognitoLookForTest];
+    BOOL frame = [d[@"frameColor"] isEqual:@"0d0f13"] && [d[@"frameCover"] doubleValue] == 1 && [d[@"cardFill"] isEqual:@"1e2023"] &&
+                 [d[@"appearance"] isEqual:NSAppearanceNameDarkAqua];
+    BOOL sidebar = [d[@"title"] isEqual:@"Incognito Tabs"] && ![d[@"favorites"] boolValue] && ![d[@"pinned"] boolValue] &&
+                   [iw.sidebarAddressPlaceholder isEqualToString:@"Search or Enter URL..."];
+    BOOL apart = iw && w.spaces.count == spacesBefore && ![w.spaces containsObject:iw.currentSpace];
+    for (NSDictionary* s in [MainWindowController windowStateList])
+      if ([s[@"space"] isEqual:iw.currentSpace.spaceID]) apart = NO;
+    [iw openInNewTab:@"about:blank"];
+    After(1.5, ^{
+      BOOL memory = [iw shownTabUsesIncognitoContextForTest] && ![w incognitoContextIsOnDisk];
+      NSString* dbg = [NSString stringWithFormat:@"main=%@ incog=%@ look=%@ shown=%@ tabs=%lu", NSStringFromRect(f), NSStringFromRect(g), d,
+                                                 iw.shownItem.url, (unsigned long)iw.currentSpace.allTabs.count];
+      [iw.window close];
+      After(0.5, ^{
+        BOOL wiped = [MainWindowController openWindowCount] == before && [w incognitoWindowCount] == 0 && ![w incognitoContextAliveForTest];
+        std::printf("SELFTEST-INCOGNITOLOOK window=%d frame=%d sidebar=%d apart=%d memory=%d wiped=%d\n", window, frame, sidebar,
+                    apart, memory, wiped);
+        if (!(window && frame && sidebar && apart && memory && wiped))
+          std::printf("SELFTEST-INCOGNITOLOOK-DEBUG %s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+        std::fflush(stdout);
+        done();
+      });
+    });
+  });
+}
+
 void RunWindowSidebarChecks(MainWindowController* window, void (^then)(void)) {
-  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); });
+  RunStatusBubbleCheck(window, ^{ RunReduceMotionCheck(window, ^{ RunToastLookCheck(window, ^{ RunSidebarDoubleClickCheck(window, ^{ RunWindowMinSizeCheck(window, ^{ RunWindowDragCheck(window, ^{ RunLoadingBarCheck(window, ^{ RunSidebarWidthCheck(window, ^{ RunNavButtonsCheck(window, ^{ RunPillLookCheck(window, ^{ RunBottomBarCheck(window, ^{ RunLibraryRailCheck(window, ^{ RunTodayHeaderCheck(window, ^{ RunTabRowCheck(window, ^{ RunSpaceTitleCheck(window, ^{ RunPeekButtonsCheck(window, ^{ RunFullScreenLayoutCheck(window, ^{ RunToolbarLookCheck(window, ^{ RunNewWindowLookCheck(window, ^{ RunIncognitoLookCheck(window, then); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
@@ -993,6 +1261,26 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"tabrow"]) {
     After(3, ^{ RunTabRowCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"incognitolook"]) {
+    After(3, ^{ RunIncognitoLookCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"newwindowlook"]) {
+    After(3, ^{ RunNewWindowLookCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"toolbarlook"]) {
+    After(3, ^{ RunToolbarLookCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"fullscreenlayout"]) {
+    After(3, ^{ RunFullScreenLayoutCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"peekbuttons"]) {
+    After(3, ^{ RunPeekButtonsCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"todayheader"]) {

@@ -661,6 +661,16 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)setPillHoveredForTest:(BOOL)hovered;
 - (void)updateNavButtons;
 - (NSString*)sidebarPeekState;                  // tests (V23)
+- (void)setNativeFullScreenForTest:(BOOL)on;  // tests: lay out as in macOS full screen (a hidden window never enters it)
+- (CGFloat)sidebarPeekInsetForTest;
+- (NSDictionary*)toolbarLookForTest;
+- (NSWindow*)edgeStripWindowForTest;  // the window holding the left-edge hover strip (nil when there's none)
+@property(nonatomic, readonly) BOOL isIncognito;  // an Arc incognito window: its own in-memory Space, never saved
+- (NSDictionary*)incognitoLookForTest;            // tests: frame and card colours, appearance, heading, sections
+- (BOOL)shownTabUsesIncognitoContextForTest;
+- (BOOL)incognitoContextAliveForTest;
++ (NSArray<MainWindowController*>*)allWindowControllersForTest;
+- (NSString*)sidebarAddressPlaceholder;  // the pill's placeholder while no page is shown ("" when a page is)  // tests: the toolbar's frames, buttons, domain, colours, and the sidebar's top  // tests: the sidebar's left edge in the window it's in (floating: its own)
 - (void)beginSidebarPeekForTest;
 - (void)endSidebarPeekForTest;
 - (BOOL)sidebarDimmedForTest:(BOOL)inactive;    // tests (V8)

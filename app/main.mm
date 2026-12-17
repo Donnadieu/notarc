@@ -5045,14 +5045,16 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w openIncognitoWindow:@"https://example.com/incognito-selftest"];
         WaitUntil(^{ return (BOOL)([w incognitoWindowCount] == 1); }, 10, ^{
           BOOL inMemory = ![w incognitoContextIsOnDisk];
-          LittleWindowController* iw = nil;
-          for (NSWindow* win in NSApp.windows)
-            if ([win.windowController isKindOfClass:LittleWindowController.class] && ((LittleWindowController*)win.windowController).incognito)
-              iw = win.windowController;
+          // Arc 1.177: an incognito window is a whole browser window of its own (window & sidebar parity, Dec 17).
+          MainWindowController* iw = nil;
+          for (MainWindowController* x in [MainWindowController allWindowControllersForTest])
+            if (x.isIncognito) iw = x;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             BOOL dark = [iw.window.appearance.name isEqualToString:NSAppearanceNameDarkAqua];
-            [iw openInMainWindow:nil];  // must not move into a Space
-            BOOL stayed = iw.window.isVisible || [w incognitoWindowCount] == 1;
+            ArcItem* page = iw.shownItem;
+            [iw moveShownToMainWindow:nil];  // must not move into a Space
+            BOOL stayed = iw && page && [iw.currentSpace.allTabs containsObject:page] && [w incognitoWindowCount] == 1 &&
+                          ![w tabWithURLPrefix:@"https://example.com/incognito-selftest"];
             [iw.window close];
             BOOL wiped = [w incognitoWindowCount] == 0 && !w.incognitoContextIsOnDisk;
             (void)histBefore; (void)archBefore;  // other tests add visits meanwhile; look for this page only
@@ -5171,8 +5173,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         BOOL dark = w.sidebarIsDark && [[w sidebarRowStyleForItem:sel] containsString:@"alpha=0.20"];
         NSString* edgeDark = w.pageCardEdgeStyle;
         BOOL edge = [edgeLight isEqualToString:@"border=0.05 shadow=0.10"] && [edgeDark isEqualToString:@"border=0.05 shadow=0.00"];
-        BOOL frame = w.pageCardRadius == 8 && NSMaxX(w.pageCardFrame) == NSMaxX(w.window.contentView.bounds) - 9 &&
-                     NSMinY(w.pageCardFrame) == 9;
+        // Arc 1.177 (test Mac, Dec 17, shots/arc/2/window-frame-dark.png): the card sits 10 pt in on the top, right and
+        // bottom (1.169 was measured at 9 on the right and bottom).
+        BOOL frame = w.pageCardRadius == 8 && NSMaxX(w.pageCardFrame) == NSMaxX(w.window.contentView.bounds) - 10 &&
+                     NSMinY(w.pageCardFrame) == 10;
         std::printf("SELFTEST-FRAME edge=%d frame=%d light=[%s] dark=[%s]\n", edge, frame, edgeLight.UTF8String,
                     edgeDark.UTF8String);
         [w setColorScheme:nil forSpace:sp];
@@ -5273,10 +5277,11 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     SelfTestSlot(44, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL before = w.sidebarHidden;
-      // Arc layout: the default sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
+      // Arc layout: the default sidebar, page card inset 10 top / 10 right / 10 bottom (Arc 1.177, test Mac Dec 17,
+      // shots/arc/2/window-frame-dark.png), radius 8; full window in focus mode.
       NSRect wb = w.window.contentView.bounds, cf = w.pageCardFrame;
-      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == w.sidebarWidth && cf.origin.y == 9 &&
-                    NSMaxX(wb) - NSMaxX(cf) == 9 && NSMaxY(wb) - NSMaxY(cf) == 10 && w.pageCardRadius == 8;
+      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == w.sidebarWidth && cf.origin.y == 10 &&
+                    NSMaxX(wb) - NSMaxX(cf) == 10 && NSMaxY(wb) - NSMaxY(cf) == 10 && w.pageCardRadius == 8;
       // Arc sidebar top: 36 pt address pill, 8 pt from the left, 46 pt below the window top, showing the site.
       NSRect pf = w.sidebarAddressFrame;
       NSString* host = [NSURL URLWithString:w.currentURL].host ?: @"";
@@ -6591,8 +6596,11 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         NSRect pane = [[w paneFrames].firstObject rectValue];
         BOOL below = NSMaxY(pane) <= w.window.contentView.bounds.size.height - 30;
         [w submitToolbarAddress:@"example.org/toolbar-typed"];
+        // The toolbar takes the sidebar's address pill (Arc), so it stays off while other timed checks use the pill.
+        [w toggleToolbar:nil];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
           [w showItem:t];  // other timed checks may have switched tabs meanwhile
+          [w toggleToolbar:nil];
           BOOL navigated = [t.url hasPrefix:@"https://example.org/toolbar-typed"] &&
                            [w.toolbarAddress hasPrefix:@"https://example.org/toolbar-typed"];
           [w toggleToolbar:nil];

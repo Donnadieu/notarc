@@ -250,6 +250,7 @@ static void KeepOverlaysAbovePages(NSWindow* main) {
   content.wantsLayer = YES;
   CALayer* card = _placeholder.superview.layer;
   content.layer.cornerRadius = card ? card.cornerRadius : 10;
+  if (card) content.layer.maskedCorners = card.maskedCorners;  // with the toolbar on top, only the bottom ones
   content.layer.cornerCurve = kCACornerCurveContinuous;
   content.layer.masksToBounds = YES;
 }

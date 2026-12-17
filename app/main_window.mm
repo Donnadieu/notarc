@@ -81,8 +81,9 @@ static CGFloat SavedSidebarWidth() {
 static NSPasteboardType const kSidebarItemPasteboardType = @"io.github.donnadieu.notarc.sidebar-item";
 
 namespace {
-// The page sits in a rounded card on the Space colour, as in Arc (measured from Arc 1.169):
-constexpr CGFloat kCardInsetTop = 10, kCardInsetSide = 9, kCardInsetBottom = 9, kCardRadius = 8;
+// The page sits in a rounded card on the Space colour, as in Arc: 10 pt in on the top, right and bottom (Arc 1.177, test
+// Mac Dec 17, shots/arc/2/window-frame-dark.png; 1.169 had 9 on the right and bottom).
+constexpr CGFloat kCardInsetTop = 10, kCardInsetSide = 10, kCardInsetBottom = 10, kCardRadius = 8;
 
 // Chrome-style request contexts initialise asynchronously; browsers created before that fail.
 class SpaceContextHandler : public CefRequestContextHandler {
@@ -166,7 +167,7 @@ static NSColor* ColorFromHex(NSString* hex) {
   return [NSColor colorWithSRGBRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
 }
 
-static const CGFloat kToolbarHeight = 38;
+static const CGFloat kToolbarHeight = 32;  // Arc 1.177
 static const CGFloat kSidebarTopStrip = 47;
 static const NSSize kWindowMinSize = {470, 382};  // Arc 1.177's smallest main window (shots/arc/2/window-minimum-size)  // the sidebar's top line (window buttons, toggle, back/forward/reload)
 // How much of the frame's blur the Space colour covers: Arc lets the desktop show through its frame. 0.30.13 covered
@@ -601,6 +602,19 @@ constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6,
                   kNewTabHeaderHeight = 60;  // Arc 1.177: the Pinned/Today line 29.5 pt above the New Tab text's middle
 // Arc's default (unthemed) dark Space: deep indigo, slightly lighter at the bottom; text is lavender, not white.
 static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 255.0 green:0xd9 / 255.0 blue:0xfe / 255.0 alpha:1]; }
+// Sidebar row ink: black in light, white in dark, at `alpha`, resolved when drawn, so a row made in one mode is right
+// in the other ("+ New Tab" stayed white on a light sidebar after a switch from dark, test Mac Dec 17).
+static NSColor* SidebarInk(CGFloat alpha) {
+  static NSMutableDictionary<NSNumber*, NSColor*>* cache = [NSMutableDictionary dictionary];
+  NSNumber* k = @(alpha);
+  if (NSColor* c = cache[k]) return c;
+  NSColor* c = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* a) {
+    BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
+    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:alpha];
+  }];
+  cache[k] = c;
+  return c;
+}
 
 // Arc's sidebar icons (traffic-light row, Library, "+"): white ~60% on a dark Space, black ~45% on a light one
 // (measured from Omar's Arc screenshot: #9F9CAF over #120D39).
@@ -2041,8 +2055,42 @@ static NSColor* SpaceTitleGlyphColor(void) {
 @property(nonatomic) BOOL countsWindowDrags;  // tests: count window drags instead of running them
 @property(nonatomic) NSInteger windowDrags;
 @end
+// The close, minimise and zoom buttons shown in the floating sidebar's own window (Chrome-style pages): AppKit's
+// standard buttons, acting on the browser window. As a group they show their glyphs together under the pointer.
+@interface PeekWindowButtons : NSView
+@property(nonatomic) BOOL pointerInside;
+@end
+@implementation PeekWindowButtons
+- (void)updateTrackingAreas {
+  for (NSTrackingArea* a in self.trackingAreas) [self removeTrackingArea:a];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+  [super updateTrackingAreas];
+}
+- (void)setPointerInside:(BOOL)inside {
+  _pointerInside = inside;
+  for (NSView* b in self.subviews) b.needsDisplay = YES;
+}
+- (void)mouseEntered:(NSEvent*)e { self.pointerInside = YES; }
+- (void)mouseExited:(NSEvent*)e { self.pointerInside = NO; }
+- (BOOL)_mouseInGroup:(NSButton*)b { return _pointerInside; }  // AppKit asks the buttons' superview
+@end
+
 @implementation NotArcBrowserWindow
 - (BOOL)hasKeyAppearance { return YES; }
+// AppKit's NSWindow answers -toggleSidebar: itself (for a split view sidebar NotArc doesn't have) and greys it out, and it
+// sits before the controller in the responder chain: View > Show/Hide Sidebar and Cmd-S did nothing (test Mac, Dec 17).
+// NotArc's sidebar is the controller's.
+- (IBAction)toggleSidebar:(id)sender {
+  if ([self.delegate isKindOfClass:MainWindowController.class]) [(MainWindowController*)self.delegate toggleSidebar:sender];
+}
+- (BOOL)validateMenuItem:(NSMenuItem*)mi {
+  if (mi.action == @selector(toggleSidebar:) && [self.delegate isKindOfClass:MainWindowController.class])
+    return [(MainWindowController*)self.delegate validateMenuItem:mi];
+  return [super validateMenuItem:mi];
+}
 // Window drags, as in Arc: a press on the window's own chrome moves it, wherever that is (AppKit alone only moves a
 // window from its title bar strip), and a press on the page never does (AppKit moved it from the page's top 20 pt).
 - (void)sendEvent:(NSEvent*)e {
@@ -2086,6 +2134,7 @@ static NSColor* SpaceTitleGlyphColor(void) {
 @end
 
 @interface MainWindowController ()
+- (BOOL)inNativeFullScreen;
 - (BOOL)canDropOnPage:(id<NSDraggingInfo>)info;
 - (BOOL)dropOnPage:(id<NSDraggingInfo>)info side:(NSInteger)side;
 - (NSDragOperation)pageDragMoved:(id<NSDraggingInfo>)info;
@@ -2805,6 +2854,8 @@ static MainWindowController* OwnerOf(int browserId, MainWindowController* fallba
 static __weak MainWindowController* gMainWindow;
 static __weak MainWindowController* gFrontWindow;  // the browser window last in front (links from other apps open there)
 static NSMutableArray<MainWindowController*>* gWindows;
+// An incognito window's Space names this profile: never a Chromium folder (they have no parentheses), never on disk.
+static NSString* const kIncognitoProfile = @"(incognito)";
 static BOOL gQuitting = NO;  // quitting closes every window, but the other windows should come back next launch
 
 @interface MainWindowController () <SpaceDotsDropOwner>
@@ -2880,11 +2931,17 @@ static char kSpaceIconFillerKey;
   NSInteger _restartToUpdateClicks;
   BOOL _sidebarPeeking;      // the hidden sidebar shown floating over the page (pointer at the left edge)
   NSView* _edgeStrip;        // 6 pt strip at the window's left edge while the sidebar is hidden
+  NSPanel* _edgePanel;       // Chrome-style pages reaching the left edge: the strip's own window above them
   HoverTracker* _edgeTracker;
   HoverTracker* _peekTracker;
   NSTrackingArea* _peekArea;
   id _pointerMonitor;        // pointer moves anywhere in this window (page windows included): the left-edge reveal
   NSPanel* _peekPanel;       // Chrome-style pages: the floating sidebar's own window, above the page windows
+  BOOL _incognito;           // an incognito window (Arc): its own in-memory Space and profile
+  NSTextField* _toolbarDomain;  // the toolbar's site, centred on the card (Arc)
+  NSImageView* _toolbarLinkIcon;
+  NSView* _toolbarLine;         // the hairline under the toolbar
+  NSView* _peekButtons;      // the window buttons drawn in that window (it covers the real ones), acting on this one
   BOOL _peekLeavePending;
   BOOL _restoringWindowState;  // applying a saved state: not saved again
   CALayer* _loadingGlow;     // the loading bar's layer (Arc's capsule above the card while the shown page loads)
@@ -3000,7 +3057,6 @@ static char kSpaceIconFillerKey;
   ArcItem* _splitGroup;  // sidebar item of the split being shown
   NSMutableArray<NSView*>* _dividers;
   NSMutableArray<LittleWindowController*>* _littleWindows;
-  NSMutableArray<LittleWindowController*>* _incognitoWindows;
   CefRefPtr<CefRequestContext> _incognitoContext;
   BOOL _incognitoReady;
   BOOL _commandOpensIncognito;
@@ -3449,6 +3505,16 @@ static char kSpaceIconFillerKey;
                 : [NSColor colorWithWhite:0 alpha:0.55];  // Arc: ~55% black (its darkest text pixel over the pill)
   }];
   _addressPillText.textColor = pillInk;
+  {  // Arc: with no page shown (a new window) the pill reads "Search or Enter URL..." after a magnifier.
+    NSTextAttachment* glass = [[NSTextAttachment alloc] init];
+    NSImage* g = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil];
+    glass.image = [g imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium]];
+    glass.bounds = NSMakeRect(0, -1, glass.image.size.width, glass.image.size.height);
+    NSMutableAttributedString* ph = [[NSAttributedString attributedStringWithAttachment:glass] mutableCopy];
+    [ph appendAttributedString:[[NSAttributedString alloc] initWithString:@"  Search or Enter URL..."]];
+    [ph addAttributes:@{NSForegroundColorAttributeName : pillInk, NSFontAttributeName : _addressPillText.font} range:NSMakeRange(0, ph.length)];
+    _addressPillText.placeholderAttributedString = ph;
+  }
   _addressPillText.lineBreakMode = NSLineBreakByTruncatingTail;
   _addressPillText.frame = NSMakeRect(12, 9, _addressPill.bounds.size.width - 12 - 60, 18);
   [_addressPill addSubview:_addressPillText];
@@ -3532,30 +3598,60 @@ static char kSpaceIconFillerKey;
   [root addSubview:_cardEdge];
   [root addSubview:_content];
 
+  // Arc 1.177's toolbar (View > Show Toolbar, Shift+Cmd+D; shots/arc/2/toolbar-mode-*): a 32 pt bar that is the top of
+  // the page card, #f3f3f3 with a #e2e2e2 line under it in light and dark alike; back / forward / reload (32 x 24)
+  // centred 21 / 58 / 95 pt in; the site with a link icon, centred on the card (a click edits the full address);
+  // Site Controls and Split View at the right.
   _toolbar = [[NSView alloc] initWithFrame:NSMakeRect(_sidebarWidth, bounds.size.height - kToolbarHeight,
                                                       bounds.size.width - _sidebarWidth, kToolbarHeight)];
-  _toolbar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
-  NSArray* buttons = @[ @[ @"chevron.left", @"goBack:" ], @[ @"chevron.right", @"goForward:" ], @[ @"arrow.clockwise", @"reloadPage:" ] ];
-  CGFloat bx = 8;
+  _toolbar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  _toolbar.wantsLayer = YES;
+  _toolbar.layer.backgroundColor = [NSColor colorWithSRGBRed:0xf3 / 255.0 green:0xf3 / 255.0 blue:0xf3 / 255.0 alpha:1].CGColor;
+  _toolbar.layer.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;  // the card's top corners
+  _toolbar.layer.cornerCurve = kCACornerCurveContinuous;
+  NSColor* barInk = [NSColor colorWithSRGBRed:0x61 / 255.0 green:0x61 / 255.0 blue:0x61 / 255.0 alpha:1];
+  NSArray* buttons = @[ @[ @"arrow.left", @"goBack:", @"Go back  \u2318[" ], @[ @"arrow.right", @"goForward:", @"Go forward  \u2318]" ],
+                        @[ @"arrow.clockwise", @"reloadPage:", @"Reload this page  \u2318R" ],
+                        @[ @"slider.horizontal.3", @"showSiteSettings:", @"Site Controls" ],
+                        @[ @"rectangle.split.2x1", @"addVerticalSplit:", @"Split View" ] ];
   for (NSArray* b in buttons) {
-    NSButton* btn = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:b[0] accessibilityDescription:nil]
-                                       target:self action:NSSelectorFromString(b[1])];
+    NSButton* btn = [NavHoverButton buttonWithImage:[NSImage imageWithSystemSymbolName:b[0] accessibilityDescription:nil]
+                                             target:self action:NSSelectorFromString(b[1])];
     btn.bordered = NO;
-    btn.frame = NSMakeRect(bx, 6, 26, 26);
-    btn.tag = 1;  // shifted right of the window buttons when the sidebar is hidden
+    btn.contentTintColor = barInk;
+    btn.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+    btn.toolTip = b[2];
+    btn.frame = NSMakeRect(0, 4, 32, 24);  // placed by layoutContentArea
+    btn.tag = 1;
     [_toolbar addSubview:btn];
-    bx += 28;
   }
-  _address = [[NSTextField alloc] initWithFrame:NSMakeRect(bx + 6, 7, _toolbar.bounds.size.width - bx - 16, 24)];
-  _address.autoresizingMask = NSViewWidthSizable;
+  _toolbarLinkIcon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"link" accessibilityDescription:nil]];
+  _toolbarLinkIcon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular];
+  _toolbarLinkIcon.contentTintColor = barInk;
+  [_toolbar addSubview:_toolbarLinkIcon];
+  _toolbarDomain = [NSTextField labelWithString:@""];
+  _toolbarDomain.font = [NSFont systemFontOfSize:13];
+  _toolbarDomain.textColor = barInk;
+  _toolbarDomain.alignment = NSTextAlignmentCenter;
+  _toolbarDomain.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  [_toolbar addSubview:_toolbarDomain];
+  NSClickGestureRecognizer* editURL = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(beginToolbarAddressEdit:)];
+  [_toolbarDomain addGestureRecognizer:editURL];
+  _address = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 4, 100, 24)];
   _address.bezelStyle = NSTextFieldRoundedBezel;
-  _address.font = [NSFont systemFontOfSize:12];
+  _address.font = [NSFont systemFontOfSize:13];
   _address.lineBreakMode = NSLineBreakByTruncatingMiddle;
   _address.cell.scrollable = YES;
   _address.target = self;
   _address.action = @selector(addressEntered:);
-  _address.tag = 1;
+  _address.delegate = self;
+  _address.hidden = YES;  // shown while the address is being edited
   [_toolbar addSubview:_address];
+  _toolbarLine = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(_toolbar.bounds), 1)];
+  _toolbarLine.wantsLayer = YES;
+  _toolbarLine.layer.backgroundColor = [NSColor colorWithSRGBRed:0xe2 / 255.0 green:0xe2 / 255.0 blue:0xe2 / 255.0 alpha:1].CGColor;
+  _toolbarLine.autoresizingMask = NSViewWidthSizable;
+  [_toolbar addSubview:_toolbarLine];
   _toolbar.hidden = YES;
   [root addSubview:_toolbar];
   if (!SettingBool(kSettingShowSpaceHeader)) [self applySpaceHeader:NO];
@@ -3597,8 +3693,12 @@ static char kSpaceIconFillerKey;
   CGFloat H = _sidebar.bounds.size.height, w = NSWidth(_sidebar.bounds) - 16;
   CGFloat gridH = [_favGrid heightForWidth:w];
   _favGrid.hidden = gridH == 0;
-  _favGrid.frame = NSMakeRect(8, H - 90 - gridH, w, gridH);
-  CGFloat below = gridH ? 90 + gridH : 82;
+  // Arc 1.177 with the toolbar shown: no address pill or back / forward / reload in the sidebar; what was under the
+  // pill moves up 46 pt (shots/arc/2/toolbar-mode-light.png).
+  BOOL lean = _toolbar && SettingBool(kSettingShowToolbar) && !_focusMode && !_pageFullscreen;
+  CGFloat up = lean ? 46 : 0;
+  _favGrid.frame = NSMakeRect(8, H - 90 + up - gridH, w, gridH);
+  CGFloat below = (gridH ? 90 + gridH : 82) - up;
   // Arc 1.177 (sidebar-whole-*): the title row 11 pt under the Favorites, 36 tall; the first row's middle one row (41 pt)
   // under its middle (the list's first pill sits 26.5 pt down the list).
   _spaceHeader.frame = NSMakeRect(8, H - below - 11 - 36, w, 36);
@@ -3657,7 +3757,8 @@ static char kSpaceIconFillerKey;
   }
   // Arc's "Create a Space" takes the whole sidebar under the top bar: no address pill, Favorites, title or tabs.
   BOOL creating = _newSpacePanel && !_newSpacePanel.hidden;
-  _addressPill.hidden = creating || _libraryShown;
+  _addressPill.hidden = creating || _libraryShown || lean;
+  [self layoutNavButtons];
   if (creating) {
     _newSpacePanel.frame = NSMakeRect(8, 42, w, MAX(0, H - 40 - 42));
     _favGrid.hidden = _sidebarScroll.hidden = _library.hidden = YES;
@@ -3695,12 +3796,15 @@ static char kSpaceIconFillerKey;
   cf.origin.y = win.frame.size.height - h;
   if (!NSEqualRects(cf, container.frame)) container.frame = cf;
   CGFloat xs[3] = {13, 36, 59};
+  // The floating sidebar sits 6 pt in from the window's left and top edges, its top row with it: the buttons move
+  // with it, as in Arc (shots/arc/2/sidebar-hidden-edge-hover-*).
+  CGFloat dx = _sidebarPeeking ? 6 : 0, dy = _sidebarPeeking ? 6 : 0;
   NSWindowButton kinds[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
   for (int i = 0; i < 3; ++i) {
     NSButton* b = [win standardWindowButton:kinds[i]];
     NSRect f = b.frame;
-    f.origin.x = xs[i];
-    f.origin.y = round((h - f.size.height) / 2);
+    f.origin.x = xs[i] + dx;
+    f.origin.y = round((h - f.size.height) / 2) - dy;
     if (!NSEqualRects(f, b.frame)) b.frame = f;
   }
   _placingWindowButtons = NO;
@@ -3898,10 +4002,13 @@ NSString* CleanLinkURL(NSString* url) {
 // One isolated browser profile per Arc Space (cookies, storage), keyed by Arc's profile name.
 - (BOOL)contextIsReady:(NSString*)profile {
   if (gMainWindow && gMainWindow != self) return [gMainWindow contextIsReady:profile];
+  if ([profile isEqualToString:kIncognitoProfile]) return _incognitoContext && _incognitoReady;
   return _readyContexts.count(profile.UTF8String) > 0;
 }
 
 - (CefRefPtr<CefRequestContext>)contextForSpace:(ArcSpace*)space {
+  // In memory only, shared by the incognito windows (whichever window asks for an incognito Space's profile).
+  if (_incognito || [space.spaceID hasPrefix:@"incognito-"]) return [gMainWindow ?: self incognitoContext];
   if (gMainWindow && gMainWindow != self) return [gMainWindow contextForSpace:space];
   std::string key = space.profileDirectory.UTF8String;
   auto it = _contexts.find(key);
@@ -4782,6 +4889,7 @@ static NSString* OriginKey(NSString* origin);
 - (NSArray<ArcItem*>*)childrenOf:(id)item {
   if (!item) {
     if (!_space) return @[];
+    if (_incognito) return @[ _space.unpinned ];  // Arc: an incognito window has no Pinned tabs
     return @[ _space.pinned, _space.unpinned ];  // Favorites are the tile grid above, as in Arc
   }
   return ((ArcItem*)item).children;
@@ -5129,7 +5237,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   // Arc: folder names are bold.
   // Arc 1.177: tab titles and "New Tab" 14 pt regular (rendered and diffed against shots/arc/3/tab-row-*).
   cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightRegular];
-  cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5]  // Arc: ~50%
+  cell.textField.textColor = newTab ? SidebarInk(0.5)  // Arc: ~50%
                                     : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
   // Arc: a pinned tab that left its pinned URL shows a slash between its icon and its title; its icon goes back
@@ -5176,7 +5284,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.toolTip = section == _space.unpinned ? @"Archive this tab"
                     : section == _space.pinned ? @"Close and Keep Pinned" : @"Close Tab";
   }
-  close.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.57];
+  close.contentTintColor = SidebarInk(0.57);
   close.hidden = YES;
   // Arc keeps the site icon on a tab that plays sound and adds a speaker button at the row's right; a click mutes it.
   NSButton* speaker = [cell viewWithTag:84];
@@ -5295,7 +5403,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     [cell addSubview:tidy];
   }
   if (tidy) {
-    NSColor* dim = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    NSColor* dim = SidebarInk(0.45);
     tidy.contentTintColor = dim;
     tidy.attributedTitle = [[NSAttributedString alloc]
         initWithString:@"Tidy"
@@ -5306,11 +5414,11 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     tidy.frame = tf;
     tidy.hidden = clear.hidden || !MaxFeatureOn(kSettingMaxTidyTabs);
   }
-  if (!toMain.hidden) toMain.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+  if (!toMain.hidden) toMain.contentTintColor = SidebarInk(0.45);
   NSImage* image = nil;
   if (newTab) {
     image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New Tab"];
-    cell.imageView.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5];
+    cell.imageView.contentTintColor = SidebarInk(0.5);
   } else if (!a.isSection) {
     NSString* symbol = a.isFolder ? (a.liveKind ? @"dot.radiowaves.up.forward" : nil)
                                   : (a.noteID ? @"note.text" : (a.easelID ? @"scribble.variable" : nil));
@@ -6222,9 +6330,11 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   if (!_sidebarNav) return;
   CGFloat W = _sidebarWidth > 0 ? _sidebarWidth : NSWidth(_sidebar.frame);
   BOOL compact = W < kNavCompactBelow;
-  _navToggle.hidden = compact;
-  _navReload.hidden = compact;
-  _navMore.hidden = !compact;
+  BOOL lean = _toolbar && !_toolbar.hidden;  // Arc: the toolbar has back / forward / reload instead
+  _navToggle.hidden = compact && !lean;
+  _navReload.hidden = compact || lean;
+  _navBack.hidden = _navForward.hidden = lean;
+  _navMore.hidden = !compact || lean;
   // Arc: 32 x 32 buttons 7 pt from the window's top; the toggle at 77, back / forward / reload at W - 106 / 72 / 38.
   _navToggle.frame = NSMakeRect(77, 0, 32, 32);
   if (compact) {
@@ -7048,10 +7158,13 @@ static NSArray<NSArray*>* SiteSettingRows() {
     [_sitePopover showRelativeToRect:_siteControlsButton.bounds ofView:_siteControlsButton preferredEdge:NSRectEdgeMinY];
     return;
   }
-  NSView* anchor = _toolbar.hidden ? _content : _address;
-  NSRect r = _toolbar.hidden ? NSMakeRect(8, NSMaxY(_content.bounds) - 4, 1, 1) : NSMakeRect(8, 0, 20, _address.bounds.size.height);
+  NSView* anchor = _content;
+  if (!_toolbar.hidden)  // toolbar mode (Arc): it hangs from the toolbar's Site Controls button
+    for (NSView* v in _toolbar.subviews)
+      if ([v isKindOfClass:NSButton.class] && ((NSButton*)v).action == @selector(showSiteSettings:)) anchor = v;
+  NSRect r = _toolbar.hidden ? NSMakeRect(8, NSMaxY(_content.bounds) - 4, 1, 1) : anchor.bounds;
   _sitePopoverAnchor = _toolbar.hidden ? @"page" : @"toolbar";
-  [_sitePopover showRelativeToRect:r ofView:anchor preferredEdge:_toolbar.hidden ? NSRectEdgeMinY : NSRectEdgeMaxY];
+  [_sitePopover showRelativeToRect:r ofView:anchor preferredEdge:NSRectEdgeMinY];  // below (neither view is flipped)
 }
 
 - (NSMenu*)siteControlsFooterMenu {
@@ -7632,6 +7745,7 @@ static NSString* RelativeAgo(NSDate* d) {
 - (void)scheduleSave { [self scheduleSaveFrom:self]; }
 
 - (void)scheduleSaveFrom:(MainWindowController*)origin {
+  if (_incognito) return;  // its Space is its own and never saved
   if (gMainWindow && gMainWindow != self) {  // one writer: the main window saves the shared sidebar
     [gMainWindow scheduleSaveFrom:origin];
     return;
@@ -7685,6 +7799,7 @@ static NSString* RelativeAgo(NSDate* d) {
 - (BOOL)sidebarShowsItem:(ArcItem*)item { return item && [_outline rowForItem:item] >= 0; }  // tests
 
 - (void)saveSidebarNow {
+  if (_incognito) return;
   if (gMainWindow && gMainWindow != self) {
     [gMainWindow saveSidebarNow];
     return;
@@ -10125,18 +10240,17 @@ NSPasteboard* SelfTestPasteboard(void) {
   return YES;
 }
 
+// File > New Incognito Window (Shift+Cmd+N), as in Arc 1.177: a whole window of its own, near-black, with an
+// "Incognito Tabs" list and the Command Bar open; its tabs use an in-memory profile, forgotten when the last one closes.
 - (IBAction)newIncognitoWindow:(id)sender {
-  _commandOpensSplit = NO;
-  _commandOpensLittle = NO;
-  _commandOpensIncognito = YES;
-  [self showCommandBarForNewTab:YES];
+  MainWindowController* w = [self openIncognitoWindowShowing:nil];
+  if (!self.selfTestProfiles) [w showCommandBarForNewTab:YES];
 }
 
-- (void)openIncognitoWindow:(NSString*)input {
-  NSString* url = ResolveCommandBarInput(input.length ? input : @"about:blank");
-  if (!url) return;
-  __weak MainWindowController* weakSelf = self;
+// The in-memory profile the incognito windows share (the main window keeps it).
+- (CefRefPtr<CefRequestContext>)incognitoContext {
   if (!_incognitoContext) {
+    __weak MainWindowController* weakSelf = self;
     CefRequestContextSettings settings;  // empty cache_path = in memory only
     _incognitoReady = NO;
     _incognitoContext = CefRequestContext::CreateContext(settings, new SpaceContextHandler([weakSelf]() {
@@ -10144,34 +10258,46 @@ NSPasteboard* SelfTestPasteboard(void) {
       if (me) me->_incognitoReady = YES;
     }));
   }
-  if (!_incognitoReady) {
+  return _incognitoContext;
+}
+
+- (MainWindowController*)openIncognitoWindowShowing:(NSString*)url {
+  MainWindowController* main = gMainWindow ?: self;
+  [main incognitoContext];
+  ArcSpace* space = [ArcSpace new];
+  space.spaceID = [@"incognito-" stringByAppendingString:NSUUID.UUID.UUIDString];
+  space.title = @"Incognito Tabs";
+  space.profileDirectory = kIncognitoProfile;
+  space.pinned = NewSection(@"Pinned");
+  space.unpinned = NewSection(@"Today");
+  space.colorScheme = @"dark";
+  MainWindowController* w = [[MainWindowController alloc] initIncognitoFrom:self space:space];
+  if (url.length) [w openInNewTab:url];
+  return w;
+}
+
+// Links (Open Link in Incognito Window) and the Command Bar's incognito choice open in a new incognito window.
+- (void)openIncognitoWindow:(NSString*)input {
+  NSString* url = ResolveCommandBarInput(input.length ? input : @"about:blank");
+  if (!url) return;
+  MainWindowController* main = gMainWindow ?: self;
+  [main incognitoContext];
+  if (!main->_incognitoReady) {
+    __weak MainWindowController* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
       [weakSelf openIncognitoWindow:url];
     });
     return;
   }
-  LittleWindowController* w = [[LittleWindowController alloc] initWithURL:url context:_incognitoContext onMove:nil
-      onClose:^(LittleWindowController* lw, NSString*, NSString*, BOOL) {
-        MainWindowController* me = weakSelf;
-        if (!me) return;
-        [me->_incognitoWindows removeObject:lw];
-        if (!me->_incognitoWindows.count) {  // last one closed: forget everything
-          me->_incognitoContext = nullptr;
-          me->_incognitoReady = NO;
-        }
-      }];
-  [w makeIncognito];
-  if (!_incognitoWindows) _incognitoWindows = [NSMutableArray array];
-  [_incognitoWindows addObject:w];
-  if (!self.window.isVisible || self.window.alphaValue < 0.02) {  // hidden test runs stay hidden
-    w.window.alphaValue = 0.01;
-    [w.window orderBack:nil];
-  } else {
-    [w showWindow:nil];
-  }
+  if (_incognito) [self openInNewTab:url];  // already in one: a new incognito tab there
+  else [self openIncognitoWindowShowing:url];
 }
 
-- (NSUInteger)incognitoWindowCount { return _incognitoWindows.count; }
+- (NSUInteger)incognitoWindowCount {
+  NSUInteger n = 0;
+  for (MainWindowController* x in gWindows) n += x->_incognito;
+  return n;
+}
 
 - (BOOL)incognitoContextIsOnDisk {
   return _incognitoContext && !_incognitoContext->GetCachePath().ToString().empty();
@@ -11206,6 +11332,10 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 // Arc's second tone: a page card with nothing on it is a lighter, greyer panel over the Space colour (Omar's Arc
 // screenshot, Dec 8: card #2C2654 over a #19133F sidebar; white 20% here renders #2B264D). A page covers it.
 - (void)applyCardFill {
+  if (_incognito) {  // Arc 1.177: an empty incognito card is #1e2023, in light mode too
+    _content.layer.backgroundColor = [NSColor colorWithSRGBRed:0x1e / 255.0 green:0x20 / 255.0 blue:0x23 / 255.0 alpha:1].CGColor;
+    return;
+  }
   BOOL dark = IsDark(_sidebarScroll ?: self.window.contentView);
   _content.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:dark ? 0.20 : 0.40].CGColor;
 }
@@ -11223,6 +11353,10 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
                                    : [c blendedColorWithFraction:0.35 ofColor:NSColor.whiteColor];
       [cg addObject:(id)(shaded ?: c).CGColor];
     }
+  if (_incognito) {  // Arc 1.177: an opaque near-black frame and sidebar (#0d0f13), in light mode too
+    [cg removeAllObjects];
+    [cg addObject:(id)ColorFromHex(@"#0D0F13").CGColor];
+  }
   BOOL fallback = cg.count == 0 && [self usingDefaultTheme];
   if (fallback) {  // Arc's default dark Space
     [cg addObject:(id)ColorFromHex(@"#120C39").CGColor];
@@ -11238,8 +11372,8 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   [CATransaction setDisableActions:YES];
   _themeGradient.colors = cg;
   // Never fully opaque: like Arc, some of the blurred desktop always shows through the frame (kMaxThemeCover).
-  _themeGradient.opacity = fallback ? kDefaultThemeCover : (float)MAX(0.1, MIN(kMaxThemeCover, _space.themeIntensity ?: 0.5));
-  _themeGrain.opacity = fallback ? 0 : (float)(MAX(0.0, MIN(1.0, _space.themeGrain)) * kMaxGrainOpacity);
+  _themeGradient.opacity = _incognito ? 1 : fallback ? kDefaultThemeCover : (float)MAX(0.1, MIN(kMaxThemeCover, _space.themeIntensity ?: 0.5));
+  _themeGrain.opacity = fallback || _incognito ? 0 : (float)(MAX(0.0, MIN(1.0, _space.themeGrain)) * kMaxGrainOpacity);
   [CATransaction commit];
 }
 
@@ -12494,14 +12628,47 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     _edgeStrip.autoresizingMask = NSViewHeightSizable;
     _edgeTracker = [HoverTracker new];
     __weak MainWindowController* weakSelf = self;
-    _edgeTracker.entered = ^{ [weakSelf beginSidebarPeek]; };
+    _edgeTracker.entered = ^{  // only for the window in front (the strip may sit in its own panel, never key)
+      MainWindowController* me = weakSelf;
+      if (me.window.isKeyWindow) [me beginSidebarPeek];
+    };
     [_edgeStrip addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-                                                            options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+                                                            options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp |
                                                                     NSTrackingInVisibleRect
                                                               owner:_edgeTracker
                                                            userInfo:nil]];
   }
   _edgeStrip.frame = NSMakeRect(0, 0, 6, root.bounds.size.height);
+  if (ChromePagesEnabled() && NSMinX(_content.frame) < 6) {
+    // Chrome-style pages are windows above this one; when the page reaches the left edge (full screen, Arc), the
+    // strip gets a sliver of a window of its own above them, or the edge could never be hovered.
+    if (!_edgePanel) {
+      _edgePanel = [[NSPanel alloc] initWithContentRect:NSZeroRect
+                                              styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+      _edgePanel.opaque = NO;
+      _edgePanel.backgroundColor = [NSColor colorWithWhite:0 alpha:1.0 / 255];  // not clear: it has to catch the pointer
+      _edgePanel.hasShadow = NO;
+      _edgePanel.releasedWhenClosed = NO;
+      _edgePanel.becomesKeyOnlyIfNeeded = YES;
+      _edgePanel.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+    }
+    if (want) {
+      [_edgePanel setFrame:[self.window convertRectToScreen:_edgeStrip.frame] display:NO];
+      _edgeStrip.frame = _edgePanel.contentView.bounds;
+      if (_edgeStrip.superview != _edgePanel.contentView) [_edgePanel.contentView addSubview:_edgeStrip];
+      if (_edgePanel.parentWindow) [self.window removeChildWindow:_edgePanel];
+      [self.window addChildWindow:_edgePanel ordered:NSWindowAbove];  // the last child added: above the pages
+    } else {
+      [_edgeStrip removeFromSuperview];
+      if (_edgePanel.parentWindow) [self.window removeChildWindow:_edgePanel];
+      [_edgePanel orderOut:nil];
+    }
+    return;
+  }
+  if (_edgePanel.parentWindow) [self.window removeChildWindow:_edgePanel];
+  [_edgePanel orderOut:nil];
   if (want && _edgeStrip.superview != root) [root addSubview:_edgeStrip positioned:NSWindowAbove relativeTo:nil];
   if (!want) [_edgeStrip removeFromSuperview];
 }
@@ -12509,6 +12676,8 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   if (!_sidebar.hidden || _sidebarPeeking || _focusMode) return;
   _sidebarPeeking = YES;
   [_edgeStrip removeFromSuperview];
+  if (_edgePanel.parentWindow) [self.window removeChildWindow:_edgePanel];
+  [_edgePanel orderOut:nil];
   NSView* root = self.window.contentView;
   CGFloat H = root.bounds.size.height;
   [_sidebar removeFromSuperview];
@@ -12534,6 +12703,8 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     [_peekPanel setFrame:[self.window convertRectToScreen:inWindow] display:NO];
     [_peekPanel.contentView addSubview:_sidebar];
     _sidebar.frame = NSMakeRect(pad, pad, _sidebarWidth, H - 12);
+    [self placePeekWindowButtons:NSMakePoint(6 - pad, 6 - pad)];
+    _peekButtons.hidden = [self inNativeFullScreen];  // full screen: macOS shows them only with the menu bar
     if (_peekPanel.parentWindow) [self.window removeChildWindow:_peekPanel];
     [self.window addChildWindow:_peekPanel ordered:NSWindowAbove];  // the last child added: above the pages
   } else {
@@ -12580,6 +12751,45 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
                                              owner:_peekTracker
                                           userInfo:nil];
   [_sidebar addTrackingArea:_peekArea];
+}
+// Arc's floating sidebar has the window's buttons in its top row. With Chrome-style pages it's a window of its own that
+// covers this window's buttons, so it shows its own, in the same spots, acting on this window. `origin`: the floating
+// window's bottom left in this window's coordinates. Called after the real buttons are placed for the peek.
+- (void)placePeekWindowButtons:(NSPoint)origin {
+  NSWindow* win = self.window;
+  if (!_peekButtons) {
+    _peekButtons = [[PeekWindowButtons alloc] initWithFrame:NSZeroRect];
+    NSWindowButton kinds[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    SEL acts[3] = {@selector(performClose:), @selector(performMiniaturize:), @selector(performZoom:)};
+    for (int i = 0; i < 3; ++i) {
+      NSButton* b = [NSWindow standardWindowButton:kinds[i] forStyleMask:win.styleMask];
+      b.target = win;
+      b.action = acts[i];
+      b.tag = 900 + i;
+      [_peekButtons addSubview:b];
+    }
+  }
+  [_peekButtons removeFromSuperview];
+  [self layoutSidebar];
+  [self positionWindowButtons];
+  NSRect all = NSZeroRect;
+  NSRect frames[3];
+  NSWindowButton kinds[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+  for (int i = 0; i < 3; ++i) {
+    NSButton* real = [win standardWindowButton:kinds[i]];
+    frames[i] = real.superview ? [real convertRect:real.bounds toView:nil] : NSZeroRect;
+    frames[i].origin.x -= origin.x;
+    frames[i].origin.y -= origin.y;
+    all = i ? NSUnionRect(all, frames[i]) : frames[i];
+  }
+  all = NSInsetRect(all, -2, -2);
+  _peekButtons.frame = all;
+  for (int i = 0; i < 3; ++i) {
+    NSButton* b = [_peekButtons viewWithTag:900 + i];
+    b.frame = NSOffsetRect(frames[i], -NSMinX(all), -NSMinY(all));
+  }
+  ((PeekWindowButtons*)_peekButtons).pointerInside = NO;
+  [_peekPanel.contentView addSubview:_peekButtons positioned:NSWindowAbove relativeTo:nil];
 }
 - (void)endSidebarPeek {
   if (!_sidebarPeeking) return;
@@ -12673,6 +12883,91 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
                                     _sidebar.layer.shadowOpacity, NSMinX(_content.frame) <= kCardInsetSide + 0.5];
 }
 - (void)beginSidebarPeekForTest { [self beginSidebarPeek]; }
+- (void)setNativeFullScreenForTest:(BOOL)on {
+  _testNativeFullScreen = on;
+  [self layoutContentArea];
+  [self positionWindowButtons];
+}
+static NSString* HexOfColor(NSColor* c, NSAppearance* look) {
+  __block NSString* out = @"";
+  [(look ?: NSAppearance.currentDrawingAppearance) performAsCurrentDrawingAppearance:^{
+    NSColor* r = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (r) out = [NSString stringWithFormat:@"%02x%02x%02x", (int)lround(r.redComponent * 255), (int)lround(r.greenComponent * 255),
+                                            (int)lround(r.blueComponent * 255)];
+  }];
+  return out;
+}
+static NSString* HexOfCGColor(CGColorRef c) {
+  NSColor* n = c ? [[NSColor colorWithCGColor:c] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+  return n ? [NSString stringWithFormat:@"%02x%02x%02x", (int)lround(n.redComponent * 255), (int)lround(n.greenComponent * 255),
+                                        (int)lround(n.blueComponent * 255)]
+           : @"";
+}
+- (NSDictionary*)toolbarLookForTest {
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  NSView* root = self.window.contentView;
+  [_toolbar displayIfNeeded];
+  d[@"bounds"] = [NSValue valueWithRect:root.bounds];
+  d[@"bar"] = [NSValue valueWithRect:[_toolbar convertRect:_toolbar.bounds toView:nil]];
+  d[@"page"] = [NSValue valueWithRect:_content.frame];
+  d[@"url"] = _shown ? ([self itemCurrentURL:_shown] ?: @"") : @"";
+  NSMutableArray* btns = [NSMutableArray array];
+  NSMutableArray* sorted = [NSMutableArray array];
+  for (NSView* v in _toolbar.subviews)
+    if ([v isKindOfClass:NSButton.class] && !v.hidden) [sorted addObject:v];
+  [sorted sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) { return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))]; }];
+  for (NSButton* b in sorted)
+    [btns addObject:@{@"action" : NSStringFromSelector(b.action) ?: @"", @"frame" : [NSValue valueWithRect:[b convertRect:b.bounds toView:nil]]}];
+  d[@"buttons"] = btns;
+  if (_toolbarDomain) {
+    d[@"domain"] = _toolbarDomain.stringValue ?: @"";
+    NSRect f = [_toolbarDomain convertRect:_toolbarDomain.bounds toView:nil];
+    NSSize fit = _toolbarDomain.attributedStringValue.size;  // the text itself, centred in its field
+    d[@"domainFrame"] = [NSValue valueWithRect:NSMakeRect(NSMidX(f) - fit.width / 2, NSMinY(f), fit.width, NSHeight(f))];
+    d[@"domainInk"] = HexOfColor(_toolbarDomain.textColor, _toolbar.effectiveAppearance);
+    d[@"iconFrame"] = [NSValue valueWithRect:[_toolbarLinkIcon convertRect:_toolbarLinkIcon.bounds toView:nil]];
+  } else {
+    d[@"domain"] = _address.stringValue ?: @"";
+  }
+  __block NSString* bar = @"";
+  [_toolbar.effectiveAppearance performAsCurrentDrawingAppearance:^{ bar = HexOfCGColor(_toolbar.layer.backgroundColor); }];
+  d[@"barColor"] = bar;
+  d[@"lineColor"] = _toolbarLine ? HexOfCGColor(_toolbarLine.layer.backgroundColor) : @"";
+  d[@"pillHidden"] = @(_addressPill.hidden || _addressPill.alphaValue < 0.01);
+  d[@"navHidden"] = @(_navBack.hidden && _navForward.hidden && _navReload.hidden);
+  d[@"toggleHidden"] = @(_navToggle.hidden || _sidebarNav.hidden);
+  d[@"contentTop"] = @(NSHeight(_sidebar.bounds) - NSMaxY(_spaceHeader.frame));
+  return d;
+}
++ (NSArray<MainWindowController*>*)allWindowControllersForTest { return gWindows ? [gWindows copy] : @[]; }
+- (NSString*)sidebarAddressPlaceholder {
+  if (_addressPillText.stringValue.length) return @"";
+  NSString* p = _addressPillText.placeholderAttributedString.string ?: @"";
+  p = [p stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""];  // the magnifier
+  return [p stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+}
+- (BOOL)isIncognito { return _incognito; }
+- (NSDictionary*)incognitoLookForTest {
+  NSArray* colors = _themeGradient.colors;
+  return @{
+    @"frameColor" : colors.count && !_themeView.hidden ? HexOfCGColor((__bridge CGColorRef)colors.firstObject) : @"",
+    @"frameCover" : @(_themeView.hidden ? 0 : _themeGradient.opacity),
+    @"cardFill" : HexOfCGColor(_content.layer.backgroundColor),
+    @"appearance" : self.window.appearance.name ?: @"",
+    @"title" : _spaceHeader.hidden ? @"" : (_space.title ?: @""),
+    @"favorites" : @(!_favGrid.hidden),
+    @"pinned" : @([_outline rowForItem:_space.pinned] >= 0),
+  };
+}
+- (BOOL)shownTabUsesIncognitoContextForTest {
+  MainWindowController* main = gMainWindow ?: self;
+  auto it = _browsers.find(_shown.browserId);
+  if (it == _browsers.end() || !main->_incognitoContext) return NO;
+  return it->second->GetHost()->GetRequestContext()->IsSame(main->_incognitoContext);
+}
+- (BOOL)incognitoContextAliveForTest { return (gMainWindow ?: self)->_incognitoContext != nullptr; }
+- (NSWindow*)edgeStripWindowForTest { return _edgeStrip.window; }
+- (CGFloat)sidebarPeekInsetForTest { return NSMinX([_sidebar convertRect:_sidebar.bounds toView:nil]); }
 - (void)endSidebarPeekForTest { [self endSidebarPeek]; }
 
 // Page area = window minus the sidebar (if shown) minus the toolbar (if shown).
@@ -12680,30 +12975,28 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   NSRect b = self.window.contentView.bounds;
   CGFloat x = [self sidebarCollapsed] ? 0 : _sidebarWidth;
   BOOL bar = SettingBool(kSettingShowToolbar) && !_focusMode && !_pageFullscreen;
+  BOOL barChanged = _toolbar.hidden == bar;
   _toolbar.hidden = !bar;
-  CGFloat top = bar ? kToolbarHeight : 0;
-  _toolbar.frame = NSMakeRect(x, b.size.height - kToolbarHeight, b.size.width - x, kToolbarHeight);
-  // With no sidebar the window buttons sit over the toolbar's left end.
-  CGFloat shift = [self sidebarCollapsed] ? 72 : 0;
-  CGFloat bx = 8 + shift;
-  for (NSView* v in _toolbar.subviews) {
-    if (v == _address) continue;
-    NSRect f = v.frame;
-    f.origin.x = bx;
-    v.frame = f;
-    bx += 28;
-  }
-  _address.frame = NSMakeRect(bx + 6, 7, _toolbar.bounds.size.width - bx - 16, 24);
   // Card insets; with no sidebar (and in focus mode) the page fills the window, as in Arc.
   // Arc 1.169: with the sidebar hidden the card keeps an even margin all round (kCardInsetSide); only focus mode
   // lets the page fill the window.
-  BOOL card = !_focusMode && !_pageFullscreen, alone = [self sidebarCollapsed];
+  // Arc 1.177 in macOS full screen with the sidebar hidden: the page fills the screen edge to edge, no card.
+  BOOL card = !_focusMode && !_pageFullscreen && !([self inNativeFullScreen] && [self sidebarCollapsed]),
+       alone = [self sidebarCollapsed];
   [self updateEdgeStrip];
   CGFloat left = card && alone ? kCardInsetSide : 0, right = card ? kCardInsetSide : 0,
           bottom = card ? (alone ? kCardInsetSide : kCardInsetBottom) : 0;
-  CGFloat topInset = card && !bar ? (alone ? kCardInsetSide : kCardInsetTop) : 0;
+  CGFloat topInset = card ? (alone ? kCardInsetSide : kCardInsetTop) : 0;
+  NSRect whole = NSMakeRect(x + left, bottom, b.size.width - x - left - right, b.size.height - topInset - bottom);
+  CGFloat top = bar ? kToolbarHeight : 0;
+  // The toolbar is the card's top: the card's top corners are its, the page keeps the bottom ones.
+  _toolbar.frame = NSMakeRect(NSMinX(whole), NSMaxY(whole) - kToolbarHeight, NSWidth(whole), kToolbarHeight);
+  _toolbar.layer.cornerRadius = card ? kCardRadius : 0;
+  [self layoutToolbarControls];
   _content.layer.cornerRadius = card ? kCardRadius : 0;
-  _content.frame = NSMakeRect(x + left, bottom, b.size.width - x - left - right, b.size.height - top - topInset - bottom);
+  _content.layer.maskedCorners = bar ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner
+                                     : kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+  _content.frame = NSMakeRect(NSMinX(whole), NSMinY(whole), NSWidth(whole), NSHeight(whole) - top);
   _pageCardFullFrame = _content.frame;
   if (_pageDropSide > 0) {
     NSRect pane = [self pageDropPaneRectForSide:_pageDropSide - 1];
@@ -12718,7 +13011,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     _content.frame = keep;
     _pageDropPane.frame = pane;
   }
-  _cardEdge.frame = _content.frame;
+  _cardEdge.frame = bar && _pageDropSide <= 0 ? whole : _content.frame;  // the shadow goes round the toolbar too
   _cardEdge.hidden = !card;
   _sidebarEdge.frame = NSMakeRect(x - 4, 0, 8, b.size.height - 40);  // not over the window's top bar icons
   _sidebarEdge.hidden = [self sidebarCollapsed] || _focusMode || _pageFullscreen;
@@ -12728,6 +13021,41 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   _cardEdge.needsDisplay = YES;
   [self updateToolbarAddress];
   [self layoutPanes];
+  if (barChanged) [self layoutSidebar];  // Arc: the toolbar takes the sidebar's address pill and buttons
+}
+
+// The toolbar's buttons and site, as in Arc 1.177 (measured from shots/arc/2/toolbar-mode-light.png at 1x).
+- (void)layoutToolbarControls {
+  CGFloat W = NSWidth(_toolbar.bounds), mid = kToolbarHeight / 2;
+  // With no sidebar the window buttons sit over the toolbar's left end.
+  CGFloat shift = [self sidebarCollapsed] && ![self.window standardWindowButton:NSWindowCloseButton].hidden ? 72 : 0;
+  NSMutableArray<NSButton*>* btns = [NSMutableArray array];
+  for (NSView* v in _toolbar.subviews)
+    if ([v isKindOfClass:NSButton.class]) [btns addObject:(NSButton*)v];
+  CGFloat centres[5] = {21 + shift, 58 + shift, 95 + shift, W - 58, W - 21};
+  for (NSUInteger i = 0; i < btns.count && i < 5; ++i) btns[i].frame = NSMakeRect(round(centres[i] - 16), mid - 12, 32, 24);
+  [_toolbarDomain sizeToFit];
+  CGFloat tw = MIN(NSWidth(_toolbarDomain.frame), MAX(40, W - 2 * 140));
+  _toolbarDomain.frame = NSMakeRect(round(W / 2 - tw / 2), round(mid - NSHeight(_toolbarDomain.frame) / 2), tw, NSHeight(_toolbarDomain.frame));
+  NSSize is = _toolbarLinkIcon.fittingSize;
+  CGFloat textW = MIN(_toolbarDomain.attributedStringValue.size.width, tw);  // the text, not its field's padding
+  _toolbarLinkIcon.frame = NSMakeRect(round(W / 2 - textW / 2 - 10 - is.width), round(mid - is.height / 2), is.width, is.height);
+  _address.frame = NSMakeRect(130 + shift, mid - 12, MAX(80, W - 2 * (130 + shift)), 24);
+  _toolbarLine.frame = NSMakeRect(0, 0, W, 1);
+}
+
+// A click on the toolbar's site edits the full address in place (Arc's toolbar URL field).
+- (void)beginToolbarAddressEdit:(id)sender {
+  _address.stringValue = _shown ? ([self itemCurrentURL:_shown] ?: @"") : @"";
+  _address.hidden = NO;
+  _toolbarDomain.hidden = _toolbarLinkIcon.hidden = YES;
+  [self.window makeFirstResponder:_address];
+  [_address.currentEditor selectAll:nil];
+}
+- (void)endToolbarAddressEdit {
+  _address.hidden = YES;
+  _toolbarDomain.hidden = _toolbarLinkIcon.hidden = NO;
+  [self updateToolbarAddress];
 }
 
 - (IBAction)toggleToolbar:(id)sender {
@@ -12753,7 +13081,9 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   if (![_pillExtensionsProfile isEqualToString:_space.profileDirectory ?: @""]) [self rebuildPillExtensions];  // per profile
   if (_shown.noteID) host = @"Note";
   if (_shown.easelID) host = @"Easel";
+  BOOL wasEmpty = !_addressPillText.stringValue.length;
   _addressPillText.stringValue = host ?: @"";
+  if (wasEmpty != !_addressPillText.stringValue.length) [self layoutPillButtons];
   _addressPill.toolTip = url;
   [self updateBoostIndicator];
   [self updateNavButtons];
@@ -12902,7 +13232,14 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
 - (void)updateToolbarAddress {
   [self updateSidebarAddress];
   if (_toolbar.hidden || _address.currentEditor) return;  // don't overwrite what the user is typing
-  _address.stringValue = _shown ? ([self itemCurrentURL:_shown] ?: @"") : @"";
+  NSString* url = _shown ? ([self itemCurrentURL:_shown] ?: @"") : @"";
+  _address.stringValue = url;
+  NSString* host = [NSURL URLWithString:url].host ?: @"";
+  if ([host hasPrefix:@"www."]) host = [host substringFromIndex:4];
+  if (![_toolbarDomain.stringValue isEqual:host]) {
+    _toolbarDomain.stringValue = host;
+    [self layoutToolbarControls];
+  }
 }
 
 - (void)addressEntered:(NSTextField*)sender { [self submitToolbarAddress:sender.stringValue]; }
@@ -12912,6 +13249,8 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self.window makeFirstResponder:nil];
   if (_shown) [self loadURL:url inItem:_shown];
   else [self openInNewTab:url];
+  _address.stringValue = url;
+  if (!_toolbarDomain.hidden || !_address.hidden) [self endToolbarAddressEdit];
   _address.stringValue = url;
 }
 
@@ -13208,6 +13547,16 @@ static NSString* InkSizeOfButton(NSButton* b) {
   d[@"newTabTextX"] = @(sx(cell, NSMinX(lf) + 2));
   d[@"newTabIconMid"] = @(sx(cell, NSMidX(cell.imageView.frame)));
   d[@"newTabInk"] = @([cell.textField.textColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].alphaComponent);
+  // The ink follows light and dark as drawn, whatever mode the row was made in: black in light, white in dark.
+  NSColor* ink = cell.textField.textColor;
+  __block CGFloat inLight = -1, inDark = -1;
+  [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
+    inLight = [ink colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].whiteComponent;
+  }];
+  [[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] performAsCurrentDrawingAppearance:^{
+    inDark = [ink colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].whiteComponent;
+  }];
+  d[@"newTabInkFollows"] = @(inLight >= 0 && inLight < 0.1 && inDark > 0.9);
   d[@"newTabFont"] = FontLookForTest(cell.textField.font);
   if (!hovered) [self setSidebarHoverRow:-1];
   return d;
@@ -13492,7 +13841,14 @@ static NSString* InkSizeOfButton(NSButton* b) {
 }
 - (BOOL)pageFullscreen { return _pageFullscreen; }
 - (NSUInteger)nativeFullScreenTogglesForTest { return _nativeFullScreenTogglesForTest; }
+// The card's margin depends on full screen (none with the sidebar hidden, as in Arc).
+- (void)windowDidEnterFullScreen:(NSNotification*)note {
+  if (_sidebarPeeking) [self endSidebarPeek];
+  [self layoutContentArea];
+}
 - (void)windowDidExitFullScreen:(NSNotification*)note {
+  if (_sidebarPeeking) [self endSidebarPeek];
+  [self layoutContentArea];
   [self positionWindowButtons];
   if (_pageFullscreen) {  // the window left full screen (green button, Ctrl-Cmd-F): the page leaves its own too
     _pageFullscreenEnteredNative = NO;
@@ -15242,6 +15598,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
                                                                    return me ? [me commandBarFilterEvent:e] : e;
                                                                  }];
   }
+  if (_incognito) _commandBar.appearance = self.window.appearance;  // dark in an incognito window, as in Arc
   [self refreshSuggestions];
   [self.window addChildWindow:_commandBar ordered:NSWindowAbove];
   [_commandBar makeKeyAndOrderFront:nil];
@@ -15932,7 +16289,8 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
   }
   _pillButtonOrder = order;
   NSRect f = _addressPillText.frame;
-  f.size.width = MAX(40, W - 11 - 8 - 28 * (CGFloat)order.count);
+  // With no page (a new window) the placeholder takes the whole pill, as in Arc: there's nothing to copy or control.
+  f.size.width = _addressPillText.stringValue.length ? MAX(40, W - 11 - 8 - 28 * (CGFloat)order.count) : MAX(40, W - 20);
   _addressPillText.frame = f;
 }
 
@@ -17195,6 +17553,10 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 
 - (void)controlTextDidEndEditing:(NSNotification*)note {
   NSTextField* field = note.object;
+  if (field == _address) {  // Return, Esc or a click away: back to the site
+    [self endToolbarAddressEdit];
+    return;
+  }
   if (field == _commandField || field == _findField) return;
   NSInteger row = [_outline rowForView:field];
   ArcItem* item = row >= 0 ? [_outline itemAtRow:row] : nil;
@@ -18319,7 +18681,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
       self.window.ignoresMouseEvents = YES;
     }
     NSRect f = main.window.frame;
-    [self.window setFrame:NSOffsetRect(f, 28, -28) display:NO];
+    [self.window setFrame:NSOffsetRect(f, 29, -29) display:NO];  // Arc 1.177: +29, +29 (arcvm/sec2d.json)
     [self rebuildSpacePicker];
     [self reloadSidebar];
     [gWindows addObject:self];
@@ -18328,6 +18690,29 @@ static BOOL LibraryIsMediaFile(NSString* path) {
     [self installSwipeNavigation];
     __weak MainWindowController* weakSelf = self;
     _mediaTimer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf pollMediaNow]; }];
+  }
+  return self;
+}
+
+- (instancetype)initIncognitoFrom:(MainWindowController*)from space:(ArcSpace*)space {
+  MainWindowController* main = gMainWindow ?: from;
+  if ((self = [self initWithSpaces:@[ space ] focusedSpaceID:space.spaceID])) {
+    _incognito = YES;
+    self.selfTestProfiles = main.selfTestProfiles;  // no store, history or archive paths: nothing is written
+    _client = main->_client;
+    _boosts = [main boostList];
+    if (self.selfTestProfiles) {  // hidden runs: never on screen, never clickable
+      self.window.alphaValue = 0.01;
+      self.window.ignoresMouseEvents = YES;
+    }
+    [self.window setFrame:NSOffsetRect(from.window.frame, 29, -29) display:NO];  // Arc 1.177: +29, +29
+    [self applyTheme];
+    [self rebuildSpacePicker];
+    [self reloadSidebar];
+    [gWindows addObject:self];
+    [self showWindow:nil];
+    gFrontWindow = self;
+    [self installSwipeNavigation];
   }
   return self;
 }
@@ -18356,6 +18741,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 }
 
 - (void)moveItemToMainWindow:(ArcItem*)item {
+  if (_incognito) return;  // an incognito tab never moves into a Space
   MainWindowController* main = gMainWindow;
   if (!main || main == self || !item.url.length) return;
   ArcSpace* sp = [self spaceOwningItem:item];
@@ -18451,6 +18837,19 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 
 - (void)closeSecondaryWindow {
   [gWindows removeObject:self];
+  if (_incognito) {  // its tabs go with it; the last one forgets the incognito profile
+    std::vector<int> open;
+    for (auto& kv : _browsers) open.push_back(kv.first);
+    for (int bid : open) _browsers[bid]->GetHost()->CloseBrowser(true);
+    _browsers.clear();
+    MainWindowController* main = gMainWindow;
+    BOOL others = NO;
+    for (MainWindowController* x in gWindows) others |= x->_incognito;
+    if (main && !others) {
+      main->_incognitoContext = nullptr;
+      main->_incognitoReady = NO;
+    }
+  }
   [self stopPointerMonitor];
   [_peekPanel orderOut:nil];
   [MainWindowController saveWindowState];  // closed by hand: it doesn't come back (skipped while quitting)
@@ -18484,7 +18883,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 + (NSArray<NSDictionary*>*)windowStateList {
   NSMutableArray* out = [NSMutableArray array];
   for (MainWindowController* w in gWindows) {
-    if (w == gMainWindow || !w->_space.spaceID) continue;
+    if (w == gMainWindow || !w->_space.spaceID || w->_incognito) continue;  // incognito windows don't come back
     NSMutableDictionary* d = [NSMutableDictionary dictionary];
     d[@"space"] = w->_space.spaceID;
     if (w->_shown.itemID) d[@"item"] = w->_shown.itemID;

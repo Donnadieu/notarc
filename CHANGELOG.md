@@ -8,6 +8,21 @@ or later. From 0.5.0 on, NotArc updates itself.
   Sidebar (Cmd-S), New Tab, Reload and the others keep working, as in Arc. Copy, Select All and the page's own commands
   still go to the page.
 - Self-tests: empty sidebar space under the tabs moves the window, as re-measured in Arc (SELFTEST-WINDOWDRAGAREAS).
+- View > Show Toolbar (Shift-Cmd-D) is Arc's: a 32 pt bar on top of the page card with back, forward and reload, the
+  site in the middle (click it to edit the full address), and Site Controls and Split View at the right. The sidebar
+  drops its address pill and buttons meanwhile.
+- File > New Incognito Window opens a whole window, as in Arc: near-black, an "Incognito Tabs" list and the Command Bar.
+  Its tabs use a private profile kept in memory and forgotten when the last incognito window closes; nothing goes into
+  History, the Archive or the saved windows.
+- File > New Window opens 29 pt right and down from the window, as Arc does, and its empty address pill reads "Search or
+  Enter URL...".
+- With the sidebar hidden, the floating sidebar that slides in at the left edge has the window's close, minimise and zoom
+  buttons in its top row, as in Arc (with Chrome-style pages they were covered).
+- The page card sits 10 pt from the window's edges, as in Arc 1.177. In full screen with the sidebar hidden, the page
+  fills the screen edge to edge, and the left edge brings the floating sidebar back every time (before, only the first
+  time).
+- Show/Hide Sidebar (Cmd-S) works again after a click in the sidebar.
+- "+ New Tab" and the tab close buttons keep the right colour after switching between light and dark mode.
 
 ## 0.30.18
 - The Space menu (right-click the Space's name or its icon in the switcher) is Arc's: Change Space Icon…, Rename Space…,

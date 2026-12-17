@@ -740,7 +740,8 @@ static void PollFor(BOOL (^cond)(void), double timeout, void (^then)(BOOL)) {
 // keeps working whatever was clicked. Fields: menuTargets (the commands of the window - Show/Hide Sidebar, New Tab,
 // Reload, Back - find the window as their target with the page window key), menuItem (Show/Hide Sidebar is enabled
 // then), pageKeeps (Copy and Select All still go to the page itself, not the window), windowCmds (Close, Minimize, Zoom
-// and Full Screen act on NotArc's window, not the page's), otherWindow (a window that isn't
+// and Full Screen act on NotArc's window, not the page's), mainKey (Show/Hide Sidebar is enabled with NotArc's own window
+// key), otherWindow (a window that isn't
 // NotArc's, e.g. Settings, gets nothing from this window).
 static void RunPageKeyMenuCheck(MainWindowController* w, void (^done)(void)) {
   NSWindow* win = w.window;
@@ -780,13 +781,19 @@ static void RunPageKeyMenuCheck(MainWindowController* w, void (^done)(void)) {
       [dbg appendFormat:@" %@->%@", name, t ? NSStringFromClass([t class]) : @"nil"];
       if (t != w && t != win) windowCmds = NO;
     }
+    // The same with NotArc's own window key (a click in the sidebar): the test Mac showed Show/Hide Sidebar grey there
+    // too, as AppKit's NSWindow answers -toggleSidebar: itself before the responder chain reaches the window's controller.
+    id mt = target(@selector(toggleSidebar:), win);
+    [dbg appendFormat:@" mainKey:toggleSidebar:->%@", mt ? NSStringFromClass([mt class]) : @"nil"];
+    BOOL mainKey = has && (mt == w || mt == win) &&
+                   (![mt respondsToSelector:@selector(validateMenuItem:)] || [mt validateMenuItem:item]);
     NSWindow* other = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskTitled
                                                     backing:NSBackingStoreBuffered defer:YES];
     other.releasedWhenClosed = NO;
     BOOL otherWindow = has && target(@selector(toggleSidebar:), other) != w;
-    std::printf("SELFTEST-PAGEKEYMENU menuTargets=%d menuItem=%d pageKeeps=%d windowCmds=%d otherWindow=%d\n", menuTargets,
-                menuItem, pageKeeps, windowCmds, otherWindow);
-    if (!(menuTargets && menuItem && pageKeeps && windowCmds && otherWindow))
+    std::printf("SELFTEST-PAGEKEYMENU menuTargets=%d menuItem=%d pageKeeps=%d windowCmds=%d mainKey=%d otherWindow=%d\n",
+                menuTargets, menuItem, pageKeeps, windowCmds, mainKey, otherWindow);
+    if (!(menuTargets && menuItem && pageKeeps && windowCmds && mainKey && otherWindow))
       std::printf("SELFTEST-PAGEKEYMENU-DEBUG has=%d attached=%d%s\n", has, attached, dbg.UTF8String);
     std::fflush(stdout);
     [w closeCurrentTab];
