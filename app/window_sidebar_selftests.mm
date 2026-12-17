@@ -12,6 +12,15 @@
 static void After(double seconds, dispatch_block_t block) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
+
+// Calls then once cond holds (checked every 0.1 s), or after timeout seconds either way.
+static void WaitUntil(BOOL (^cond)(void), double timeout, dispatch_block_t then) {
+  if (cond() || timeout <= 0) {
+    then();
+    return;
+  }
+  After(0.1, ^{ WaitUntil(cond, timeout - 0.1, then); });
+}
 // Runs `then` once `cond` holds, checking every 0.1 s, or after `timeout` seconds either way.
 static void PollUntil(BOOL (^cond)(void), double timeout, dispatch_block_t then) {
   if (cond() || timeout <= 0) return then();
@@ -826,7 +835,23 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
     longItem.renamed = YES;
     [w reloadSidebarItemForTest:longItem];
   });
+  // Measured once both new rows are in the list (a fixed 1 s missed them on a loaded CI runner: every field 0, PR #289's
+  // run 50027848156); if they never come, it says why.
+  NSOutlineView* ov = [w valueForKey:@"_outline"];
+  BOOL (^ready)(void) = ^BOOL {
+    if (sp.unpinned.children.count < before + 2) return NO;
+    for (NSUInteger i = 0; i < 2; i++)
+      if ([ov rowForItem:sp.unpinned.children[i]] < 0) return NO;
+    return YES;
+  };
   After(1.0, ^{
+   WaitUntil(ready, 10, ^{
+    if (!ready()) {
+      ArcItem* f = sp.unpinned.children.count > before ? sp.unpinned.children.firstObject : nil;
+      std::printf("SELFTEST-TABROW-DEBUG rows before=%lu now=%lu row=%ld todayRow=%ld expanded=%d sameSpace=%d\n",
+                  (unsigned long)before, (unsigned long)sp.unpinned.children.count, (long)(f ? [ov rowForItem:f] : -9),
+                  (long)[ov rowForItem:sp.unpinned], [ov isItemExpanded:sp.unpinned], w.currentSpace == sp);
+    }
     ArcItem* item = sp.unpinned.children.count > before ? sp.unpinned.children.firstObject : nil;
     NSDictionary* A = item ? [w tabRowStateForTest:item hovered:YES closeHovered:YES] : @{};
     [w tabRowStateForTest:item hovered:NO closeHovered:NO];
@@ -898,6 +923,7 @@ static void RunTabRowCheck(MainWindowController* w, void (^done)(void)) {
       After(0.3, done);
     });
     });
+   });
   });
 }
 
