@@ -3350,6 +3350,7 @@ static char kSpaceIconFillerKey;
   id _pointerMonitor;        // pointer moves anywhere in this window (page windows included): the left-edge reveal
   NSPanel* _peekPanel;       // Chrome-style pages: the floating sidebar's own window, above the page windows
   BOOL _incognito;           // an incognito window (Arc): its own in-memory Space and profile
+  BOOL _blankWindow;         // File > Blank Window (Arc): its own "This Window" Space on the same profile, never saved
   NSTextField* _toolbarDomain;  // the toolbar's site, centred on the card (Arc)
   NSImageView* _toolbarLinkIcon;
   NSView* _toolbarLine;         // the hairline under the toolbar
@@ -4192,7 +4193,7 @@ static char kSpaceIconFillerKey;
   for (ArcItem* f in _space.favorites.children)
     if (f.url.length && !f.isFolder) [items addObject:f];
   _favGrid.items = items;
-  BOOL hint = !SettingBool(kSettingFavoritesHintDismissed) && !_incognito;
+  BOOL hint = !SettingBool(kSettingFavoritesHintDismissed) && !_incognito && !_blankWindow;
   if (_favGrid.showsEmptyHint != hint) {
     _favGrid.showsEmptyHint = hint;
     _favGrid.needsDisplay = YES;
@@ -5315,7 +5316,7 @@ static NSString* OriginKey(NSString* origin);
 - (NSArray<ArcItem*>*)childrenOf:(id)item {
   if (!item) {
     if (!_space) return @[];
-    if (_incognito) return @[ _space.unpinned ];  // Arc: an incognito window has no Pinned tabs
+    if (_incognito || _blankWindow) return @[ _space.unpinned ];  // Arc: no Pinned tabs in these windows
     return @[ _space.pinned, _space.unpinned ];  // Favorites are the tile grid above, as in Arc
   }
   return ((ArcItem*)item).children;
@@ -8191,7 +8192,7 @@ static NSString* AdBlockSiteKey(NSString* host) {
 - (void)scheduleSave { [self scheduleSaveFrom:self]; }
 
 - (void)scheduleSaveFrom:(MainWindowController*)origin {
-  if (_incognito) return;  // its Space is its own and never saved
+  if (_incognito || _blankWindow) return;  // its Space is its own and never saved
   if (gMainWindow && gMainWindow != self) {  // one writer: the main window saves the shared sidebar
     [gMainWindow scheduleSaveFrom:origin];
     return;
@@ -8245,7 +8246,7 @@ static NSString* AdBlockSiteKey(NSString* host) {
 - (BOOL)sidebarShowsItem:(ArcItem*)item { return item && [_outline rowForItem:item] >= 0; }  // tests
 
 - (void)saveSidebarNow {
-  if (_incognito) return;
+  if (_incognito || _blankWindow) return;
   if (gMainWindow && gMainWindow != self) {
     [gMainWindow saveSidebarNow];
     return;
@@ -13594,6 +13595,7 @@ static NSString* HexOfCGColor(CGColorRef c) {
   return [p stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 }
 - (BOOL)isIncognito { return _incognito; }
+- (BOOL)isBlankWindow { return _blankWindow; }
 - (NSDictionary*)incognitoLookForTest {
   NSArray* colors = _themeGradient.colors;
   return @{
@@ -19649,9 +19651,53 @@ static const double kDownloadBadgeLinger = 30;
   if (!self.selfTestProfiles) [w showCommandBarForNewTab:YES];
 }
 
-// File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window, without the Command Bar New Window opens with.
+// File > Blank Window (Ctrl+Cmd+N), as Arc 1.177 does it (shots/arc/19/blank-window-*): a window of its own, outside
+// the Spaces: a "This Window" heading, no Favorites or Pinned tabs, the Command Bar up over it. It browses on the
+// profile and theme of the Space it came from; its tabs stay in it and go when it closes.
 - (IBAction)newBlankWindow:(id)sender {
-  [self openNewWindowShowing:nil];
+  ArcSpace* from = _space;
+  ArcSpace* space = [ArcSpace new];
+  space.spaceID = [@"window-" stringByAppendingString:NSUUID.UUID.UUIDString];
+  space.title = @"This Window";
+  space.profileDirectory = from.profileDirectory;
+  space.pinned = NewSection(@"Pinned");
+  space.unpinned = NewSection(@"Today");
+  space.themeColors = from.themeColors;
+  space.themeIntensity = from.themeIntensity;
+  space.themeGrain = from.themeGrain;
+  space.colorScheme = from.colorScheme;
+  MainWindowController* w = [[MainWindowController alloc] initBlankFrom:self space:space];
+  [w showCommandBarForNewTab:YES];
+}
+
+- (instancetype)initBlankFrom:(MainWindowController*)from space:(ArcSpace*)space {
+  MainWindowController* main = gMainWindow ?: from;
+  if ((self = [self initWithSpaces:@[ space ] focusedSpaceID:space.spaceID])) {
+    _blankWindow = YES;
+    self.selfTestProfiles = main.selfTestProfiles;
+    self.archivePath = main.archivePath;
+    self.historyPath = main.historyPath;
+    self.linkRoutingPath = main.linkRoutingPath;
+    _client = main->_client;
+    _history = [main historyStore];
+    _archive = [main archive];
+    _boosts = [main boostList];
+    if (self.selfTestProfiles) {  // hidden runs: never on screen, never clickable
+      self.window.alphaValue = 0.01;
+      self.window.ignoresMouseEvents = YES;
+    }
+    [self.window setFrame:NSOffsetRect(from.window.frame, 29, -29) display:NO];  // Arc 1.177: +29, +29
+    [self applyTheme];
+    [self rebuildSpacePicker];
+    [self reloadSidebar];
+    [gWindows addObject:self];
+    [self showWindow:nil];
+    gFrontWindow = self;
+    [self installSwipeNavigation];
+    __weak MainWindowController* weakSelf = self;
+    _mediaTimer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf pollMediaNow]; }];
+  }
+  return self;
 }
 
 - (void)menuMoveToNewWindow:(NSMenuItem*)sender {
@@ -19756,6 +19802,12 @@ static const double kDownloadBadgeLinger = 30;
 
 - (void)closeSecondaryWindow {
   [gWindows removeObject:self];
+  if (_blankWindow) {  // a Blank Window's tabs go with it
+    std::vector<int> open;
+    for (auto& kv : _browsers) open.push_back(kv.first);
+    for (int bid : open) _browsers[bid]->GetHost()->CloseBrowser(true);
+    _browsers.clear();
+  }
   if (_incognito) {  // its tabs go with it; the last one forgets the incognito profile
     std::vector<int> open;
     for (auto& kv : _browsers) open.push_back(kv.first);
@@ -19802,7 +19854,7 @@ static const double kDownloadBadgeLinger = 30;
 + (NSArray<NSDictionary*>*)windowStateList {
   NSMutableArray* out = [NSMutableArray array];
   for (MainWindowController* w in gWindows) {
-    if (w == gMainWindow || !w->_space.spaceID || w->_incognito) continue;  // incognito windows don't come back
+    if (w == gMainWindow || !w->_space.spaceID || w->_incognito || w->_blankWindow) continue;  // these don't come back
     NSMutableDictionary* d = [NSMutableDictionary dictionary];
     d[@"space"] = w->_space.spaceID;
     if (w->_shown.itemID) d[@"item"] = w->_shown.itemID;

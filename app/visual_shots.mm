@@ -451,6 +451,11 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
           NSRect f = c.window.frame;
           [w setFrameOrigin:NSMakePoint(NSMinX(f) + [a2[1] doubleValue], NSMaxY(f) - [a2[2] doubleValue] - w.frame.size.height)];
         }
+    } else if ([cmd isEqual:@"blank-window"]) {  // blank-window: File > Blank Window (shoot it with shot-window)
+      [c newBlankWindow:nil];
+    } else if ([cmd isEqual:@"close-others"]) {  // close-others: close every browser window but the one being shot
+      for (NSWindow* w in NSApp.windows.copy)
+        if (w != c.window && [w.delegate isKindOfClass:MainWindowController.class]) [w close];
     } else if ([cmd isEqual:@"shot-window"]) {  // shot-window <class> <name>: one non-main window on its own
       NSArray* a2 = [arg componentsSeparatedByString:@" "];
       for (NSWindow* w in NSApp.windows)
