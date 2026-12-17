@@ -195,6 +195,13 @@ static void SelfTestSlot(double secs, dispatch_queue_t queue, dispatch_block_t b
 }
 
 static BOOL gCrashTestDone = NO;
+// The hang check shows its frozen tab every 2 s until Chromium reports it (only visible pages are watched). PDF, NOTIFY,
+// AUTOFILL and BOOST, which run beside it in the same part, need their own tab shown: on CI the two fought for the
+// shown tab, the hang took up to 60 s to be seen, and those checks' scripts came back late (PR #283, main's
+// 49971181208, release 49979940770: NOTIFY shim=0, PDF title=-, BOOST on=[Example Domain], AUTOFILL noFillOnLoad=0).
+// The hang check waits for these four to print first.
+static int gShownTabChecksPrinted = 0;
+static const int kShownTabChecks = 4;
 static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Folder checks printed
 static BOOL gMaxTestDone = NO;    // self-test: the Arc Max checks (#58, #59) printed
 // Self-test fixture extension (#66): popup and options pages with known titles, no scripts.
@@ -2113,7 +2120,9 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
       [w runJS:@"(()=>{const v=document.querySelector('video');"
                @"document.title='pre:'+v.currentTime.toFixed(2)+':'+(isFinite(v.duration)?v.duration:0).toFixed(2);})()"
           inItem:t];
-      WaitUntil(^{ return [t.liveTitle hasPrefix:@"pre:"]; }, 3, ^{
+      // Up to 10 s, as other page reads on CI: case=space's tab is in another Space and profile, and a busy CI Mac once
+      // ran its script after more than 3 s (ct0=-1, PR #283); the time check below is unchanged.
+      WaitUntil(^{ return [t.liveTitle hasPrefix:@"pre:"]; }, 10, ^{
         NSArray<NSString*>* pre = [t.liveTitle hasPrefix:@"pre:"] ? [[t.liveTitle substringFromIndex:4] componentsSeparatedByString:@":"] : @[];
         double ct0 = pre.count == 2 ? pre[0].doubleValue : -1, dur = pre.count == 2 ? pre[1].doubleValue : 0;
         CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
@@ -5997,6 +6006,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                                   "addEventListener('keydown',f,true);addEventListener('mousedown',f,true);}";
             [w runJS:freezeJS inItem:c];
             __block int tries = 0;
+            __block BOOL alone = NO;  // the four shown-tab checks printed before the first poke
             __block void (^poke)(void);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-retain-cycles"  // cycle is broken by poke = nil when done
@@ -6006,8 +6016,8 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                 [w answerHungSheet:YES];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                   gCrashTestDone = YES;
-                  std::printf("SELFTEST-CRASH crashed=%d reloaded=%d hungSheet=%d exitPage=%d sheetGone=%d\n", crashed, back,
-                              hung, c.crashed, w.hungItem == nil);
+                  std::printf("SELFTEST-CRASH crashed=%d reloaded=%d hungSheet=%d exitPage=%d sheetGone=%d alone=%d\n", crashed,
+                              back, hung, c.crashed, w.hungItem == nil, alone);
                   [w reloadCrashedItem:c];
                 });
                 poke = nil;
@@ -6019,7 +6029,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), poke);
             };
 #pragma clang diagnostic pop
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), poke);
+            WaitUntil(^{ return (BOOL)(gShownTabChecksPrinted >= kShownTabChecks); }, 60, ^{
+              alone = gShownTabChecksPrinted >= kShownTabChecks;
+              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), poke);
+            });
           });
         });
       });
@@ -6573,6 +6586,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           [w setSitePermission:@"notifications" value:nil forOrigin:@"https://example.com"];
           [w deleteSidebarItem:t];
           std::printf("SELFTEST-NOTIFY shim=%d shown=%d onlyAllowedSites=%d\n", shim, shown, blocked);
+          ++gShownTabChecksPrinted;
           if (!shown)  // CI once had shim=1 shown=0 while other page checks in that run were late too (Dec 17)
             std::printf("SELFTEST-NOTIFY-DEBUG last=%s url=%s\n", w.lastNotification.description.UTF8String ?: "-",
                         t.url.UTF8String ?: "-");
@@ -6938,6 +6952,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           BOOL stayed = [t.url hasSuffix:@"dummy.pdf"];
           BOOL viewer = [title hasPrefix:@"pdf:application/pdf"];
           std::printf("SELFTEST-PDF viewer=%d notDownloaded=%d stayed=%d title=%s\n", viewer, notDownloaded, stayed, title.UTF8String);
+          ++gShownTabChecksPrinted;
         });
       });
     });
@@ -7169,6 +7184,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                                                 "cardMenu=%d cardAuth=%d card=%d arcImport=%d chromeImport=%d csv=%d\n",
                                                 noFillOnLoad, menu, filled, fillMenu, addrMenu, address, cardMenu, cardAuth, card, arcOK,
                                                 chromeOK, csvOK);
+                                    ++gShownTabChecksPrinted;
                                     [fm removeItemAtPath:store.path error:nil];
                                     [store reload];
                                     [fm removeItemAtPath:page error:nil];
@@ -7295,6 +7311,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                           [indOn isEqualToString:@"on"], [indOff isEqualToString:@"off"]);
               std::printf("SELFTEST-BOOSTEDITOR wheelMath=%d editing=%d wheelTint=%d wheelSaved=%d pageTint=%d fontTile=%d "
                           "sections=%d\n", math, editing, stored, wheelSaved, pageTint, fontTile, sectionsOK);
+              ++gShownTabChecksPrinted;
             });
           });
           });
