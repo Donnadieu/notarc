@@ -15568,8 +15568,8 @@ static void ApplyArcMenuIcons(NSMenu* menu);
 // Arc 1.177's sidebar menus, row for row (shots/arc/16/ctx-tab-today-*, ctx-tab-pinned-*, ctx-folder-*,
 // ctx-multi-select-*): its groups and words, no icons. NotArc's extras that had no other home stay as Option alternates
 // (they show while Option is held): Copy Link as Markdown, Use Page Title / Tidy Title, Pause Media, Open in Little
-// Window, Move to New Window, Archive Other Tabs, Archive Tabs Above, Copy Links as Markdown. Favorites, splits and Live
-// Folders keep NotArc's own menus until Arc's are recorded.
+// Window, Move to New Window, Archive Other Tabs, Archive Tabs Above, Copy Links as Markdown. Favorites and splits
+// follow Arc's too (shots/arc/16/ctx-favorite-*, ctx-split-row-*); Live Folders keep NotArc's own menu.
 static NSMenuItem* ArcAlternate(NSMenuItem* alt, NSMenuItem* of) {
   alt.keyEquivalent = of.keyEquivalent;
   alt.keyEquivalentModifierMask = of.keyEquivalentModifierMask | NSEventModifierFlagOption;
@@ -15621,10 +15621,12 @@ static BOOL ArcShareable(NSString* url) {
   ArcItem* section = [self sectionContaining:item];
   BOOL canFavorite = single && item.url.length && !item.isSplit && _space.favorites && ![self parentOfItem:item].isSplit &&
                      (section == _space.unpinned || section == _space.pinned);
+  BOOL isFavorite = single && section && section == _space.favorites;
   if (canFavorite) [move.submenu addItem:[self menuItem:@"Favorites" action:@selector(menuMoveToFavorites:) item:item]];
+  if (isFavorite) [move.submenu addItem:[self menuItem:@"Pinned" action:@selector(menuFavoriteToPinned:) item:item]];
   for (ArcSpace* sp in _spaces) {
     if (sp == _space) continue;
-    if (canFavorite && move.submenu.numberOfItems == 1) [move.submenu addItem:NSMenuItem.separatorItem];
+    if ((canFavorite || isFavorite) && move.submenu.numberOfItems == 1) [move.submenu addItem:NSMenuItem.separatorItem];
     for (int pinned = 0; pinned < 2; ++pinned) {
       NSMenuItem* mi = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@ in %@", pinned ? @"Pinned" : @"Today", sp.title]
                                                   action:single ? @selector(menuMoveToSpace:) : @selector(bulkMoveToSpace:)
@@ -15640,8 +15642,11 @@ static BOOL ArcShareable(NSString* url) {
 - (NSMenu*)arcSidebarMenuForItem:(ArcItem*)item {
   ArcItem* section = [self sectionContaining:item];
   BOOL isToday = section == _space.unpinned, isPinned = section == _space.pinned;
+  BOOL isFavorite = section && section == _space.favorites;
   ArcItem* parent = [self parentOfItem:item];
-  if (!(isToday || isPinned) || item.isSplit || parent.isSplit || parent.liveKind || item.liveKind) return nil;
+  if (item.isSplit && (isToday || isPinned) && !parent.liveKind) return [self arcSplitMenuForItem:item today:isToday];
+  if (!(isToday || isPinned || isFavorite) || item.isSplit || parent.isSplit || parent.liveKind || item.liveKind) return nil;
+  if (isFavorite && !item.url.length) return nil;
   BOOL isTab = item.url.length > 0, isFolder = item.isFolder;
   if (!isTab && !isFolder) return nil;
   NSMenu* m = [[NSMenu alloc] initWithTitle:@"Sidebar"];
@@ -15689,7 +15694,7 @@ static BOOL ArcShareable(NSString* url) {
   if (item.browserId && (item.mediaPlaying || item.mediaPaused))
     [m addItem:ArcAlternate([self menuItem:item.mediaPlaying ? @"Pause Media" : @"Play Media" action:@selector(menuTogglePlay:)
                                       item:item], mute)];
-  if (isPinned) {
+  if (isPinned || isFavorite) {  // Arc: a Favorite is a pinned page too
     NSMenuItem* edit = [[NSMenuItem alloc] initWithTitle:@"Edit Pinned Page" action:nil keyEquivalent:@""];
     edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit Pinned Page"];
     edit.submenu.autoenablesItems = NO;
@@ -15698,6 +15703,10 @@ static BOOL ArcShareable(NSString* url) {
     for (NSMenuItem* mi in edit.submenu.itemArray) mi.enabled = item.pinnedURL.length > 0;
     [m addItem:edit];
   }
+  if (isFavorite && UnreadBadgeSiteForURL(item.url)) {  // Arc: only on the sites it badges
+    NSMenuItem* u = add(@"Show Unread Badge", @selector(menuToggleUnreadBadge:));
+    u.state = item.hideUnreadBadge ? NSControlStateValueOff : NSControlStateValueOn;
+  }
   line();
   NSMenuItem* split = current ? add(@"Add Split View", @selector(addVerticalSplit:)) : add(@"Open in Split View", @selector(menuOpenInSplit:));
   [m addItem:ArcAlternate([self menuItem:@"Open in Little Window" action:@selector(menuOpenLittle:) item:item], split)];
@@ -15705,6 +15714,15 @@ static BOOL ArcShareable(NSString* url) {
   [m addItem:ArcAlternate([self menuItem:@"Move to New Window" action:@selector(menuMoveToNewWindow:) item:item], dup)];
   [m addItem:[self arcMoveToItemFor:@[ item ] single:YES]];
   line();
+  if (isFavorite) {  // Arc 1.177 (shots/arc/16/ctx-favorite-*): Close Tab ⌘W on the open one; Remove Favorite
+    NSMenuItem* close = add(@"Close Tab", @selector(menuClose:));
+    if (current) {
+      close.keyEquivalent = @"w";
+      close.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    }
+    add(@"Remove Favorite", @selector(menuRemoveFromFavorites:));
+    return m;
+  }
   if (isPinned) {
     add(@"Remove Pin", @selector(menuTogglePin:));
     return m;
@@ -15717,6 +15735,62 @@ static BOOL ArcShareable(NSString* url) {
   [m addItem:ArcAlternate([self menuItem:@"Archive Tabs Above" action:@selector(menuArchiveAbove:) item:item], below)];
   return m;
 }
+// Arc 1.177's split row menu (shots/arc/16/ctx-split-row-*): Share Split View… | Separate All Tabs; Add Tab…; Convert to
+// Vertical (or Horizontal) Split View | Tab Options, one row per pane with its own menu | Change Icon…; Rename… |
+// Duplicate; Move to ▸ | Archive Item; Archive Tabs Below. No icons. A pane's own menu holds Arc 1.177's pane commands
+// (from its code: Separate Page from Split View, Close this Split Pane).
+- (NSMenu*)arcSplitMenuForItem:(ArcItem*)split today:(BOOL)isToday {
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@"Split"];
+  m.autoenablesItems = NO;
+  NSMenuItem* (^add)(NSString*, SEL) = ^NSMenuItem*(NSString* title, SEL action) {
+    NSMenuItem* mi = [self menuItem:title action:action item:split];
+    [m addItem:mi];
+    return mi;
+  };
+  void (^line)(void) = ^{ [m addItem:NSMenuItem.separatorItem]; };
+  NSMenuItem* share = add(@"Share Split View…", @selector(menuShareItems:));
+  share.representedObject = @[ split ];
+  share.enabled = [self tabsIn:@[ split ]].count > 0;
+  line();
+  add(@"Separate All Tabs", @selector(menuSeparateAll:));
+  add(@"Add Tab…", @selector(menuSplitAddTab:));
+  add(split.splitHorizontal ? @"Convert to Horizontal Split View" : @"Convert to Vertical Split View", @selector(menuFlipSplit:));
+  line();
+  NSMenuItem* header = [[NSMenuItem alloc] initWithTitle:@"Tab Options" action:nil keyEquivalent:@""];
+  header.enabled = NO;
+  [m addItem:header];
+  for (ArcItem* pane in split.children) {
+    NSString* title = pane.displayTitle.length ? pane.displayTitle : (pane.url ?: @"Tab");
+    NSMenuItem* row = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+    row.submenu = [[NSMenu alloc] initWithTitle:title];
+    row.submenu.autoenablesItems = NO;
+    [row.submenu addItem:[self menuItem:@"Copy Link" action:@selector(menuCopyURL:) item:pane]];
+    [row.submenu addItem:[self menuItem:@"Separate Page from Split View" action:@selector(menuSeparateOne:) item:pane]];
+    [row.submenu addItem:[self menuItem:@"Close this Split Pane" action:@selector(menuCloseSplitPane:) item:pane]];
+    [m addItem:row];
+  }
+  line();
+  add(@"Change Icon…", @selector(menuChangeIcon:));
+  add(@"Rename…", @selector(menuRename:));
+  line();
+  add(@"Duplicate", @selector(menuDuplicate:));
+  [m addItem:[self arcMoveToItemFor:@[ split ] single:YES]];
+  line();
+  add(@"Archive Item", @selector(menuArchiveSplit:));
+  if (isToday) {
+    NSUInteger at = [_space.unpinned.children indexOfObject:split];
+    NSMenuItem* below = add(@"Archive Tabs Below", @selector(menuArchiveBelow:));
+    below.enabled = at != NSNotFound && at + 1 < _space.unpinned.children.count;
+  }
+  return m;
+}
+- (void)menuSplitAddTab:(NSMenuItem*)sender {  // a new pane beside the split's last one, as its layout runs
+  ArcItem* split = sender.representedObject;
+  if (![split.children containsObject:_shown]) [self showItem:split.children.lastObject];
+  [self beginSplit:split.splitHorizontal];
+}
+- (void)menuCloseSplitPane:(NSMenuItem*)sender { [self closeSidebarTab:sender.representedObject]; }
+- (void)menuArchiveSplit:(NSMenuItem*)sender { [self archiveItems:@[ sender.representedObject ]]; }
 - (void)menuDeleteItem:(NSMenuItem*)sender { [self deleteSidebarItem:sender.representedObject]; }
 - (void)menuFolderToSpace:(NSMenuItem*)sender { [self turnFolderIntoSpace:sender.representedObject]; }
 // Arc's Turn "<folder>" into Space: a new Space named for the folder, its tabs pinned there, the folder gone.
