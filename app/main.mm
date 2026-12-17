@@ -6483,6 +6483,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
           [w setSitePermission:@"notifications" value:nil forOrigin:@"https://example.com"];
           [w deleteSidebarItem:t];
           std::printf("SELFTEST-NOTIFY shim=%d shown=%d onlyAllowedSites=%d\n", shim, shown, blocked);
+          if (!shown)  // CI once had shim=1 shown=0 while other page checks in that run were late too (Dec 17)
+            std::printf("SELFTEST-NOTIFY-DEBUG last=%s url=%s\n", w.lastNotification.description.UTF8String ?: "-",
+                        t.url.UTF8String ?: "-");
         });
       });
     });
@@ -6793,7 +6796,42 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     SelfTestSlot(80, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       NSUInteger downloadsBefore = [DownloadManager shared].entries.count;
-      [w openInNewTab:@"https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"];
+      // Served by the test itself (no live site): a one-page PDF. The w3.org copy it used to load made this check wait
+      // on the network.
+      BrowserClient::SetTestResponse("https://example.org/selftest/dummy.pdf",
+      "%PDF-1.4\n"
+      "1 0 obj\n"
+      "<< /Type /Catalog /Pages 2 0 R >>\n"
+      "endobj\n"
+      "2 0 obj\n"
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n"
+      "endobj\n"
+      "3 0 obj\n"
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\n"
+      "endobj\n"
+      "4 0 obj\n"
+      "<< /Length 40 >>\n"
+      "stream\n"
+      "BT /F1 24 Tf 20 100 Td (Dummy PDF) Tj ET\n"
+      "endstream\n"
+      "endobj\n"
+      "5 0 obj\n"
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n"
+      "endobj\n"
+      "xref\n"
+      "0 6\n"
+      "0000000000 65535 f \n"
+      "0000000009 00000 n \n"
+      "0000000058 00000 n \n"
+      "0000000115 00000 n \n"
+      "0000000241 00000 n \n"
+      "0000000331 00000 n \n"
+      "trailer\n"
+      "<< /Size 6 /Root 1 0 R >>\n"
+      "startxref\n"
+      "401\n"
+      "%%EOF\n");
+      [w openInNewTab:@"https://example.org/selftest/dummy.pdf"];
       ArcItem* t = w.shownItem;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         // Asks the page what it is until it answers, up to 10 s: a busy CI Mac hadn't run the script after 2 s once
