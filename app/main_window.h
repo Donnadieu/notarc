@@ -26,6 +26,8 @@ NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a 
 @class NotArcExtension;
 @class ArcExtensionCopy;
 NSInteger UnreadCountFromTitle(NSString* title);
+// Sites Arc gives an unread badge on their Favorite (its own fetchers: Gmail, Outlook, X, WhatsApp).
+BOOL UnreadBadgeSiteForURL(NSString* url);
 NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL began);  // -1 back, 1 forward, 0 none  // "Inbox (12)" -> 12
 
 NSInteger PageDropSide(NSPoint p, NSSize s);  // 0 right, 1 left, 2 bottom, 3 top (#37 drag to split)
@@ -345,6 +347,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)toggleCallCamera:(ArcItem*)item;
 - (BOOL)callControlsShown;  // tests
 - (NSString*)mediaCardDescription;  // tests (V3)
+- (NSString*)mediaCardLookForTest;  // tests (MINIPLAYERLOOK)
 - (void)setMediaCardHoveredForTest:(BOOL)hovered;
 // Floating video and mini player (V75-V80). The float is Chromium's picture-in-picture window for the tab.
 - (NSWindow*)floatingVideoWindow;                // shown float, or nil
@@ -687,6 +690,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSString*)peekStyle;                         // tests (V39)
 - (NSString*)littleWindowStyle;                 // tests (V38)
 - (NSString*)speakerStateForItem:(ArcItem*)item;  // tests (V26)
+- (NSDictionary*)speakerLayoutForItem:(ArcItem*)item;  // tests (ROWSPEAKER)
 - (NSString*)crashViewStyleForItem:(ArcItem*)item;  // tests (V10)
 - (NSString*)updateBannerState;                 // tests (V27)
 - (NSString*)hoverCardStyle;                    // tests: "tip=1 picture=0 lines=2 hint=1 size=WxH"

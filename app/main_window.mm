@@ -1500,8 +1500,9 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
       if (bf.origin.x != b.frame.origin.x) b.frame = bf;
     }
     if (!b.applies) continue;
-    NSButton* speaker = [cell viewWithTag:84];  // the speaker sits left of the cross while it shows
-    BOOL sound = speaker && !speaker.hidden;
+    NSButton* speaker = [cell viewWithTag:84];  // a split row's speaker sits left of the cross while it shows
+    // Arc 1.177: a tab's speaker is right after its favicon and stays there; only a split row's sits at the right.
+    BOOL sound = speaker && !speaker.hidden && (speaker.autoresizingMask & NSViewMinXMargin);
     if (sound) {
       NSRect sf = speaker.frame;
       sf.origin.x = show ? NSMinX(b.frame) - 22 : cell.bounds.size.width - 34;
@@ -2343,6 +2344,7 @@ static const NSTimeInterval kHoverCardDelay = 0.8;  // Arc: the card is up withi
 // Arc's Favorites: a grid of icon tiles above the Space (rows of up to 4, balanced: 6 favorites = 2 rows of 3).
 // Tiles are 47 pt tall, 8 pt apart both ways (two Favorites: 102 + 8 + 102 = 212 pt, measured in Arc, arc-parity 6),
 // radius 10, 10% white; the open favorite is brighter.
+constexpr CGFloat kRowSpeakerShift = 26;  // Arc 1.177: a playing tab's title moves from x 44 to 70 for its speaker
 constexpr CGFloat kFavTileHeight = 47, kFavRowGap = 8, kFavColGap = 8, kFavRadius = 10;
 // Unread count a page puts in its title, as Gmail ("Inbox (12) - ..."), Slack/LinkedIn/X ("(3) ..."),
 // Outlook ("Mail - 5 unread") do. 0 = none. Arc shows it as a badge on the Favorite's tile.
@@ -2362,6 +2364,18 @@ NSInteger UnreadCountFromTitle(NSString* title) {
     if (m) return [[title substringWithRange:[m rangeAtIndex:1]] integerValue];
   }
   return 0;
+}
+
+// Arc 1.177 badges a Favorite only for the sites its own fetchers read (strings in Arc: GmailDataFetcher,
+// MicrosoftOutlookDataFetcher, TwitterDataFetcher, WhatsAppDataFetcher); a page elsewhere titled "(3) Inbox" gets no
+// badge and no "Show Unread Badge" (shots/arc/3/fav-unread-*).
+BOOL UnreadBadgeSiteForURL(NSString* url) {
+  NSString* host = url.length ? [NSURL URLWithString:url].host.lowercaseString : nil;
+  if (!host.length) return NO;
+  for (NSString* site in @[ @"mail.google.com", @"outlook.live.com", @"outlook.office.com", @"outlook.office365.com",
+                            @"x.com", @"twitter.com", @"web.whatsapp.com" ])
+    if ([host isEqualToString:site] || [host hasSuffix:[@"." stringByAppendingString:site]]) return YES;
+  return NO;
 }
 
 // Drag and drop, as in Arc: press a tile and move the pointer a few points to lift it. The other tiles slide aside
@@ -2679,7 +2693,7 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
   }
   [icon drawInRect:ir fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
   // Arc's unread badge: a small pill over the icon's top-right corner (a dot when there's no room for the number).
-  NSInteger unread = it.hideUnreadBadge ? 0 : UnreadCountFromTitle(it.liveTitle);
+  NSInteger unread = it.hideUnreadBadge || !UnreadBadgeSiteForURL(it.url) ? 0 : UnreadCountFromTitle(it.liveTitle);
   if (unread > 0) {
     NSString* text = unread > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)unread];
     NSDictionary* attrs = @{NSFontAttributeName : [NSFont systemFontOfSize:9 weight:NSFontWeightBold],
@@ -5521,6 +5535,10 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   // in), on a whole point so the cell's autoresizing can't round it; "New Tab" from x 45; past the pinned slash, 7 more.
   lf.origin.x = newTab ? 35 : away ? 41 : 34;
   lf.origin.y = 11.5;
+  // Arc 1.177 (shots/arc/3/media-*): a tab playing sound (or muted) has its speaker right after the favicon and its
+  // title 26 pt further right.
+  BOOL audibleRow = !a.isSection && !a.isFolder && !newTab && !a.crashed && !a.isSplit && (a.mediaPlaying || a.audioMuted);
+  if (audibleRow) lf.origin.x += kRowSpeakerShift;
   lf.size.width = cell.bounds.size.width - lf.origin.x - 8 - (countWidth ? countWidth + 26 : 0);
   cell.textField.frame = lf;
   NSRect icf = cell.imageView.frame;
@@ -5548,9 +5566,9 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   }
   close.contentTintColor = SidebarInk(0.57);
   close.hidden = YES;
-  // Arc keeps the site icon on a tab that plays sound and adds a speaker button at the row's right; a click mutes it.
+  // Arc keeps the site icon on a tab that plays sound and puts a speaker button right after it; a click mutes it.
   NSButton* speaker = [cell viewWithTag:84];
-  BOOL audible = !a.isSection && !a.isFolder && !newTab && !a.crashed && (a.mediaPlaying || a.audioMuted);
+  BOOL audible = audibleRow || (a.isSplit && !a.crashed && (a.mediaPlaying || a.audioMuted));
   if (audible && !speaker) {
     speaker = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"speaker.wave.2.fill" accessibilityDescription:@"Mute Tab"]
                                  target:self action:@selector(rowSpeakerClicked:)];
@@ -5558,13 +5576,17 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     speaker.bordered = NO;
     speaker.imagePosition = NSImageOnly;
     speaker.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
-    speaker.frame = NSMakeRect(cell.bounds.size.width - 34, 8.5, 24, 24);
-    speaker.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    speaker.frame = NSMakeRect(31, 8.5, 24, 24);  // Arc: ink x 44-62 of the window, centred 43 pt into the cell
+    speaker.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
     [cell addSubview:speaker];
   }
   if (speaker) {
     speaker.hidden = !audible;
-    speaker.image = [NSImage imageWithSystemSymbolName:a.audioMuted ? @"speaker.slash.fill" : @"speaker.wave.2.fill"
+    // A split row keeps its panes side by side: its speaker stays at the row's right.
+    speaker.frame = a.isSplit ? NSMakeRect(cell.bounds.size.width - 34, 8.5, 24, 24) : NSMakeRect(31, 8.5, 24, 24);
+    speaker.autoresizingMask = (a.isSplit ? NSViewMinXMargin : NSViewMaxXMargin) | NSViewMaxYMargin;
+    speaker.identifier = a.audioMuted ? @"speaker.slash.fill" : @"speaker.wave.2.fill";
+    speaker.image = [NSImage imageWithSystemSymbolName:speaker.identifier
                               accessibilityDescription:a.audioMuted ? @"Unmute Tab" : @"Mute Tab"];
     speaker.toolTip = a.audioMuted ? @"Unmute Tab" : @"Mute Tab";
     speaker.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
@@ -6366,6 +6388,9 @@ NSString* FavoritePreviewKind(NSString* url) {
       _mediaPlay.image = [NSImage imageWithSystemSymbolName:item.mediaPlaying ? @"pause.fill" : @"play.fill"
                                    accessibilityDescription:item.mediaPlaying ? @"Pause" : @"Play"];
       _mediaPlay.toolTip = item.mediaPlaying ? @"Pause" : @"Play";
+      // Arc dims back and forward when the page has no previous / next track handler (shots/arc/3/media-away-*).
+      _mediaPrev.enabled = item.mediaCanPrevious;
+      _mediaNext.enabled = item.mediaCanNext;
       double vol = item.mediaVolume > 0 ? item.mediaVolume : 1;
       _mediaMute.image = [NSImage imageWithSystemSymbolName:item.audioMuted ? @"speaker.slash.fill"
                                                             : vol < 0.5      ? @"speaker.wave.1.fill"
@@ -6393,7 +6418,8 @@ NSString* FavoritePreviewKind(NSString* url) {
 // 14 pt in and the four controls follow at even 53 pt steps, the speaker last, all in white ~65%.
 - (void)layoutMediaCard {
   BOOL dark = IsDark(_sidebar);
-  _mediaBar.layer.backgroundColor = (dark ? [NSColor colorWithWhite:0 alpha:0.60] : [NSColor colorWithWhite:1 alpha:0.60]).CGColor;
+  // Arc 1.177 (shots/arc/3/media-away-*): nearly opaque, 253,253,255 over a 208,221,235 sidebar; dark 4,6,39 over 17,16,46.
+  _mediaBar.layer.backgroundColor = (dark ? [NSColor colorWithWhite:0 alpha:0.75] : [NSColor colorWithWhite:1 alpha:0.97]).CGColor;
   NSColor* fg = dark ? [NSColor colorWithSRGBRed:0.667 green:0.667 blue:0.702 alpha:1] : [NSColor colorWithWhite:0 alpha:0.6];
   _mediaTitle.hidden = _mediaSubtitle.hidden = YES;
   // V79: under the pointer the card grows up to 64 pt: the title, Open Picture in Picture (videos only) and Close
@@ -6425,7 +6451,7 @@ NSString* FavoritePreviewKind(NSString* url) {
     if (b.hidden) continue;
     CGFloat cx = slots.count == 4 ? first + step * i : W - 22 - step * (slots.count - i);
     b.frame = NSMakeRect(round(cx - 12), (kMediaCardHeight - 24) / 2, 24, 24);
-    if (b != _callMic && b != _callCam) b.contentTintColor = fg;
+    if (b != _callMic && b != _callCam) b.contentTintColor = b.enabled ? fg : [fg colorWithAlphaComponent:fg.alphaComponent * 0.35];
     ++i;
   }
 }
@@ -6447,6 +6473,12 @@ static NSCache<NSString*, NSImage*>* MediaArtworkCache() {
                                     NSHeight(_mediaBar.frame), _mediaTitle.stringValue, _mediaSubtitle.stringValue,
                                     !_mediaPrev.hidden, !_mediaPlay.hidden, !_mediaNext.hidden, !_mediaMute.hidden,
                                     _mediaArt.image != nil, _mediaArt.toolTip, !_mediaTitle.hidden];
+}
+- (NSString*)mediaCardLookForTest {  // tests (MINIPLAYERLOOK)
+  NSColor* c = [NSColor colorWithCGColor:_mediaBar.layer.backgroundColor];
+  c = [c colorUsingColorSpace:NSColorSpace.genericGrayColorSpace] ?: c;
+  return [NSString stringWithFormat:@"dark=%d fill=%.2f,%.2f prevOn=%d nextOn=%d", IsDark(_sidebar), c.whiteComponent,
+                                    c.alphaComponent, _mediaPrev.enabled, _mediaNext.enabled];
 }
 - (void)setMediaCardHoveredForTest:(BOOL)hovered {
   ((MediaCardView*)_mediaBar).inside = hovered;
@@ -6765,6 +6797,15 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
   NSButton* s = [cell viewWithTag:84];
   return [NSString stringWithFormat:@"speaker=%d muted=%d", s && !s.hidden, [s.toolTip isEqual:@"Unmute Tab"]];
+}
+- (NSDictionary*)speakerLayoutForItem:(ArcItem*)item {  // tests (ROWSPEAKER)
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  NSButton* s = [cell viewWithTag:84];
+  return @{
+    @"speakerMidX" : @(s && !s.hidden ? NSMidX(s.frame) : -1), @"iconMaxX" : @(NSMaxX(cell.imageView.frame)),
+    @"titleX" : @(cell.textField.frame.origin.x), @"symbol" : s.identifier ?: @""
+  };
 }
 - (void)mediaBarPlay:(id)sender { if (_mediaItem) [self togglePlayItem:_mediaItem]; }
 - (void)mediaBarPrevious:(id)sender { if (_mediaItem) [self runJS:MediaActionJS(@"previoustrack") inItem:_mediaItem]; }
@@ -15403,9 +15444,11 @@ static BOOL ArcShareable(NSString* url) {
   if (isTab && section == _space.favorites) {
     [m addItem:[self menuItem:@"Remove from Favorites" action:@selector(menuRemoveFromFavorites:) item:item]];
     [m addItem:[self menuItem:@"Move to Pinned" action:@selector(menuFavoriteToPinned:) item:item]];
-    NSMenuItem* u = [self menuItem:@"Show Unread Badge" action:@selector(menuToggleUnreadBadge:) item:item];
-    u.state = item.hideUnreadBadge ? NSControlStateValueOff : NSControlStateValueOn;
-    [m addItem:u];
+    if (UnreadBadgeSiteForURL(item.url)) {  // Arc: only on the sites it badges
+      NSMenuItem* u = [self menuItem:@"Show Unread Badge" action:@selector(menuToggleUnreadBadge:) item:item];
+      u.state = item.hideUnreadBadge ? NSControlStateValueOff : NSControlStateValueOn;
+      [m addItem:u];
+    }
   }
   if (item.liveKind) [m addItem:[self menuItem:@"Refresh Live Folder" action:@selector(menuRefreshLive:) item:item]];
   if ([self parentOfItem:item].liveKind)  // Arc: liveFolderChildItemManuallyDeleted
