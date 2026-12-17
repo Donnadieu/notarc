@@ -680,6 +680,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSDictionary*)toolbarLookForTest;
 - (NSWindow*)edgeStripWindowForTest;  // the window holding the left-edge hover strip (nil when there's none)
 @property(nonatomic, readonly) BOOL isIncognito;  // an Arc incognito window: its own in-memory Space, never saved
+@property(nonatomic, readonly) BOOL isBlankWindow;  // File > Blank Window: its own "This Window" Space, kept while open
 - (NSDictionary*)incognitoLookForTest;            // tests: frame and card colours, appearance, heading, sections
 - (BOOL)shownTabUsesIncognitoContextForTest;
 - (BOOL)incognitoContextAliveForTest;

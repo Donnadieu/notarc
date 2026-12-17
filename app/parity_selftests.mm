@@ -673,9 +673,14 @@ static void RunFindReplaceCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
-// SELFTEST-BLANKWINDOW: File > Blank Window (Ctrl+Cmd+N), as in Arc: a new window without the Command Bar
-// (File > New Window opens one with it). item: the item is there with Arc's keys and can be chosen; opened: it opens
-// one more window; noBar: that window shows no Command Bar; closed: closing it leaves the windows as they were.
+// SELFTEST-BLANKWINDOW: File > Blank Window (Ctrl+Cmd+N) as Arc 1.177 does it (shots/arc/19/blank-window-*; the old
+// "no Command Bar" guess was wrong: Arc shows it). item: the item is there with Arc's keys and can be chosen; opened:
+// it opens one more window; bar: the Command Bar is up over it; sidebar: "This Window" heading, no Favorites, no
+// Pinned, no tabs; apart: its Space is its own (not added to the other windows', not saved with the windows) and on
+// the same profile as the window it came from; tabs: a tab opened there stays in that window only, and an about:blank
+// tab reads "about:blank" in its row and in the address pill (Arc: no new tab page; shots/arc/19/blank-tab-*); closed:
+// closing it
+// leaves the windows as they were, and its tabs go with it.
 static void RunBlankWindowCheck(MainWindowController* w, void (^done)(void)) {
   NSMenuItem* it = MenuItemAtPath(NSApp.mainMenu, @"File/Blank Window");
   BOOL keys = [it.keyEquivalent isEqualToString:@"n"] &&
@@ -693,14 +698,45 @@ static void RunBlankWindowCheck(MainWindowController* w, void (^done)(void)) {
   }
   MainWindowController* nw = (MainWindowController*)front.delegate;
   BOOL opened = [MainWindowController openWindowCount] == before + 1 && nw;
+  NSUInteger spacesBefore = w.spaces.count, tabsBefore = 0;
+  for (ArcSpace* s in w.spaces) tabsBefore += s.allTabs.count;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    BOOL noBar = opened && !nw.commandBarWindow.isVisible;
-    [front close];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      BOOL closed = [MainWindowController openWindowCount] == before;
-      std::printf("SELFTEST-BLANKWINDOW item=%d opened=%d noBar=%d closed=%d\n", item, opened, noBar, closed);
-      std::fflush(stdout);
-      done();
+    BOOL bar = opened && nw.commandBarWindow.isVisible;
+    NSDictionary* d = [nw incognitoLookForTest];
+    BOOL sidebar = opened && nw.isBlankWindow && [d[@"title"] isEqual:@"This Window"] && ![d[@"favorites"] boolValue] &&
+                   ![d[@"pinned"] boolValue] && nw.currentSpace.allTabs.count == 0;
+    BOOL apart = opened && w.spaces.count == spacesBefore && ![w.spaces containsObject:nw.currentSpace] && !nw.isIncognito &&
+                 [nw.currentSpace.profileDirectory ?: @"" isEqual:w.currentSpace.profileDirectory ?: @""];
+    for (NSDictionary* s in [MainWindowController windowStateList])
+      if ([s[@"space"] isEqual:nw.currentSpace.spaceID]) apart = NO;
+    [nw hideCommandBar];
+    [nw openInNewTab:@"about:blank"];
+    NSUInteger tabsAfter = 0;
+    for (ArcSpace* s in w.spaces) tabsAfter += s.allTabs.count;
+    BOOL tabs = nw.currentSpace.allTabs.count == 1 && tabsAfter == tabsBefore;
+    NSString* dbg = [NSString stringWithFormat:@"blank=%d look=%@ spaces=%lu/%lu tabs=%lu main=%lu/%lu", nw.isBlankWindow, d,
+                                               (unsigned long)w.spaces.count, (unsigned long)spacesBefore,
+                                               (unsigned long)nw.currentSpace.allTabs.count, (unsigned long)tabsAfter,
+                                               (unsigned long)tabsBefore];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      NSString* pill = ((NSTextField*)[nw valueForKey:@"_addressPillText"]).stringValue;
+      ArcItem* t = nw.currentSpace.unpinned.children.firstObject;
+      BOOL blankLook = [pill isEqualToString:@"about:blank"] && [t.url isEqualToString:@"about:blank"] &&
+                       (!t.title.length || [t.title isEqualToString:@"about:blank"]);
+      if (!blankLook) std::printf("SELFTEST-BLANKWINDOW-TAB pill=%s url=%s title=%s\n", pill.UTF8String, t.url.UTF8String, t.title.UTF8String);
+      [front close];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        NSUInteger tabsLeft = 0;
+        for (ArcSpace* s in w.spaces) tabsLeft += s.allTabs.count;
+        BOOL closed = [MainWindowController openWindowCount] == before && tabsLeft == tabsBefore;
+        BOOL tabsOk = tabs && blankLook;
+        std::printf("SELFTEST-BLANKWINDOW item=%d opened=%d bar=%d sidebar=%d apart=%d tabs=%d closed=%d\n", item, opened,
+                    bar, sidebar, apart, tabsOk, closed);
+        if (!(item && opened && bar && sidebar && apart && tabsOk && closed))
+          std::printf("SELFTEST-BLANKWINDOW-DEBUG %s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+        std::fflush(stdout);
+        done();
+      });
     });
   });
 }
