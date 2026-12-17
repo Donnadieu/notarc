@@ -331,13 +331,9 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       }
     } else if ([cmd isEqual:@"peek"]) {
       [c openPeek:arg];
-      // macOS moves a window onto a screen when it's first ordered in; put the Peek back where it was asked to be.
+      // macOS moves a window onto a screen when it's first ordered in; put the Peek back over the window (Arc 1.177).
       NSWindowController* pk = [c valueForKey:@"_peek"];
-      NSView* content = [c valueForKey:@"_content"];
-      NSRect card = [c.window convertRectToScreen:[content convertRect:content.bounds toView:nil]];
-      [pk.window setFrame:NSMakeRect(NSMinX(card) + card.size.width * 0.05, NSMinY(card) + card.size.height * 0.04,
-                                     card.size.width * 0.90, card.size.height * 0.96 - 8)
-                  display:YES];
+      [pk.window setFrame:c.window.frame display:YES];
     } else if ([cmd isEqual:@"close-peek"]) {
       [c closePeek];
     } else if ([cmd isEqual:@"toast"]) {

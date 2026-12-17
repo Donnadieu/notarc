@@ -1,4 +1,5 @@
 #import "app/little_window.h"
+#import <QuartzCore/QuartzCore.h>
 
 #include "app/browser_client.h"
 #include "include/cef_browser.h"
@@ -6,6 +7,16 @@
 // Arc 1.177's Little Arc, measured (shots/arc/11/little-window-*): a 1185x832 window, a 47 pt bar, a pill and the
 // "Open in" capsule 8 pt down and 31 pt tall with 6 pt corners, the pill 83 pt in, the capsule 8 pt after it and 7 pt
 // from the right, the window buttons centred in the bar (close 17.5 pt in), the page flush under it.
+// Arc 1.177's Peek, measured (shots/arc/12/peek-card-*): the card 80% of the window's width, centred, 12 pt from
+// its top and bottom, 10 pt corners; 13 pt to its right a column of 34 pt circles, the first 9 pt below its top, 43 pt
+// apart. It fades and scales in and out quicker than a 10-frames-a-second capture could catch.
+static const CGFloat kPeekWidth = 0.8, kPeekInset = 12, kPeekRadius = 10, kPeekBtnGap = 13, kPeekBtnD = 34,
+                     kPeekBtnTop = 9, kPeekBtnStep = 43, kPeekFade = 0.1, kPeekScale = 0.97;
+static CATransform3D PeekScaleAbout(CGFloat s, NSPoint c) {
+  CATransform3D t = CATransform3DMakeTranslation(c.x, c.y, 0);
+  t = CATransform3DScale(t, s, s, 1);
+  return CATransform3DTranslate(t, -c.x, -c.y, 0);
+}
 static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePillX = 83, kLittlePillY = 8,
                      kLittlePillH = 31, kLittleRadius = 6, kLittleGap = 8, kLittleRight = 7, kLittleIconInset = 15.5;
 
@@ -54,6 +65,12 @@ static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePi
   NSButton* _linkButton;
   LittleOpenCapsule* _capsule;
   BOOL _dark;
+  BOOL _dismissing;
+  NSRect _peekCardRect;
+  NSColor* _peekFrame;
+  NSColor* _peekAccent;
+  BOOL _peekDark;
+  double _peekIn, _peekInFrom, _peekInScale, _peekOut, _peekOutTo, _peekOutScale;
 }
 
 - (instancetype)initWithURL:(NSString*)url
@@ -341,13 +358,10 @@ static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePi
   [self paintLittleBar];
 }
 
-- (void)presentAsPeekOver:(NSWindow*)parent {
-  NSRect f = parent.frame;
-  [self presentAsPeekOver:parent inRect:NSInsetRect(f, f.size.width * 0.08, f.size.height * 0.08)];
-}
+- (void)presentAsPeekOver:(NSWindow*)parent { [self presentAsPeekOver:parent inRect:parent.frame]; }
 
-// Arc's Peek: the page as a large rounded card floating over the (dimmed) page, no title bar; two small round
-// buttons sit above its top-right corner: Open as Tab and close.
+// Arc 1.177's Peek: the page as a large rounded card floating over the frosted window, no title bar; a column of
+// round buttons to its right: close, open as a tab, split.
 - (void)presentAsPeekOver:(NSWindow*)parent inRect:(NSRect)area {
   NSWindow* w = self.window;
   w.level = NSNormalWindowLevel;
@@ -362,53 +376,198 @@ static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePi
   _peekMode = YES;
   [w setFrame:area display:NO];
   NSView* root = w.contentView;
+  root.wantsLayer = YES;
   NSRect b = root.bounds;
   NSView* toolbar = _toolbar;
   toolbar.hidden = YES;
-  const CGFloat bar = 30;
-  _webContainer.frame = NSMakeRect(0, 0, b.size.width, b.size.height - bar);
+  CGFloat cw = round(NSWidth(b) * kPeekWidth);
+  _peekCardRect = NSMakeRect(round((NSWidth(b) - cw) / 2), kPeekInset, cw, NSHeight(b) - 2 * kPeekInset);
+  _webContainer.autoresizingMask = NSViewNotSizable;
+  _webContainer.frame = _peekCardRect;
   _webContainer.wantsLayer = YES;
-  _webContainer.layer.cornerRadius = 10;
+  _webContainer.layer.cornerRadius = kPeekRadius;
   _webContainer.layer.masksToBounds = YES;
   _webContainer.layer.borderWidth = 1;
   _webContainer.layer.borderColor = [NSColor colorWithWhite:0 alpha:0.12].CGColor;
   if (!_peekCard) {  // the card's shadow, drawn behind the page (the page view itself is clipped)
-    _peekCard = [[NSView alloc] initWithFrame:_webContainer.frame];
+    _peekCard = [[NSView alloc] initWithFrame:_peekCardRect];
     _peekCard.wantsLayer = YES;
-    _peekCard.layer.backgroundColor = NSColor.whiteColor.CGColor;
-    _peekCard.layer.cornerRadius = 10;
-    _peekCard.layer.shadowColor = NSColor.blackColor.CGColor;
-    _peekCard.layer.shadowOpacity = 0.45;
-    _peekCard.layer.shadowRadius = 24;
-    _peekCard.layer.shadowOffset = CGSizeMake(0, -6);
-    _peekCard.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [root addSubview:_peekCard positioned:NSWindowBelow relativeTo:_webContainer];
   }
-  _peekCard.frame = _webContainer.frame;
+  _peekCard.frame = _peekCardRect;
+  // Set once it's in the layer-backed window: AppKit resets a view's layer shadow set before that.
+  _peekCard.layer.backgroundColor = (_peekDark ? [NSColor colorWithWhite:0.13 alpha:1] : NSColor.whiteColor).CGColor;
+  _peekCard.layer.cornerRadius = kPeekRadius;
+  _peekCard.layer.masksToBounds = NO;
+  _peekCard.layer.shadowColor = NSColor.blackColor.CGColor;
+  _peekCard.layer.shadowOpacity = 0.3;
+  _peekCard.layer.shadowRadius = 16;
+  _peekCard.layer.shadowOffset = CGSizeMake(0, -4);
   if (!_peekButtons) {
-    _peekButtons = [[NSView alloc] initWithFrame:NSMakeRect(b.size.width - 62, b.size.height - 26, 62, 24)];
-    _peekButtons.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
-    NSArray* defs = @[ @[ @"arrow.up.left.and.arrow.down.right", @"openInMainWindow:", @"Open as Tab" ],
-                       @[ @"xmark", @"closeTab:", @"Close Peek" ] ];
-    CGFloat x = 0;
+    _peekButtons = [[NSView alloc] initWithFrame:NSZeroRect];
+    NSArray* defs = @[ @[ @"xmark", @"closeTab:", @"Close" ],
+                       @[ @"arrow.up.left.and.arrow.down.right", @"openInMainWindow:", @"Open as Tab" ],
+                       @[ @"rectangle.split.2x1", @"splitPeek:", @"Create Split View" ] ];
     for (NSArray* d in defs) {
       NSButton* btn = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:d[0] accessibilityDescription:d[2]]
-                                         target:self action:NSSelectorFromString(d[1])];
+                                         target:self
+                                         action:NSSelectorFromString(d[1])];
       btn.bordered = NO;
       btn.toolTip = d[2];
-      btn.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightBold];
-      btn.contentTintColor = NSColor.whiteColor;
+      btn.identifier = d[0];
+      btn.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold];
       btn.wantsLayer = YES;
-      btn.layer.cornerRadius = 12;
-      btn.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:0.85].CGColor;
-      btn.frame = NSMakeRect(x, 0, 24, 24);
+      btn.layer.cornerRadius = kPeekBtnD / 2;
+      btn.layer.masksToBounds = NO;
+      btn.layer.shadowColor = NSColor.blackColor.CGColor;
+      btn.layer.shadowOpacity = 0.18;
+      btn.layer.shadowRadius = 3;
+      btn.layer.shadowOffset = CGSizeMake(0, -1);
       [_peekButtons addSubview:btn];
-      x += 30;
     }
     [root addSubview:_peekButtons];
   }
+  // The column: 13 pt right of the card, the first circle 9 pt below its top, 43 pt apart (top to bottom).
+  NSUInteger n = _peekButtons.subviews.count;
+  CGFloat colH = kPeekBtnD + kPeekBtnStep * (n - 1);
+  _peekButtons.frame = NSMakeRect(NSMaxX(_peekCardRect) + kPeekBtnGap, NSMaxY(_peekCardRect) - kPeekBtnTop - colH, kPeekBtnD, colH);
+  for (NSUInteger i = 0; i < n; ++i)
+    _peekButtons.subviews[i].frame = NSMakeRect(0, colH - kPeekBtnD - i * kPeekBtnStep, kPeekBtnD, kPeekBtnD);
+  [self paintPeekButtons];
   [parent addChildWindow:w ordered:NSWindowAbove];
   [w makeKeyAndOrderFront:nil];
+  // Opens with a quick fade and scale about the card's centre.
+  NSPoint c = NSMakePoint(NSMidX(_peekCardRect), NSMidY(_peekCardRect));
+  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @0.0;
+  fade.toValue = @1.0;
+  CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
+  grow.fromValue = [NSValue valueWithCATransform3D:PeekScaleAbout(kPeekScale, c)];
+  grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  CAAnimationGroup* g = [CAAnimationGroup animation];
+  g.animations = @[ fade, grow ];
+  g.duration = kPeekFade;
+  g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  root.layer.opacity = 1;
+  [root.layer addAnimation:g forKey:@"peekIn"];
+  _peekIn = kPeekFade;
+  _peekInFrom = 0;
+  _peekInScale = kPeekScale;
+}
+
+- (void)applyPeekColoursFrame:(NSColor*)frame accent:(NSColor*)accent dark:(BOOL)dark {
+  _peekFrame = [frame colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  _peekAccent = accent;
+  _peekDark = dark;
+  if (_peekCard) _peekCard.layer.backgroundColor = (dark ? [NSColor colorWithWhite:0.13 alpha:1] : NSColor.whiteColor).CGColor;
+  [self paintPeekButtons];
+}
+- (NSColor*)peekButtonFill {
+  if (!_peekDark) return NSColor.whiteColor;
+  NSColor* f = _peekFrame ?: [NSColor colorWithSRGBRed:0.07 green:0.05 blue:0.22 alpha:1];
+  return [f blendedColorWithFraction:0.6 ofColor:NSColor.blackColor];  // Arc: a deep shade of the frame
+}
+- (void)paintPeekButtons {
+  NSColor* fill = [self peekButtonFill];
+  NSColor* icon = _peekDark ? [NSColor colorWithSRGBRed:0.93 green:0.93 blue:1 alpha:1]
+                            : (_peekAccent ?: NSColor.controlAccentColor);
+  for (NSButton* b in _peekButtons.subviews) {
+    b.layer.backgroundColor = fill.CGColor;
+    b.contentTintColor = icon;
+  }
+}
+
+// Closes a Peek the way Arc does: the owner hears at once (the page underneath is usable straight away, Undo
+// offered), then the card fades and shrinks away and its window goes.
+- (void)dismissPeek {
+  if (!_peekMode) {
+    [self.window close];
+    return;
+  }
+  if (_dismissing) return;
+  _dismissing = YES;
+  // ARC doesn't retain self here, and telling the owner lets it drop the last reference: hold on until the window goes.
+  LittleWindowController* keep = self;
+  NSWindow* w = self.window;
+  NSWindow* parent = w.parentWindow;
+  w.ignoresMouseEvents = YES;
+  [parent removeChildWindow:w];
+  if (w.isKeyWindow) [parent makeKeyWindow];
+  NSString* url = self.currentURL;
+  NSString* title = self.pageTitle;
+  LittleWindowClosed done = _onClose;
+  _onClose = nil;
+  if (done) done(self, url, title, _moved);
+  NSView* root = w.contentView;
+  NSPoint c = NSMakePoint(NSMidX(_peekCardRect), NSMidY(_peekCardRect));
+  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @1.0;
+  fade.toValue = @0.0;
+  CABasicAnimation* shrink = [CABasicAnimation animationWithKeyPath:@"transform"];
+  shrink.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  shrink.toValue = [NSValue valueWithCATransform3D:PeekScaleAbout(kPeekScale, c)];
+  CAAnimationGroup* g = [CAAnimationGroup animation];
+  g.animations = @[ fade, shrink ];
+  g.duration = kPeekFade;
+  g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+  root.layer.opacity = 0;  // where it ends
+  [root.layer addAnimation:g forKey:@"peekOut"];
+  _peekOut = kPeekFade;
+  _peekOutTo = 0;
+  _peekOutScale = kPeekScale;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kPeekFade + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [keep.window close];
+  });
+}
+- (IBAction)splitPeek:(id)sender {
+  NSString* url = self.currentURL;
+  if (_incognito || !url.length) return;
+  _moved = YES;
+  if (_onSplit) _onSplit(url);
+  [self dismissPeek];
+}
+
+- (NSString*)peekCardDescription {
+  NSWindow* w = self.window;
+  NSView* root = w.contentView;
+  CGFloat H = NSHeight(root.bounds);
+  NSArray<NSView*>* bs = _peekButtons.subviews;
+  NSRect b0 = bs.count ? [bs[0] convertRect:bs[0].bounds toView:root] : NSZeroRect;
+  NSRect b1 = bs.count > 1 ? [bs[1] convertRect:bs[1].bounds toView:root] : NSZeroRect;
+  NSMutableArray* order = [NSMutableArray array];
+  for (NSButton* b in bs)
+    [order addObject:b.action == @selector(closeTab:) ? @"close"
+                     : b.action == @selector(openInMainWindow:) ? @"tab"
+                     : b.action == @selector(splitPeek:) ? @"split" : @"?"];
+  NSButton* split = bs.count > 2 ? (NSButton*)bs[2] : nil;
+  NSColor* fill = bs.count ? [[NSColor colorWithCGColor:bs[0].layer.backgroundColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+  NSColor* icon = bs.count ? [((NSButton*)bs[0]).contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+  NSColor* acc = [_peekAccent colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  double (^L)(NSColor*) = ^double(NSColor* c) {
+    return c ? 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent : -1;
+  };
+  BOOL white = fill && L(fill) > 0.99 && fill.alphaComponent > 0.99;
+  BOOL darkFill = fill && fill.alphaComponent > 0.99 && L(fill) < 0.1 && (!_peekFrame || L(fill) < L(_peekFrame));
+  BOOL iconWhite = icon && L(icon) > 0.9;
+  BOOL iconAccent = icon && acc && fabs(icon.redComponent - acc.redComponent) < 0.01 &&
+                    fabs(icon.greenComponent - acc.greenComponent) < 0.01 && fabs(icon.blueComponent - acc.blueComponent) < 0.01;
+  BOOL btnShadow = bs.count == 3;
+  for (NSView* b in bs) btnShadow = btnShadow && b.layer.shadowOpacity > 0 && !b.layer.masksToBounds;
+  return [NSString stringWithFormat:@" cardX=%.0f cardTop=%.0f cardW=%.0f cardH=%.0f radius=%.0f shadow=%d btns=%lu btnD=%.0f "
+                                    @"btnGap=%.0f btnTop=%.0f btnStep=%.0f order=%@ splitTip=%@ btnShadow=%d btnWhite=%d "
+                                    @"btnDark=%d iconWhite=%d iconAccent=%d in=%.2f inFrom=%.2f inScale=%.2f",
+                                    NSMinX(_webContainer.frame), H - NSMaxY(_webContainer.frame), NSWidth(_webContainer.frame),
+                                    NSHeight(_webContainer.frame), _webContainer.layer.cornerRadius,
+                                    _peekCard.layer.shadowOpacity > 0 && NSEqualRects(_peekCard.frame, _webContainer.frame),
+                                    (unsigned long)bs.count, NSWidth(b0), NSMinX(b0) - NSMaxX(_webContainer.frame),
+                                    NSMaxY(_webContainer.frame) - NSMaxY(b0), NSMaxY(b0) - NSMaxY(b1),
+                                    [order componentsJoinedByString:@","], split.toolTip ?: @"", btnShadow, white, darkFill,
+                                    iconWhite, iconAccent, _peekIn, _peekInFrom, _peekInScale];
+}
+- (NSString*)peekAnimationDescription {
+  return [NSString stringWithFormat:@" out=%.2f outTo=%.2f outScale=%.2f fading=%d key=%d gone=%d", _peekOut, _peekOutTo,
+                                    _peekOutScale, _dismissing && self.window.isVisible, self.window.isKeyWindow,
+                                    !self.window.isVisible];
 }
 
 - (NSString*)peekStyleDescription {  // tests
@@ -418,16 +577,16 @@ static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePi
                                     !self.window.opaque];
 }
 
-- (void)cancelOperation:(id)sender { [self.window close]; }
+- (void)cancelOperation:(id)sender { [self dismissPeek]; }
 // View > Exit (Esc), as in Arc: closes a Peek (a Peek is key while it's open). A Little Window stays.
 - (IBAction)exit:(id)sender {
-  if (_peekMode) [self.window close];
+  if (_peekMode) [self dismissPeek];
 }
 - (BOOL)validateMenuItem:(NSMenuItem*)mi {
-  if (mi.action == @selector(exit:)) return _peekMode;
+  if (mi.action == @selector(exit:)) return _peekMode && !_dismissing;
   return YES;  // as before it had this method
 }
-- (IBAction)closeTab:(id)sender { [self.window close]; }  // Cmd+W closes a Peek or Little Window
+- (IBAction)closeTab:(id)sender { [self dismissPeek]; }  // Cmd+W closes a Peek or Little Window
 
 - (void)pageTitleChanged:(NSString*)title {
   _pageTitle = [title copy];
@@ -505,7 +664,7 @@ static const CGFloat kLittleW = 1185, kLittleH = 832, kLittleBar = 47, kLittlePi
   if (_incognito) return;
   _moved = YES;
   if (_onMove && url.length) _onMove(url);
-  [self.window close];
+  [self dismissPeek];  // a Little Window just closes
 }
 
 - (void)windowDidBecomeKey:(NSNotification*)notification {
