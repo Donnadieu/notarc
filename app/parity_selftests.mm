@@ -1,5 +1,7 @@
 #import "app/parity_selftests.h"
 
+#include <objc/message.h>
+
 #include <cstdio>
 
 #import "app/arc_import.h"
@@ -724,6 +726,74 @@ static void RunGettingStartedCheck(MainWindowController* w, void (^done)(void)) 
   done();
 }
 
+// Calls `then` with YES once `cond` holds (checked every 0.1 s), or with NO after `timeout` seconds.
+static void PollFor(BOOL (^cond)(void), double timeout, void (^then)(BOOL)) {
+  if (cond()) return then(YES);
+  if (timeout <= 0) return then(NO);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                 ^{ PollFor(cond, timeout - 0.1, then); });
+}
+
+// SELFTEST-PAGEKEYMENU: with Chrome-style pages, a click into the page makes the page's own window (a child window of
+// NotArc's) the key window. The test Mac (Dec 17, 0.30.18) showed View > Show/Hide Sidebar greyed out and Cmd-S doing
+// nothing after that click, as the page window's responder chain never reaches the browser window. In Arc, the menu
+// keeps working whatever was clicked. Fields: menuTargets (the commands of the window - Show/Hide Sidebar, New Tab,
+// Reload, Back - find the window as their target with the page window key), menuItem (Show/Hide Sidebar is enabled
+// then), pageKeeps (Copy and Select All still go to the page itself, not the window), windowCmds (Close, Minimize, Zoom
+// and Full Screen act on NotArc's window, not the page's), otherWindow (a window that isn't
+// NotArc's, e.g. Settings, gets nothing from this window).
+static void RunPageKeyMenuCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  if (!ChromePagesEnabled()) {
+    std::printf("SELFTEST-PAGEKEYMENU skipped=1 chromePages=0\n");
+    std::fflush(stdout);
+    return done();
+  }
+  [w openInNewTab:@"about:blank"];
+  PollFor(^BOOL { return [w chromePageOfShownForTest].pageWindow.parentWindow == win; }, 10, ^(BOOL attached) {
+    NSWindow* page = [w chromePageOfShownForTest].pageWindow;
+    SEL fallback = NSSelectorFromString(@"targetForAction:keyWindow:");
+    BOOL has = [NSApp respondsToSelector:fallback];
+    id (*call)(id, SEL, SEL, NSWindow*) = (id (*)(id, SEL, SEL, NSWindow*))objc_msgSend;
+    auto target = ^id(SEL a, NSWindow* key) { return has ? call(NSApp, fallback, a, key) : nil; };
+    BOOL menuTargets = attached && page;
+    NSMutableString* dbg = [NSMutableString string];
+    for (NSString* name in @[ @"toggleSidebar:", @"newTab:", @"reloadPage:", @"goBack:" ]) {
+      id t = target(NSSelectorFromString(name), page);
+      [dbg appendFormat:@" %@->%@", name, t ? NSStringFromClass([t class]) : @"nil"];
+      if (t != w) menuTargets = NO;
+    }
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Show/Hide Sidebar" action:@selector(toggleSidebar:) keyEquivalent:@""];
+    id it = target(@selector(toggleSidebar:), page);
+    BOOL menuItem = it == w && (![it respondsToSelector:@selector(validateMenuItem:)] || [it validateMenuItem:item]);
+    BOOL pageKeeps = page != nil;
+    for (NSString* name in @[ @"copy:", @"selectAll:" ]) {
+      id t = target(NSSelectorFromString(name), page);
+      [dbg appendFormat:@" %@->%@", name, t ? NSStringFromClass([t class]) : @"nil"];
+      if (!t || t == w) pageKeeps = NO;
+    }
+    // Window commands go to NotArc's window (or its controller), never to the page's own window: closing or zooming
+    // that would pull the page off its card.
+    BOOL windowCmds = page != nil;
+    for (NSString* name in @[ @"performClose:", @"performMiniaturize:", @"performZoom:", @"toggleFullScreen:" ]) {
+      id t = target(NSSelectorFromString(name), page);
+      [dbg appendFormat:@" %@->%@", name, t ? NSStringFromClass([t class]) : @"nil"];
+      if (t != w && t != win) windowCmds = NO;
+    }
+    NSWindow* other = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 50, 50) styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered defer:YES];
+    other.releasedWhenClosed = NO;
+    BOOL otherWindow = has && target(@selector(toggleSidebar:), other) != w;
+    std::printf("SELFTEST-PAGEKEYMENU menuTargets=%d menuItem=%d pageKeeps=%d windowCmds=%d otherWindow=%d\n", menuTargets,
+                menuItem, pageKeeps, windowCmds, otherWindow);
+    if (!(menuTargets && menuItem && pageKeeps && windowCmds && otherWindow))
+      std::printf("SELFTEST-PAGEKEYMENU-DEBUG has=%d attached=%d%s\n", has, attached, dbg.UTF8String);
+    std::fflush(stdout);
+    [w closeCurrentTab];
+    done();
+  });
+}
+
 // SELFTEST-SIDEBARFOCUS: the sidebar keeps its brightness while the page has focus, as in Arc, and dims only when
 // the window really isn't the active one (Omar, Dec 15: clicking into a page made the sidebar lighter). pageMain:
 // with the window's own page window (a Chrome-style page, a child window) main and key, the window looks active;
@@ -752,7 +822,7 @@ static void RunSidebarFocusCheck(MainWindowController* w, void (^done)(void)) {
   std::printf("SELFTEST-SIDEBARFOCUS pageMain=%d pageKey=%d otherWindow=%d otherApp=%d realPage=%d\n", pageMain, pageKey,
               otherWindow, otherApp, realPage);
   std::fflush(stdout);
-  done();
+  RunPageKeyMenuCheck(w, done);
 }
 
 // SELFTEST-JUMPSELECTION: Edit > Find > Jump to Selection (Cmd-J) scrolls the page back to its selected text, as
