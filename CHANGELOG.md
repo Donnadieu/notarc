@@ -3,7 +3,7 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
-## Unreleased
+## 0.30.19
 - With Chrome-style pages, a click into the page no longer greys out the window's menu commands: View > Show/Hide
   Sidebar (Cmd-S), New Tab, Reload and the others keep working, as in Arc. Copy, Select All and the page's own commands
   still go to the page.
