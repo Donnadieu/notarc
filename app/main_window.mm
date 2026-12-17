@@ -15,6 +15,7 @@
 #import "app/library_panel.h"
 #import "app/arc_history.h"
 #import "app/chrome_page.h"
+#import "app/status_bubble.h"
 #import "app/arc_extensions.h"
 #import "app/extensions.h"
 #import "app/extension_popup.h"
@@ -67,7 +68,9 @@
 #include "include/cef_cookie.h"
 #include "include/cef_urlrequest.h"
 
-const CGFloat kSidebarDefaultWidth = 273, kSidebarMinWidth = 200, kSidebarMaxWidth = 400;  // Arc's (see main_window.h)
+// Arc 1.177: a new window's sidebar is 228 pt; its edge drags between 164 and 500 pt (arcvm/sec3.json).
+const CGFloat kSidebarDefaultWidth = 228, kSidebarMinWidth = 164, kSidebarMaxWidth = 500;
+static const CGFloat kNavCompactBelow = 220;  // the toggle (77-109) and back (W - 106) would come within 4 pt
 
 // The width the sidebar opens at: the main window's last one (kept in the settings), else Arc's default.
 static CGFloat SavedSidebarWidth() {
@@ -164,6 +167,8 @@ static NSColor* ColorFromHex(NSString* hex) {
 }
 
 static const CGFloat kToolbarHeight = 38;
+static const CGFloat kSidebarTopStrip = 47;
+static const NSSize kWindowMinSize = {470, 382};  // Arc 1.177's smallest main window (shots/arc/2/window-minimum-size)  // the sidebar's top line (window buttons, toggle, back/forward/reload)
 // How much of the frame's blur the Space colour covers: Arc lets the desktop show through its frame. 0.30.13 covered
 // 84% (themes 90%) of the Sidebar material, whose own tint already hides 80% of the blur: ~3% of the desktop reached
 // the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
@@ -592,7 +597,8 @@ static CGColorRef GrainPatternColor() {
 constexpr CGFloat kRowHeight = 36, kRowRadius = 8;
 // Arc measurements (1x screenshot of Arc 1.169's sidebar): rows repeat every 41 pt (36 pt pill + 5 pt gap); the
 // Pinned section has no label; Today starts with a hairline 10 pt down, then the "+ New Tab" row.
-constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6, kNewTabHeaderHeight = 64;
+constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6,
+                  kNewTabHeaderHeight = 60;  // Arc 1.177: the Pinned/Today line 29.5 pt above the New Tab text's middle
 // Arc's default (unthemed) dark Space: deep indigo, slightly lighter at the bottom; text is lavender, not white.
 static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 255.0 green:0xd9 / 255.0 blue:0xfe / 255.0 alpha:1]; }
 
@@ -601,14 +607,16 @@ static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 25
 static NSColor* SidebarIconColor() {
   static NSColor* c = [NSColor colorWithName:@"NotArcSidebarIcon" dynamicProvider:^NSColor*(NSAppearance* a) {
     BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return dark ? [NSColor colorWithWhite:1 alpha:0.60] : [NSColor colorWithWhite:0 alpha:0.45];
+    // Arc 1.177: its sidebar icons (top row, bottom bar) are 57% black in light, 60% white in dark.
+    return dark ? [NSColor colorWithWhite:1 alpha:0.60] : [NSColor colorWithWhite:0 alpha:0.57];
   }];
   return c;
 }
 static NSColor* SidebarIconDimColor() {  // disabled back / forward
   static NSColor* c = [NSColor colorWithName:@"NotArcSidebarIconDim" dynamicProvider:^NSColor*(NSAppearance* a) {
     BOOL dark = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return dark ? [NSColor colorWithWhite:1 alpha:0.22] : [NSColor colorWithWhite:0 alpha:0.18];
+    // Arc draws disabled ones at 22% black / 25% white; a disabled NSButton halves its image, hence twice that here.
+    return dark ? [NSColor colorWithWhite:1 alpha:0.50] : [NSColor colorWithWhite:0 alpha:0.44];
   }];
   return c;
 }
@@ -620,20 +628,57 @@ static NSColor* SpaceDotColor(BOOL current) {
   }];
 }
 
+static const CGFloat kLibraryWidth = 416;  // Arc 1.177: the sidebar's width while the Library is open
+// Arc's default blue, the open Library tile's icon on the default theme (shots/arc/3/bottom-library-*).
+static NSColor* LibraryDefaultAccent() { return [NSColor colorWithSRGBRed:36 / 255.0 green:47 / 255.0 blue:1 alpha:1]; }
+
+// Where a symbol's ink sits inside its image, as fractions of the image (its padding differs between macOS builds).
+static NSRect SymbolInkFraction(NSImage* img) {
+  NSSize sz = img.size;
+  NSInteger W = (NSInteger)ceil(sz.width * 8), H = (NSInteger)ceil(sz.height * 8);
+  if (W < 1 || H < 1) return NSMakeRect(0, 0, 1, 1);
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:W pixelsHigh:H
+                                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                               colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [img drawInRect:NSMakeRect(0, 0, W, H)];
+  [NSGraphicsContext restoreGraphicsState];
+  NSInteger x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (NSInteger y = 0; y < H; ++y)
+    for (NSInteger x = 0; x < W; ++x)
+      if ([rep colorAtX:x y:y].alphaComponent > 0.5) x0 = MIN(x0, x), x1 = MAX(x1, x), y0 = MIN(y0, y), y1 = MAX(y1, y);
+  if (x1 < 0) return NSMakeRect(0, 0, 1, 1);
+  // the bitmap's rows run top down
+  return NSMakeRect((CGFloat)x0 / W, (CGFloat)(H - 1 - y1) / H, (CGFloat)(x1 - x0 + 1) / W, (CGFloat)(y1 - y0 + 1) / H);
+}
+// The rect to draw an image in so its ink (at `frac`) lands exactly on `ink`.
+static NSRect RectPlacingInk(NSRect ink, NSRect frac) {
+  CGFloat w = NSWidth(ink) / NSWidth(frac), h = NSHeight(ink) / NSHeight(frac);
+  return NSMakeRect(NSMinX(ink) - NSMinX(frac) * w, NSMinY(ink) - NSMinY(frac) * h, w, h);
+}
 // Arc's Library icon at the bottom left: a filled archive box with a small sparkle at its top right (Omar's Arc
 // screenshot, Dec 8). Drawn from SF Symbols as a template, so it takes the sidebar icon colour.
 static NSImage* ArcLibraryIcon() {
+  // Drawn to Arc 1.177's ink: 15 x 16 pt, the box 12 pt wide at the bottom left, the sparkle over its top right.
+  // Placed by each symbol's measured ink, not its image size: the symbols' padding changes between macOS builds
+  // (BOTTOMBAR measured 14 x 14 on macOS 26.6.2 when the images were placed by their frames).
   static NSImage* icon;
   if (icon) return icon;
   NSImage* box = [[NSImage imageWithSystemSymbolName:@"archivebox.fill" accessibilityDescription:nil]
       imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
   NSImage* spark = [[NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil]
-      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:6 weight:NSFontWeightBold]];
+      imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightHeavy]];
   NSSize bs = box.size, ss = spark.size;
-  NSSize size = NSMakeSize(ceil(bs.width + ss.width * 0.6), ceil(bs.height + ss.height * 0.55));
+  NSRect bf = SymbolInkFraction(box), sf = SymbolInkFraction(spark);
+  CGFloat bw = 12, bh = bw * (NSHeight(bf) * bs.height) / MAX(0.01, NSWidth(bf) * bs.width);
+  CGFloat sw = 6, sh = sw * (NSHeight(sf) * ss.height) / MAX(0.01, NSWidth(sf) * ss.width);
+  NSSize size = NSMakeSize(15, 16);
+  NSRect boxRect = RectPlacingInk(NSMakeRect(0, 0, bw, bh), bf);
+  NSRect sparkRect = RectPlacingInk(NSMakeRect(size.width - sw, size.height - sh, sw, sh), sf);
   icon = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect) {
-    [box drawInRect:NSMakeRect(0, 0, bs.width, bs.height)];
-    [spark drawInRect:NSMakeRect(size.width - ss.width, size.height - ss.height, ss.width, ss.height)];
+    [box drawInRect:boxRect];
+    [spark drawInRect:sparkRect];
     return YES;
   }];
   [icon setTemplate:YES];  // (.template is a C++ keyword)
@@ -910,7 +955,7 @@ static NSImage* SadPageGlyph() {
 
 // A card for the bottom of the sidebar: icon, one line (tag 1) and a capsule button (tag 2).
 static NSBox* SidebarBannerCard(NSString* symbol, id target, SEL action, NSString* button) {
-  const CGFloat W = kSidebarDefaultWidth - 17, H = 36;  // follows the sidebar's width from there
+  const CGFloat W = kSidebarDefaultWidth - 16, H = 36;  // follows the sidebar's width from there
   NSBox* card = [[NSBox alloc] initWithFrame:NSMakeRect(8, 44, W, H)];
   card.boxType = NSBoxCustom;
   card.borderWidth = 0;
@@ -1030,10 +1075,80 @@ static BOOL IsDark(NSView* v) {
 - (BOOL)fadesForTest { return self.layer.mask != nil; }
 @end
 
+// Arc's sidebar top-row button: hovering an enabled one shows a rounded square behind its icon (black ~7% in light,
+// white ~8% in dark, radius 6; shots/arc/3/top-*-hover-*). A disabled one shows none.
+@interface NavHoverButton : NSButton
+@property(nonatomic) BOOL hovered;
+- (void)setHoveredForTest:(BOOL)on;
+@end
+@implementation NavHoverButton {
+  CALayer* _square;
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent*)e { self.hovered = YES; }
+- (void)mouseExited:(NSEvent*)e { self.hovered = NO; }
+- (void)setHoveredForTest:(BOOL)on { self.hovered = on; }
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  [self updateSquare];
+}
+- (void)setHovered:(BOOL)hovered {
+  _hovered = hovered;
+  [self updateSquare];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateSquare];
+}
+- (void)updateSquare {
+  self.wantsLayer = YES;
+  if (!_square) {
+    _square = [CALayer layer];
+    _square.name = @"hoverSquare";
+    _square.cornerRadius = 6;
+    [self.layer insertSublayer:_square atIndex:0];
+  }
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _square.frame = self.layer.bounds;
+  _square.backgroundColor = (dark ? [NSColor colorWithWhite:1 alpha:0.08] : [NSColor colorWithWhite:0 alpha:0.07]).CGColor;
+  _square.hidden = !(_hovered && self.enabled);
+  [CATransaction commit];
+}
+- (void)layout {
+  [super layout];
+  [self updateSquare];
+}
+@end
+
 // The close button Arc shows at the right of a tab row while it's hovered.
+// Tests: "<points> <weight>" of a font, the weight by name ("14 regular", "10 bold").
+static NSString* FontLookForTest(NSFont* f) {
+  NSNumber* w = [[f.fontDescriptor objectForKey:NSFontTraitsAttribute] objectForKey:NSFontWeightTrait];
+  NSString* name = w.stringValue;
+  for (NSArray* k in @[ @[ @(NSFontWeightRegular), @"regular" ], @[ @(NSFontWeightMedium), @"medium" ],
+                         @[ @(NSFontWeightSemibold), @"semibold" ], @[ @(NSFontWeightBold), @"bold" ] ])
+    if (fabs(w.doubleValue - [k[0] doubleValue]) < 0.01) name = k[1];
+  return [NSString stringWithFormat:@"%g %@", f.pointSize, name];
+}
+// Arc 1.177: the row's cross is SF xmark 13 pt bold, black / white at 57% (rendered and diffed against tab-row-*).
+static const CGFloat kRowCrossPoints = 13;
+static const NSFontWeight kRowCrossWeight = NSFontWeightBold;
 @interface RowCloseButton : NSButton
 @property(nonatomic) BOOL applies;  // the row is a tab (folders, sections and "+ New Tab" have none)
 @property(nonatomic) BOOL mouseInside;
+- (NSRect)hoverSquareForTest;   // the rounded square drawn behind the cross under the pointer
+- (NSString*)crossLookForTest;  // "<pt> <weight> <ink alpha>"
 @end
 @implementation RowCloseButton
 - (void)updateTrackingAreas {
@@ -1047,14 +1162,61 @@ static BOOL IsDark(NSView* v) {
 }
 - (void)mouseEntered:(NSEvent*)e { self.mouseInside = YES; self.needsDisplay = YES; }
 - (void)mouseExited:(NSEvent*)e { self.mouseInside = NO; self.needsDisplay = YES; }
+- (NSRect)hoverSquareForTest { return NSInsetRect(self.bounds, 1, 1); }  // Arc: 22 x 22
+- (NSString*)crossLookForTest {
+  NSColor* c = [self.contentTintColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace];
+  return [NSString stringWithFormat:@"%@ %.2f", FontLookForTest([NSFont systemFontOfSize:kRowCrossPoints weight:kRowCrossWeight]),
+                                    c.alphaComponent];
+}
 - (void)drawRect:(NSRect)r {
   if (self.mouseInside) {  // Arc: SidebarItemHoveredBackground behind the cross
     BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
                 NSAppearanceNameDarkAqua;
     [(dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.15] : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.10]) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2) xRadius:5 yRadius:5] fill];
+    [[NSBezierPath bezierPathWithRoundedRect:[self hoverSquareForTest] xRadius:5 yRadius:5] fill];
   }
   [super drawRect:r];
+}
+@end
+
+// Arc's "Clear" over the Today divider: plain 11 pt semibold text (no icon) drawn flush right in its frame, grey,
+// darker under the pointer (shots/arc/3/clear-hover-*).
+@interface TodayTextButton : NSButton
+@property(nonatomic) BOOL mouseInside;
+@property(nonatomic) BOOL darkInk;  // white ink (dark sidebars)
+- (CGFloat)textWidth;
+- (CGFloat)inkAlpha;
+@end
+@implementation TodayTextButton
++ (NSFont*)textFont { return [NSFont systemFontOfSize:10 weight:NSFontWeightBold]; }  // diffed against Arc's pixels
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)setMouseInside:(BOOL)inside {
+  _mouseInside = inside;
+  self.needsDisplay = YES;
+}
+- (void)mouseEntered:(NSEvent*)e { self.mouseInside = YES; }
+- (void)mouseExited:(NSEvent*)e { self.mouseInside = NO; }
+- (CGFloat)inkAlpha { return self.mouseInside ? (self.darkInk ? 0.8 : 0.85) : 0.5; }
+- (NSDictionary*)textAttributes {
+  return @{
+    NSFontAttributeName : [TodayTextButton textFont],
+    NSForegroundColorAttributeName : [NSColor colorWithWhite:self.darkInk ? 1 : 0 alpha:[self inkAlpha]]
+  };
+}
+- (CGFloat)textWidth { return ceil([self.title sizeWithAttributes:[self textAttributes]].width); }
+- (void)drawRect:(NSRect)r {
+  NSDictionary* at = [self textAttributes];
+  NSSize sz = [self.title sizeWithAttributes:at];
+  [self.title drawAtPoint:NSMakePoint(NSWidth(self.bounds) - ceil(sz.width), round((NSHeight(self.bounds) - sz.height) / 2))
+           withAttributes:at];
 }
 @end
 
@@ -1160,7 +1322,19 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   return t.length ? t : (pageTitle ?: @"");
 }
 
+// The Pinned/Today line: Arc 1.177 black / white 15% (shots/arc/3/today-divider-clear-*, measured on the background).
+static NSColor* SidebarDividerColor(BOOL dark) { return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.15]; }
+// A sidebar row's pill: selected (Arc's TabCellBackgroundSelected) or hovered, light or dark.
+static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
+  // Light: Arc 1.177 measured (shots/arc/3/tab-row-hover-light): selected white ~75%, hovered black ~5% (was white 85%
+  // and 50%, a guess). Dark: Arc's colour assets.
+  if (selected) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.20] : [NSColor colorWithWhite:1 alpha:0.75];
+  if (hovered) return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.12] : [NSColor colorWithWhite:0 alpha:0.05];
+  return nil;
+}
 @interface SidebarRowView : NSTableRowView
+- (CGFloat)todayLineEnd;  // where the Today line stops (before Clear / Tidy while they show)
+- (NSRect)pillRect;  // the row's rounded pill (the Today header's: its bottom 41 pt, "+ New Tab")
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL multi;
 @property(nonatomic) BOOL pressed;
@@ -1188,6 +1362,11 @@ NSString* MediaBarTitle(NSString* pageTitle) {
     if (![b isKindOfClass:RowCloseButton.class]) continue;
     BOOL show = b.applies && self.hovered;  // Arc's own videos: the selected row shows no cross until hovered
     b.hidden = !show;
+    if (show) {  // Arc: centred 18.5 pt from the pill's end (set here: autoresizing left some rows half a point off)
+      NSRect bf = b.frame;
+      bf.origin.x = cell.bounds.size.width - 30.5;
+      if (bf.origin.x != b.frame.origin.x) b.frame = bf;
+    }
     if (!b.applies) continue;
     NSButton* speaker = [cell viewWithTag:84];  // the speaker sits left of the cross while it shows
     BOOL sound = speaker && !speaker.hidden;
@@ -1205,6 +1384,9 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 - (NSColor*)fill {
   BOOL dark = IsDark(self);
+  if (!self.pressed && !(self.selected && self.multi) && !self.targetForDropOperation && !self.dropTarget &&
+      (self.selected || self.hovered))
+    return SidebarRowFill(dark, self.selected, self.hovered);
   if (self.pressed)  // Arc: TabCellBackgroundPressed
     return dark ? [NSColor colorWithSRGBRed:0.98 green:0.984 blue:1 alpha:0.065]
                 : [NSColor colorWithSRGBRed:0.055 green:0.059 blue:0.063 alpha:0.065];
@@ -1252,20 +1434,32 @@ NSString* MediaBarTitle(NSString* pageTitle) {
     CGFloat inset = (kRowPitch - kRowHeight) / 2;
     return NSMakeRect(0, self.flipped ? self.bounds.size.height - kRowPitch + inset : inset, self.bounds.size.width, kRowHeight);
   }
-  NSRect r = NSInsetRect(self.bounds, 0, (self.bounds.size.height - kRowHeight) / 2);
-  r.size.width -= 2;  // Arc: the row pill ends 2 pt short of the address pill (x 8-262 vs 8-264)
-  return r;
+  return NSInsetRect(self.bounds, 0, (self.bounds.size.height - kRowHeight) / 2);  // Arc 1.177: 212 pt, as the address pill
 }
 - (void)drawBackgroundInRect:(NSRect)r {
   if (self.separatorAbove) {  // Arc: SidebarSeparator, 15% white (dark) / black (light)
-    [(IsDark(self) ? [NSColor colorWithWhite:1 alpha:0.15] : [NSColor colorWithWhite:0 alpha:0.15]) setFill];
+    [SidebarDividerColor(IsDark(self)) setFill];
     CGFloat y = self.newTabRow ? 10 : 0;
-    NSRectFillUsingOperation(NSMakeRect(10, self.flipped ? y : self.bounds.size.height - 1 - y, self.bounds.size.width - 20, 1),
+    CGFloat end = self.newTabRow ? [self todayLineEnd] : self.bounds.size.width - 10;
+    NSRectFillUsingOperation(NSMakeRect(10, self.flipped ? y : self.bounds.size.height - 1 - y, end - 10, 1),
                              NSCompositingOperationSourceOver);
   }
   if (!self.selected) [self drawPill];
 }
 - (void)drawSelectionInRect:(NSRect)r { [self drawPill]; }
+// Arc: while Clear (and Tidy) show, the Today line stops 11 pt before their text.
+- (CGFloat)todayLineEnd {
+  CGFloat end = self.bounds.size.width - 10;
+  for (NSView* cell in self.subviews)
+    for (NSInteger tag : {83, 85}) {
+      NSButton* b = [cell viewWithTag:tag];
+      if (!b || b.hidden) continue;
+      NSRect f = [self convertRect:b.frame fromView:b.superview];
+      CGFloat text = [b isKindOfClass:TodayTextButton.class] ? NSMaxX(f) - [(TodayTextButton*)b textWidth] : NSMinX(f);
+      end = MIN(end, text - 11);
+    }
+  return end;
+}
 - (BOOL)isEmphasized { return NO; }
 - (NSString*)styleDescription {  // tests
   NSColor* c = [[self fill] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -1444,7 +1638,7 @@ NSString* MediaBarTitle(NSString* pageTitle) {
 }
 - (BOOL)rowAnimationsOn {
   return self.window && !self.isHiddenOrHasHiddenAncestor && self.animationsAllowed && self.animationsAllowed() &&
-         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion && self.numberOfRows > 0;
+         !NotArcReduceMotion() && self.numberOfRows > 0;
 }
 // Clear and auto-archive: the rows fly to the Library button before they go (call before changing the model).
 - (NSUInteger)flyItemsToLibrary:(NSArray*)items {
@@ -1471,7 +1665,10 @@ NSString* MediaBarTitle(NSString* pageTitle) {
   self.nextRemovalToLibrary = NO;
   BOOL flown = _rowsFlown;  // Clear / auto-archive already sent pictures of these rows to the Library
   _rowsFlown = NO;
-  if (!animate) return reload();
+  if (!animate) {
+    _lastRowMotion = @"none";
+    return reload();
+  }
   NSMutableArray* oldItems = [NSMutableArray array];
   NSMutableArray<NSNumber*>* oldY = [NSMutableArray array];
   NSHashTable* model = [self modelItems];
@@ -1735,14 +1932,25 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 }
 @end
 
+// Arc 1.177's Space title row, measured (SELFTEST-SPACETITLE): the name's text from 7.5 pt in alone, 36.3 beside the
+// icon or chevron (the label's frame is 2 pt left of its text); the chevron and "..." black / white 57%.
+static const CGFloat kSpaceTitleRestX = 7.5 - 2, kSpaceTitleBesideX = 36.3 - 2;
+static NSColor* SpaceTitleGlyphColor(void) {
+  return [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
+    BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
+    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.57];
+  }];
+}
 // Arc's Space title row (shots/arc/4/space-header-hover-*): at rest only the name, at the row's start; on hover the
 // row tints (rounded 8), a chevron fades in at its start, the name slides right past it and "…" shows at the end.
 @interface SpaceHeaderView : NSView
 @property(nonatomic, weak) NSView* reveal;
 @property(nonatomic, weak) NSButton* chevron;
+@property(nonatomic, weak) NSImageView* icon;  // the Space's icon, in the chevron's place until hovered (Arc 1.177)
 @property(nonatomic, weak) NSView* title;
 @property(nonatomic, readonly) CALayer* tintLayer;
 @property(nonatomic) CGFloat restX, hoverX;
+@property(nonatomic) BOOL hoverOn;  // the hover look is on (the chevron's alpha lags it while it fades)
 @property(nonatomic, copy) NSMenu* (^menuProvider)(void);
 @end
 @implementation SpaceHeaderView
@@ -1768,7 +1976,7 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 }
 - (void)layout {
   [super layout];
-  self.tintLayer.frame = NSInsetRect(self.bounds, 0, 1);
+  self.tintLayer.frame = self.bounds;  // Arc: the hover pill is the whole 212 x 36 row
 }
 - (void)updateLayer {
   BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
@@ -1781,6 +1989,7 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
   if (self.window && [self.window.firstResponder isKindOfClass:NSTextView.class] &&
       [(NSView*)self.window.firstResponder isDescendantOf:self])
     on = NO;  // renaming in place: Arc's own tint and Done, no hover look
+  self.hoverOn = on;
   [self updateLayer];
   [CATransaction begin];
   [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15];
@@ -1790,6 +1999,7 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
     c.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15;
     self.reveal.animator.alphaValue = on ? 1 : 0;
     self.chevron.animator.alphaValue = on ? 1 : 0;
+    self.icon.animator.alphaValue = on ? 0 : 1;
     if (self.title) {
       NSRect f = self.title.frame;
       CGFloat right = NSMaxX(f);
@@ -1811,6 +2021,22 @@ static const CGFloat kIconPickerW = 204, kIconPickerH = 268, kIconCell = 31, kIc
 // and in NotArc also whenever a Chrome-style page (its own child window) has key focus, i.e. while you use the page.
 // The buttons ask the window's (private) -hasKeyAppearance; claiming it keeps the system buttons themselves in colour in
 // active and inactive windows alike. NotArc's own views don't follow it (the sidebar dims through applyWindowActive).
+// The sidebar's top line (window buttons, toggle, back/forward/reload) is Arc's WindowDraggableView: its empty parts
+// take a double-click as the window's title bar does (see -performTitleBarDoubleClick).
+@interface SidebarTopStripView : NSView
+@property(nonatomic, weak) id target;
+@property(nonatomic) SEL doubleClickAction;
+@end
+@implementation SidebarTopStripView
+- (void)mouseDown:(NSEvent*)e {
+  if (e.clickCount == 2 && self.target && self.doubleClickAction) {
+    [NSApp sendAction:self.doubleClickAction to:self.target from:self];
+    return;
+  }
+  [super mouseDown:e];
+}
+@end
+
 @interface NotArcBrowserWindow : NSWindow
 @property(nonatomic) BOOL countsWindowDrags;  // tests: count window drags instead of running them
 @property(nonatomic) NSInteger windowDrags;
@@ -2048,7 +2274,7 @@ static NSString* const kFavSpotKey = @"\u00b7spot";
   CGFloat oldH = [self heightForWidth:0];
   change();
   if (landing.itemID && now[kFavSpotKey]) now[landing.itemID] = now[kFavSpotKey];
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  if (NotArcReduceMotion()) {
     _slideFrom = nil;
   } else {
     _slideFrom = now;
@@ -2198,7 +2424,7 @@ static NSBezierPath* TileRing(NSRect r, CGFloat inset, CGFloat width) {
 - (void)noteShown:(ArcItem*)shown {
   if (shown == _glowItem) return;
   _glowItem = shown;
-  if (!shown || ![_items containsObject:shown] || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  if (!shown || ![_items containsObject:shown] || NotArcReduceMotion()) return;
   _glowStart = CACurrentMediaTime();
   if (!_glowTimer) {
     __weak FavoritesGridView* weakSelf = self;
@@ -2639,6 +2865,9 @@ static char kSpaceIconFillerKey;
   NSString* _commandTyped;        // what was typed, without the inline completion after it
   NSView* _commandScrim;
   NSButton* _navBack;
+  NSButton* _navReload;  // Arc: turns into Stop (an X) while the page loads
+  NSButton* _navToggle;
+  NSButton* _navMore;    // Arc's "..." in a narrow sidebar: the toggle and reload
   NSView* _peekScrim;
   NSBox* _updateBanner;
   NSDictionary* _siteSearch;
@@ -2658,7 +2887,8 @@ static char kSpaceIconFillerKey;
   NSPanel* _peekPanel;       // Chrome-style pages: the floating sidebar's own window, above the page windows
   BOOL _peekLeavePending;
   BOOL _restoringWindowState;  // applying a saved state: not saved again
-  CALayer* _loadingGlow;     // Arc's glow along the page card's top edge while the shown page loads
+  CALayer* _loadingGlow;     // the loading bar's layer (Arc's capsule above the card while the shown page loads)
+  NSView* _loadingBarView;
   BOOL _pillButtonsForced;
   BOOL _testInactive;
   BOOL _todayHeaderHovered;
@@ -2673,7 +2903,12 @@ static char kSpaceIconFillerKey;
   ArchiveWindowController* _archiveWindow;
   LibraryPanelView* _library;  // the sidebar's Library panel (Archive), nil until first opened
   BOOL _libraryShown;
+  CGFloat _pageGapBeforeLibrary;  // the page card's gap from the sidebar, kept while the Library is open
+  CGFloat _widthBeforeLibrary;   // the sidebar's width before the Library widened it (Arc: 416 pt while it's open)
+  NSString* _lastLibraryTile;    // the Library opens on the last tile (Media the first time)
+  NSButton* _libraryExit;        // Arc's Exit Library button at the bottom left, while it's open
   NSButton* _libraryButton;
+  NSButton* _plusButton;  // the "+" at the sidebar's bottom right
   __weak NSResponder* _responderBeforeLibrary;
   ArchiveWindowController* _historyWindow;
   HistoryStore* _history;
@@ -2724,6 +2959,7 @@ static char kSpaceIconFillerKey;
   NSButton* _mediaReopen;         // V79: brings the floating video back
   CGFloat _sidebarWidth;          // Arc: drag the sidebar's right edge (kSidebarMinWidth-kSidebarMaxWidth), per window
   CGFloat _sidebarWidthAtDragStart;
+  BOOL _sidebarCollapsedByDrag;  // this drag already collapsed the sidebar
   SidebarEdgeView* _sidebarEdge;
   NSButton* _mediaClose;          // V79: stops the sound and removes the player
   NSPopover* _volumePopover;      // V78: Arc's Adjust Tab Volume
@@ -2747,6 +2983,8 @@ static char kSpaceIconFillerKey;
   NSUndoManager* _undo;
   BOOL _sidebarWasHidden;
   NSPanel* _findBar;
+  NSString* _lastTitleBarDoubleClick;  // tests
+  StatusBubble* _statusBubble;       // the hovered link's address at the card's bottom-left
   NSSearchField* _findField;
   NSString* _findSeed;
   NSMenu* _lastPoppedMenu;  // tests: a menu a command would have shown
@@ -2783,6 +3021,8 @@ static char kSpaceIconFillerKey;
   NSString* _siteSettingsOrigin;
   NSTextField* _address;
   NSTimer* _toastTimer;
+  NSTimeInterval _lastToastFade;  // tests: how long the last toast faded in (0 with Reduce Motion)
+  NSPanel* _toastWindow;  // the toast's own child window, so it shows above Chrome-style pages too
   NSString* _lastClosedPeekURL;
   NSView* _sidebar;
   SidebarPillView* _addressPill;
@@ -2870,6 +3110,7 @@ static char kSpaceIconFillerKey;
   window.titlebarAppearsTransparent = YES;
   window.titleVisibility = NSWindowTitleHidden;
   window.title = @"NotArc";
+  window.minSize = kWindowMinSize;
   [window center];
   if ((self = [super initWithWindow:window])) {
     window.delegate = self;
@@ -2928,7 +3169,7 @@ static char kSpaceIconFillerKey;
 
   // Arc's mini player: a dark card above the bottom bar with the artwork (or the site's icon), what's playing and
   // the site on two lines, and back / play-pause / forward; mute shows while the pointer is over the card.
-  MediaCardView* card = [[MediaCardView alloc] initWithFrame:NSMakeRect(8, 46, _sidebarWidth - 17, kMediaCardHeight)];
+  MediaCardView* card = [[MediaCardView alloc] initWithFrame:NSMakeRect(8, 46, _sidebarWidth - 16, kMediaCardHeight)];
   card.hoverChanged = ^(BOOL inside) { [weakOwner updateMediaBar]; };
   card.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width (layoutMediaCard places the controls)
   _mediaBar = card;
@@ -3002,7 +3243,7 @@ static char kSpaceIconFillerKey;
   _updateBanner.hidden = YES;
   for (NSView* card in @[ _updateBanner, _meetingBar ]) {  // made at Arc's default width; this window's may differ
     NSRect f = card.frame;
-    f.size.width = _sidebarWidth - 17;
+    f.size.width = _sidebarWidth - 16;
     card.frame = f;
   }
   _updateBanner.toolTip = @"Restart NotArc to finish updating; your tabs come back";
@@ -3020,53 +3261,68 @@ static char kSpaceIconFillerKey;
   _spacePicker.action = @selector(spaceChanged:);
   // The pop-up stays as the Space list model; Arc shows a plain title row instead of a drop-down.
   // Arc's Space title: the name in dim semibold text; "..." shows on hover; right-click opens the Space menu.
-  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 17, 34)];
+  SpaceHeaderView* header = [[SpaceHeaderView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 234, _sidebarWidth - 16, 36)];
   header.autoresizingMask = NSViewMinYMargin;
   _spaceHeader = header;
   _spaceHeaderTitle = [NSTextField labelWithString:@""];
   _spaceHeaderTitle.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
   _spaceHeaderTitle.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
     BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
-    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    return [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.50];  // Arc 1.177 measured (SPACETITLE)
   }];
   _spaceHeaderTitle.lineBreakMode = NSLineBreakByTruncatingTail;
-  _spaceHeaderTitle.frame = NSMakeRect(9, 8, _spaceHeader.bounds.size.width - 44, 18);
+  // Arc 1.177 (SPACETITLE): the name's cap top 13 pt down the 36 pt row; its text from x 7.5 in the row (15.5 in the
+  // sidebar), or 36.3 (44.3) beside the icon or chevron; the label draws its text 2 pt in.
+  {
+    NSFont* f = _spaceHeaderTitle.font;
+    _spaceHeaderTitle.frame = NSMakeRect(kSpaceTitleRestX, 36 - 18 - (13 - (f.ascender - f.capHeight)),
+                                         _spaceHeader.bounds.size.width - 35 - kSpaceTitleRestX, 18);
+  }
   [_spaceHeader addSubview:_spaceHeaderTitle];
   NSButton* more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"Space menu"]
                                       target:self action:@selector(showSpaceMenu:)];
   more.bordered = NO;
   more.toolTip = @"Space options";
-  more.contentTintColor = NSColor.secondaryLabelColor;
+  more.contentTintColor = SpaceTitleGlyphColor();
   more.frame = NSMakeRect(_spaceHeader.bounds.size.width - 30, 4, 26, 26);
   more.alphaValue = 0;
   [_spaceHeader addSubview:more];
   header.reveal = more;
-  // Arc: chevron centred 17 pt in, the name at 37 pt on hover (9 pt at rest), "…" centred 14 pt from the end.
+  // Arc 1.177 (shots/arc/3/space-title-hover-*, measured): the chevron centred 18 pt in, on the row's middle, "..."
+  // centred 18 pt from the end, both black / white 57%; the Space's icon in the chevron's place until hovered.
   NSButton* chev = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil]
                                       target:self action:@selector(togglePinnedSection:)];
   chev.bordered = NO;
-  chev.contentTintColor = NSColor.secondaryLabelColor;
-  chev.frame = NSMakeRect(17 - 9, 8, 18, 18);
+  chev.contentTintColor = SpaceTitleGlyphColor();
+  chev.frame = NSMakeRect(18 - 9, 18 - 9, 18, 18);
   chev.alphaValue = 0;
   [_spaceHeader addSubview:chev];
   header.chevron = chev;
+  NSImageView* icon = [NSImageView imageViewWithImage:[NSImage new]];
+  icon.frame = NSMakeRect(18 - 9, 18 - 9, 18, 18);
+  icon.imageScaling = NSImageScaleProportionallyDown;
+  icon.contentTintColor = _spaceHeaderTitle.textColor;
+  icon.hidden = YES;
+  [_spaceHeader addSubview:icon];
+  header.icon = icon;
   header.title = _spaceHeaderTitle;
-  header.restX = NSMinX(_spaceHeaderTitle.frame);
-  header.hoverX = 37;
-  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 14 - 13, 4, 26, 26);
+  header.restX = kSpaceTitleRestX;
+  header.hoverX = kSpaceTitleBesideX;
+  more.frame = NSMakeRect(NSWidth(_spaceHeader.bounds) - 18 - 13, 18 - 13, 26, 26);
+  more.autoresizingMask = NSViewMinXMargin;
   header.menuProvider = ^NSMenu*{ return [weakOwner spaceMenu]; };
   NSClickGestureRecognizer* rename = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(renameCurrentSpace:)];
   rename.numberOfClicksRequired = 2;  // double-click the name to rename, as in Arc
   [_spaceHeaderTitle addGestureRecognizer:rename];
   [sidebar addSubview:_spaceHeader];
-  _favGrid = [[FavoritesGridView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 90, _sidebarWidth - 17, 0)];
+  _favGrid = [[FavoritesGridView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 90, _sidebarWidth - 16, 0)];
   _favGrid.owner = self;
   _favGrid.autoresizingMask = NSViewMinYMargin;
   [sidebar addSubview:_favGrid];
   [self updateSpaceHeader];
 
   NSScrollView* scroll = [[SidebarScrollView alloc]
-      initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 17, bounds.size.height - 166)];
+      initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 16, bounds.size.height - 166)];
   scroll.autoresizingMask = NSViewHeightSizable;
   scroll.drawsBackground = NO;
   scroll.verticalScroller = [SidebarScroller new];
@@ -3097,7 +3353,7 @@ static char kSpaceIconFillerKey;
     };
   }
   NSTableColumn* col = [[NSTableColumn alloc] initWithIdentifier:@"item"];
-  col.width = _sidebarWidth - 17;
+  col.width = _sidebarWidth - 16;
   col.resizingMask = NSTableColumnAutoresizingMask;
   [_outline addTableColumn:col];
   _outline.outlineTableColumn = col;
@@ -3135,37 +3391,64 @@ static char kSpaceIconFillerKey;
   // 36 pt address pill (8 pt from each side, 46 pt from the top) with copy-link and site-settings buttons.
   // Arc: window buttons and these icons share one line centred 23.5 pt below the top; toggle centred at x 94,
   // back / forward / reload at 183 / 217 / 251.
-  _sidebarNav = [[NSView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 37, _sidebarWidth, 28)];
+  SidebarTopStripView* strip =  // the whole top line, under the nav row and the window buttons
+      [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - kSidebarTopStrip, _sidebarWidth, kSidebarTopStrip)];
+  strip.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
+  strip.target = self;
+  strip.doubleClickAction = @selector(performTitleBarDoubleClick);
+  [sidebar addSubview:strip positioned:NSWindowBelow relativeTo:nil];  // only where nothing else is
+  SidebarTopStripView* navRow = [[SidebarTopStripView alloc] initWithFrame:NSMakeRect(0, bounds.size.height - 39, _sidebarWidth, 32)];  // Arc: buttons 7-39 pt from the top
+  navRow.target = self;
+  navRow.doubleClickAction = @selector(performTitleBarDoubleClick);
+  _sidebarNav = navRow;
   _sidebarNav.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
   NSArray* nav = @[ @[ @"sidebar.left", @"toggleSidebar:", @81 ], @[ @"arrow.left", @"goBack:", @170 ],
                     @[ @"arrow.right", @"goForward:", @204 ], @[ @"arrow.clockwise", @"reloadPage:", @238 ] ];
   for (NSArray* n in nav) {
-    NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:n[0] accessibilityDescription:nil]
-                                     target:self action:NSSelectorFromString(n[1])];
+    NSButton* b = [NavHoverButton buttonWithImage:[NSImage imageWithSystemSymbolName:n[0] accessibilityDescription:nil]
+                                           target:self action:NSSelectorFromString(n[1])];
     b.bordered = NO;
     b.contentTintColor = SidebarIconColor();
     b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
-    BOOL right = ![n[1] isEqual:@"toggleSidebar:"];  // back / forward / reload stay at the right end
-    b.frame = NSMakeRect([n[2] doubleValue] + (right ? _sidebarWidth - kSidebarDefaultWidth : 0), 1, 26, 26);
-    if (right) b.autoresizingMask = NSViewMinXMargin;
+    b.frame = NSMakeRect([n[2] doubleValue], 0, 32, 32);  // placed by layoutNavButtons
+    // Arc's tooltips name the action and its shortcut.
+    b.toolTip = [n[1] isEqual:@"toggleSidebar:"] ? @"Hide sidebar  \u2318S" : [n[1] isEqual:@"goBack:"] ? @"Go back  \u2318["
+              : [n[1] isEqual:@"goForward:"] ? @"Go forward  \u2318]" : @"Reload this page  \u2318R";
     if ([n[1] isEqual:@"goBack:"]) _navBack = b;
     if ([n[1] isEqual:@"goForward:"]) _navForward = b;
+    if ([n[1] isEqual:@"reloadPage:"]) {
+      _navReload = b;
+      b.image.accessibilityDescription = @"Reload";
+    }
+    if ([n[1] isEqual:@"toggleSidebar:"]) _navToggle = b;
     [_sidebarNav addSubview:b];
   }
+  // Arc: in a narrow sidebar the toggle and reload go into a "..." button after forward.
+  _navMore = [NavHoverButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                                      target:self action:@selector(showNavOverflowMenu:)];
+  _navMore.bordered = NO;
+  _navMore.contentTintColor = SidebarIconColor();
+  _navMore.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+  _navMore.toolTip = @"More";
+  _navMore.frame = NSMakeRect(0, 1, 26, 26);
+  [_sidebarNav addSubview:_navMore];
+  [self layoutNavButtons];
   [sidebar addSubview:_sidebarNav];
-  _addressPill = [[SidebarPillView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 82, _sidebarWidth - 17, 36)];
+  // Arc 1.177: 8 pt in on both sides (212 x 36 at its 228 pt sidebar), 46 pt from the top.
+  _addressPill = [[SidebarPillView alloc] initWithFrame:NSMakeRect(8, bounds.size.height - 82, _sidebarWidth - 16, 36)];
   _addressPill.wantsLayer = YES;
   _addressPill.autoresizingMask = NSViewMinYMargin | NSViewWidthSizable;
   __weak MainWindowController* weakSelf = self;
   _addressPill.onClick = ^{ [weakSelf openLocation:nil]; };
   _addressPill.hoverChanged = ^{ [weakSelf updatePillButtons]; };
   _addressPillText = [NSTextField labelWithString:@""];
-  _addressPillText.font = [NSFont systemFontOfSize:13];
-  _addressPillText.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
+  _addressPillText.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];  // Arc 1.177: 13 pt medium
+  NSColor* pillInk = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* ap) {
     BOOL dark = [ap bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] == NSAppearanceNameDarkAqua;
     return dark ? [NSColor colorWithSRGBRed:0xaa / 255.0 green:0xa8 / 255.0 blue:0xb9 / 255.0 alpha:1]
-                : [NSColor colorWithWhite:0 alpha:0.6];
+                : [NSColor colorWithWhite:0 alpha:0.55];  // Arc: ~55% black (its darkest text pixel over the pill)
   }];
+  _addressPillText.textColor = pillInk;
   _addressPillText.lineBreakMode = NSLineBreakByTruncatingTail;
   _addressPillText.frame = NSMakeRect(12, 9, _addressPill.bounds.size.width - 12 - 60, 18);
   [_addressPill addSubview:_addressPillText];
@@ -3177,15 +3460,21 @@ static char kSpaceIconFillerKey;
     b.bordered = NO;
     b.toolTip = tip;
     b.identifier = ident;
-    b.contentTintColor = NSColor.secondaryLabelColor;
-    b.frame = NSMakeRect(0, 5, 26, 26);
+    b.contentTintColor = pillInk;  // Arc draws them like the text
+    b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+    b.frame = NSMakeRect(0, 4, 28, 28);
     b.tag = 90;  // site buttons: shown while the pointer is over the pill (updatePillButtons)
     [_addressPill addSubview:b];
     return b;
   };
   _extensionsButton = pillButton(@"puzzlepiece.extension", @selector(showExtensionPicker:), @"Extensions", @"more");
   _copyURLButton = pillButton(@"link", @selector(copyCurrentURL:), @"Copy URL", @"copy");
-  _siteControlsButton = pillButton(@"slider.horizontal.3", @selector(showSiteSettings:), @"Site Controls", @"site");
+  // Arc's site control center icon: sliders in a rounded square.
+  _siteControlsButton = pillButton([NSImage imageWithSystemSymbolName:@"slider.horizontal.2.square" accessibilityDescription:nil]
+                                       ? @"slider.horizontal.2.square" : @"slider.horizontal.3",
+                                   @selector(showSiteSettings:), @"Site Controls", @"site");
+  // Arc's square is 16 px, as tall as the link icon's diagonal
+  _siteControlsButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:17 weight:NSFontWeightMedium];
   _devToolsButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"hammer" accessibilityDescription:@"Developer Tools"]
                                        target:self action:@selector(toggleDevTools:)];
   _devToolsButton.bordered = NO;
@@ -3198,12 +3487,14 @@ static char kSpaceIconFillerKey;
   [sidebar addSubview:_addressPill];
 
   // Bottom bar, as in Arc: archive (Library) at the left, one icon per Space in the middle, "+" menu at the right.
-  _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(8, 5.5, _sidebarWidth - 17, 30)];  // Arc: icons centred 20.5 pt up
+  // Arc 1.177: 32 pt buttons 9 pt above the bottom (icons centred 25 pt up), the Library at x 8, "+" 40 pt in from the
+  // right (x 188 at Arc's 228 pt sidebar).
+  _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 9, _sidebarWidth, 32)];
   NSButton* lib = [NSButton buttonWithImage:ArcLibraryIcon() target:self action:@selector(showLibrary:)];
   lib.bordered = NO;
   lib.toolTip = @"Library";
   lib.contentTintColor = SidebarIconColor();
-  lib.frame = NSMakeRect(2, 2, 26, 26);
+  lib.frame = NSMakeRect(8, 0, 32, 32);
   _libraryButton = lib;
   [_spaceBar addSubview:lib];
   NSButton* plus = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New"]
@@ -3211,12 +3502,13 @@ static char kSpaceIconFillerKey;
   plus.bordered = NO;
   plus.toolTip = @"New Tab, Folder or Space";
   plus.contentTintColor = SidebarIconColor();
-  plus.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightMedium];
-  plus.frame = NSMakeRect(_spaceBar.bounds.size.width - 29, 2, 26, 26);
+  plus.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:17.5 weight:NSFontWeightMedium];  // Arc: 14 pt
+  plus.frame = NSMakeRect(_spaceBar.bounds.size.width - 40, 0, 32, 32);
   plus.autoresizingMask = NSViewMinXMargin;
+  _plusButton = plus;
   [_spaceBar addSubview:plus];
   // From the Library icon's centre to the "+" button's centre, so the dots stay centred between them at any width.
-  _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 30)];
+  _spaceIcons = [[SpaceDotsView alloc] initWithFrame:NSMakeRect(NSMidX(lib.frame), 0, NSMidX(plus.frame) - NSMidX(lib.frame), 32)];
   _spaceIcons.owner = self;
   _spaceIcons.autoresizingMask = NSViewWidthSizable;  // follows the sidebar's width; it lays the dots out again
   _spaceBar.autoresizingMask = NSViewWidthSizable;
@@ -3273,12 +3565,21 @@ static char kSpaceIconFillerKey;
   __weak MainWindowController* weakEdgeOwner = self;
   _sidebarEdge.began = ^{
     MainWindowController* me = weakEdgeOwner;
-    if (me) me->_sidebarWidthAtDragStart = me->_sidebarWidth;
+    if (me) {
+      me->_sidebarWidthAtDragStart = me->_sidebarWidth;
+      me->_sidebarCollapsedByDrag = NO;
+    }
   };
   _sidebarEdge.moved = ^(CGFloat dx) {
     MainWindowController* me = weakEdgeOwner;
-    if (!me) return;
+    if (!me || me->_sidebarCollapsedByDrag) return;
     CGFloat w = me->_sidebarWidthAtDragStart + dx;
+    if (w < kSidebarMinWidth - 60 && !me.sidebarHidden) {  // Arc: dragging well past the minimum collapses it (Cmd+S)
+      me->_sidebarCollapsedByDrag = YES;
+      [me setSidebarWidth:me->_sidebarWidthAtDragStart];  // it comes back at the width it had
+      [me toggleSidebar:nil];
+      return;
+    }
     if (fabs(w - kSidebarDefaultWidth) < 5) w = kSidebarDefaultWidth;  // Arc snaps to its default width
     [me setSidebarWidth:w];
   };
@@ -3292,16 +3593,19 @@ static char kSpaceIconFillerKey;
 // Sidebar column, top down (Arc): pill 46-82; Favorites grid from 90; Space title 8 below the grid; tabs after it,
 // down to the bottom bar (or the media bar above it).
 - (void)layoutSidebar {
-  CGFloat H = _sidebar.bounds.size.height, w = NSWidth(_sidebar.bounds) - 17;
+  // Arc 1.177: everything in the sidebar is 8 pt in on both sides (212 pt rows, pill and Favorites at 228).
+  CGFloat H = _sidebar.bounds.size.height, w = NSWidth(_sidebar.bounds) - 16;
   CGFloat gridH = [_favGrid heightForWidth:w];
   _favGrid.hidden = gridH == 0;
   _favGrid.frame = NSMakeRect(8, H - 90 - gridH, w, gridH);
   CGFloat below = gridH ? 90 + gridH : 82;
-  _spaceHeader.frame = NSMakeRect(8, H - below - 42, w, 34);
-  CGFloat top = _spaceHeader.hidden ? below + 8 : below + 42;
+  // Arc 1.177 (sidebar-whole-*): the title row 11 pt under the Favorites, 36 tall; the first row's middle one row (41 pt)
+  // under its middle (the list's first pill sits 26.5 pt down the list).
+  _spaceHeader.frame = NSMakeRect(8, H - below - 11 - 36, w, 36);
+  CGFloat top = _spaceHeader.hidden ? below + 8 : below + 11 + 18 + 41 - 26.5;
   // The mini player's full height: under the pointer it grows to two rows, and the list ends above it. (The list
   // sits above the card, so a row of the card under the list's frame lost its clicks: reopen and X did nothing.)
-  CGFloat bottom = _mediaBar.hidden ? 42 : 46 + MAX(kMediaCardHeight, NSHeight(_mediaBar.frame)) + 4;
+  CGFloat bottom = _mediaBar.hidden ? 48 : 52 + MAX(kMediaCardHeight, NSHeight(_mediaBar.frame)) + 4;  // above Arc's bottom row
   NSRect mf = _meetingBar.frame;
   mf.origin.y = bottom + 2;
   _meetingBar.frame = mf;
@@ -3311,17 +3615,49 @@ static char kSpaceIconFillerKey;
   _updateBanner.frame = uf;
   if (!_updateBanner.hidden) bottom += 40;
   _sidebarScroll.frame = NSMakeRect(8, bottom, w, MAX(0, H - top - bottom));
+  // The rows follow the sidebar's width (Arc: 212 pt pills at 228); the column otherwise keeps its first width.
+  if (fabs(NSWidth(_outline.frame) - w) > 0.5) [_outline setFrameSize:NSMakeSize(w, NSHeight(_outline.frame))];
+  // The column is capped at the list's width: the table's own autoresizing grew it back to the sidebar's full width.
+  NSTableColumn* listColumn = _outline.outlineTableColumn;
+  if (listColumn && (fabs(listColumn.width - w) > 0.5 || fabs(listColumn.maxWidth - w) > 0.5)) {
+    listColumn.maxWidth = w;
+    listColumn.width = w;
+    [_outline tile];
+  }
   // The Library takes the place of Favorites, the Space title and the tabs, between the address pill and the bars.
+  // Arc 1.177: the Library takes the whole (wider) sidebar: its rail and list, no address pill, top buttons or bottom
+  // row; only the window buttons and an Exit Library button at the bottom left.
   _library.hidden = !_libraryShown;
   if (_libraryShown) {
-    _library.frame = NSMakeRect(8, bottom, w, MAX(0, H - 90 - bottom));
+    _library.frame = NSMakeRect(0, 0, NSWidth(_sidebar.bounds), H);
     _favGrid.hidden = YES;
+    if (_library.superview == _sidebar) [_sidebar addSubview:_library positioned:NSWindowAbove relativeTo:nil];
   }
   _sidebarScroll.hidden = _libraryShown;
   _spaceHeader.alphaValue = _libraryShown ? 0 : 1;
+  _addressPill.hidden = _libraryShown;
+  _sidebarNav.hidden = _libraryShown;
+  _spaceBar.hidden = _libraryShown;
+  _mediaBar.alphaValue = _libraryShown ? 0 : 1;  // under the Library (it covers the sidebar)
+  if (_libraryShown && !_libraryExit) {
+    _libraryExit = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"arrow.left" accessibilityDescription:@"Exit Library"]
+                                      target:self
+                                      action:@selector(exitLibrary:)];
+    _libraryExit.bordered = NO;
+    _libraryExit.wantsLayer = YES;
+    _libraryExit.layer.cornerRadius = 7;
+    _libraryExit.toolTip = @"Exit Library";
+    _libraryExit.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold];
+    [_sidebar addSubview:_libraryExit];
+  }
+  if (_libraryExit) {
+    _libraryExit.frame = NSMakeRect(9, 11, 28, 28);  // Arc: 28 x 28, 9 pt in, 11 pt up
+    _libraryExit.hidden = !_libraryShown;
+    if (_libraryShown) [_sidebar addSubview:_libraryExit positioned:NSWindowAbove relativeTo:nil];
+  }
   // Arc's "Create a Space" takes the whole sidebar under the top bar: no address pill, Favorites, title or tabs.
   BOOL creating = _newSpacePanel && !_newSpacePanel.hidden;
-  _addressPill.hidden = creating;
+  _addressPill.hidden = creating || _libraryShown;
   if (creating) {
     _newSpacePanel.frame = NSMakeRect(8, 42, w, MAX(0, H - 40 - 42));
     _favGrid.hidden = _sidebarScroll.hidden = _library.hidden = YES;
@@ -4077,7 +4413,7 @@ NSInteger SwipeDirectionForScroll(CGFloat dx, CGFloat dy, BOOL precise, BOOL beg
                                      port:port names:list];
   });
   _client->set_status_callback([weakSelf](int browserId, const std::string& text) {
-    [OwnerOf(browserId, weakSelf) maxLinkHovered:[NSString stringWithUTF8String:text.c_str()] ?: @"" browser:browserId];
+    [OwnerOf(browserId, weakSelf) browser:browserId statusText:[NSString stringWithUTF8String:text.c_str()] ?: @""];
   });
   _client->set_autofill_callback([weakSelf](int browserId, const std::string& nonce, const std::string& origin,
                                             bool mainFrame, const std::string& json) {
@@ -4338,6 +4674,7 @@ static NSString* const kPiPExitJS =
   _shown.lastActiveAt = [NSDate date];  // the tab we leave was active until now
   BOOL switched = item != _shown;
   _shown = item;
+  if (switched) [_statusBubble hideNow];  // the old page's link address doesn't stay over the new page
   ArcSpace* owner = [self spaceOwningItem:item];
   // The Space's last-shown tab (restored at launch) follows the main window only; other windows keep their own.
   if (item.itemID && [self isMainWindowController] && ![owner.shownItemID isEqualToString:item.itemID]) {
@@ -4724,7 +5061,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     cell.imageView = icon;
     NSTextField* label = [NSTextField labelWithString:@""];
     label.lineBreakMode = NSLineBreakByTruncatingTail;  // Arc 1.169 ends long titles in "..." (Omar's screenshot)
-    label.frame = NSMakeRect(37, 11.5, col.width - 45, 18);
+    label.frame = NSMakeRect(34, 11.5, col.width - 42, 18);
     label.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
     [cell addSubview:label];
     cell.textField = label;
@@ -4790,8 +5127,9 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   cell.textField.editable = a.isFolder;
   cell.textField.delegate = a.isFolder ? self : nil;
   // Arc: folder names are bold.
-  cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightMedium];
-  cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45]
+  // Arc 1.177: tab titles and "New Tab" 14 pt regular (rendered and diffed against shots/arc/3/tab-row-*).
+  cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightRegular];
+  cell.textField.textColor = newTab ? [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5]  // Arc: ~50%
                                     : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
   // Arc: a pinned tab that left its pinned URL shows a slash between its icon and its title; its icon goes back
@@ -4809,7 +5147,9 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   pslash.hidden = !away;
   cell.imageView.toolTip = away ? @"Back to Pinned URL" : nil;
   NSRect lf = cell.textField.frame;
-  lf.origin.x = away ? 44 : 37;
+  // Arc 1.177: titles' text starts at x 44 (its "httpbin" ink at 45, less "h"'s 1.18 side bearing; the label draws 2 pt
+  // in), on a whole point so the cell's autoresizing can't round it; "New Tab" from x 45; past the pinned slash, 7 more.
+  lf.origin.x = newTab ? 35 : away ? 41 : 34;
   lf.origin.y = 11.5;
   lf.size.width = cell.bounds.size.width - lf.origin.x - 8 - (countWidth ? countWidth + 26 : 0);
   cell.textField.frame = lf;
@@ -4824,8 +5164,8 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.tag = 81;
     close.bordered = NO;
     close.imagePosition = NSImageOnly;
-    close.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightSemibold];
-    close.frame = NSMakeRect(cell.bounds.size.width - 34, 8.5, 24, 24);
+    close.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:kRowCrossPoints weight:kRowCrossWeight];
+    close.frame = NSMakeRect(cell.bounds.size.width - 30.5, 8.5, 24, 24);  // Arc: centred 18.5 pt from the pill's end
     close.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
     close.toolTip = @"Close Tab";
     [cell addSubview:close];
@@ -4836,7 +5176,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     close.toolTip = section == _space.unpinned ? @"Archive this tab"
                     : section == _space.pinned ? @"Close and Keep Pinned" : @"Close Tab";
   }
-  close.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
+  close.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.57];
   close.hidden = YES;
   // Arc keeps the site icon on a tab that plays sound and adds a speaker button at the row's right; a click mutes it.
   NSButton* speaker = [cell viewWithTag:84];
@@ -4887,7 +5227,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
       ic.alphaValue = alpha;
       [segs addSubview:ic];
       NSTextField* l = [NSTextField labelWithString:pane.displayTitle ?: @""];
-      l.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+      l.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];  // as a tab row's title
       l.textColor = text;
       l.lineBreakMode = NSLineBreakByTruncatingTail;
       l.frame = NSMakeRect(sx + 25, 7.5, MAX(10, segW - 27), 18);
@@ -4919,30 +5259,27 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   }
   toMain.hidden = !newTab || [self isMainWindowController];
   // Arc: hovering the Today divider shows a small "Clear" at its right that archives the Today tabs.
-  NSButton* clear = [cell viewWithTag:83];
+  // Arc 1.177 (shots/arc/3/clear-hover-*): plain "Clear", its right end 18 pt in from the sidebar's edge.
+  TodayTextButton* clear = [cell viewWithTag:83];
   if (newTab && !clear) {
-    clear = [NSButton buttonWithTitle:@"Clear" target:self action:@selector(clearToday:)];
+    clear = [[TodayTextButton alloc] initWithFrame:NSZeroRect];
+    clear.title = @"Clear";
+    clear.target = self;
+    clear.action = @selector(clearToday:);
     clear.tag = 83;
     clear.bordered = NO;
-    clear.image = [NSImage imageWithSystemSymbolName:@"arrow.down" accessibilityDescription:nil];
-    clear.imagePosition = NSImageLeading;
-    clear.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightSemibold];
-    clear.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     clear.toolTip = @"Clear Today tabs";  // Arc's tooltip
     clear.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
     [cell addSubview:clear];
   }
   if (clear) {
-    NSColor* dim = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
-    clear.contentTintColor = dim;
-    clear.attributedTitle = [[NSAttributedString alloc]
-        initWithString:@"Clear"
-            attributes:@{NSForegroundColorAttributeName : dim, NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
-    [clear sizeToFit];
-    NSRect cf = clear.frame;
-    cf.origin = NSMakePoint(cell.bounds.size.width - 8 - cf.size.width, cell.bounds.size.height - 10 - cf.size.height / 2 - 1);
-    clear.frame = cf;
+    clear.darkInk = dark;
+    CGFloat cw = [clear textWidth] + 6;  // a little room to click left of the text
+    clear.frame = NSMakeRect(cell.bounds.size.width - 10 - cw, cell.bounds.size.height - 10 - 8 - 1, cw, 16);
     clear.hidden = !newTab || !_todayHeaderHovered || _space.unpinned.children.count == 0;
+    if (clear.hidden) clear.mouseInside = NO;
+    clear.needsDisplay = YES;
+    [cell.superview setNeedsDisplay:YES];
   }
   // Arc: "Tidy" (tooltip "Organize Today Tabs") sits left of Clear while Tidy Tabs is on.
   NSButton* tidy = [cell viewWithTag:85];
@@ -4965,7 +5302,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
             attributes:@{NSForegroundColorAttributeName : dim, NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
     [tidy sizeToFit];
     NSRect tf = tidy.frame;
-    tf.origin = NSMakePoint(NSMinX(clear.frame) - 6 - tf.size.width, NSMinY(clear.frame));
+    tf.origin = NSMakePoint(NSMaxX(clear.frame) - [clear textWidth] - 6 - tf.size.width, NSMinY(clear.frame));
     tidy.frame = tf;
     tidy.hidden = clear.hidden || !MaxFeatureOn(kSettingMaxTidyTabs);
   }
@@ -4973,7 +5310,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   NSImage* image = nil;
   if (newTab) {
     image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:@"New Tab"];
-    cell.imageView.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.45];
+    cell.imageView.contentTintColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.5];
   } else if (!a.isSection) {
     NSString* symbol = a.isFolder ? (a.liveKind ? @"dot.radiowaves.up.forward" : nil)
                                   : (a.noteID ? @"note.text" : (a.easelID ? @"scribble.variable" : nil));
@@ -5002,9 +5339,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   NSProgressIndicator* spin = nil;
   for (NSView* v in cell.subviews)
     if ([v.identifier isEqual:@"spinner"]) spin = (NSProgressIndicator*)v;
-  BOOL loading = !a.isSection && !a.isFolder && (a.loading || (a.isSplit && [a.children indexesOfObjectsPassingTest:^BOOL(ArcItem* c, NSUInteger, BOOL*) {
-                                                                return c.loading;
-                                                              }].count));
+  BOOL loading = NO;  // Arc 1.177 keeps the tab's icon while it loads; the bar above the card shows it instead
   if (loading && !spin) {
     spin = [[NSProgressIndicator alloc] initWithFrame:cell.imageView.frame];
     spin.style = NSProgressIndicatorStyleSpinning;
@@ -5876,13 +6211,48 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   [self layoutSidebar];
   [self layoutMediaCard];
   [self layoutPillButtons];
+  [self layoutNavButtons];
   [self layoutContentArea];
   [self positionWindowButtons];
 }
+// The sidebar's top row, as Arc 1.177 lays it out (shots/arc/2/window-buttons-*, shots/arc/3/sidebar-width-min-*): the
+// toggle 81 pt in, back / forward / reload at the right end, 34 pt apart. When the sidebar is too narrow for the toggle
+// and back not to touch, the toggle and reload go into a "..." button: back, forward and "..." at the right end.
+- (void)layoutNavButtons {
+  if (!_sidebarNav) return;
+  CGFloat W = _sidebarWidth > 0 ? _sidebarWidth : NSWidth(_sidebar.frame);
+  BOOL compact = W < kNavCompactBelow;
+  _navToggle.hidden = compact;
+  _navReload.hidden = compact;
+  _navMore.hidden = !compact;
+  // Arc: 32 x 32 buttons 7 pt from the window's top; the toggle at 77, back / forward / reload at W - 106 / 72 / 38.
+  _navToggle.frame = NSMakeRect(77, 0, 32, 32);
+  if (compact) {
+    _navBack.frame = NSMakeRect(W - 87, 4, 24, 24);  // Arc's centres: W - 75, W - 50, W - 18
+    _navForward.frame = NSMakeRect(W - 62, 4, 24, 24);
+    _navMore.frame = NSMakeRect(W - 30, 4, 24, 24);
+    _navReload.frame = NSMakeRect(W - 38, 0, 32, 32);  // hidden, but kept inside the sidebar
+  } else {
+    _navBack.frame = NSMakeRect(W - 106, 0, 32, 32);
+    _navForward.frame = NSMakeRect(W - 72, 0, 32, 32);
+    _navReload.frame = NSMakeRect(W - 38, 0, 32, 32);
+  }
+}
+- (IBAction)showNavOverflowMenu:(id)sender {
+  NSMenu* m = [[NSMenu alloc] initWithTitle:@""];
+  BOOL loading = _shown.loading;
+  [m addItemWithTitle:self.sidebarHidden ? @"Show Sidebar" : @"Hide Sidebar" action:@selector(toggleSidebar:) keyEquivalent:@""];
+  [m addItemWithTitle:loading ? @"Stop" : @"Reload This Page" action:loading ? @selector(stopLoadingPage:) : @selector(reloadPage:)
+        keyEquivalent:@""];
+  for (NSMenuItem* i in m.itemArray) i.target = self;
+  NSButton* b = (NSButton*)sender;
+  [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(b.bounds) + 4) inView:b];
+}
 // The width is kept per window: the main window's in the settings (the next launch opens at it, and so do new
 // windows), the others' in Windows.json.
+- (CGFloat)savedSidebarWidth { return _libraryShown && _widthBeforeLibrary > 0 ? _widthBeforeLibrary : _sidebarWidth; }
 - (void)saveSidebarWidth {
-  if ([self isMainWindowController]) SettingSetObject(@"sidebarWidth", @(_sidebarWidth));
+  if ([self isMainWindowController]) SettingSetObject(@"sidebarWidth", @([self savedSidebarWidth]));
   else [MainWindowController saveWindowState];
 }
 - (NSString*)sidebarEdgeState {
@@ -5897,7 +6267,7 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
 // Tests: everything in the sidebar fits its width at the current size (tabs, pinned, the pill, the mini player,
 // the bottom bar, the top icons), and the page card starts after it.
 - (NSString*)sidebarLayoutState {
-  CGFloat W = NSWidth(_sidebar.frame), inner = W - 17;
+  CGFloat W = NSWidth(_sidebar.frame), inner = W - 16;
   NSMutableArray* bad = [NSMutableArray array];
   auto check = [&](NSString* name, NSView* v, BOOL fullWidth) {
     if (!v) return;
@@ -5907,7 +6277,7 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
   check(@"pill", _addressPill, YES);
   check(@"tabs", _sidebarScroll, YES);
   check(@"miniPlayer", _mediaBar, YES);
-  check(@"bottomBar", _spaceBar, YES);
+  check(@"bottomBar", _spaceBar, NO);  // Arc's bottom row spans the sidebar (its buttons 8 pt in); its icons are checked below
   check(@"header", _spaceHeader, YES);
   check(@"meeting", _meetingBar, YES);
   check(@"update", _updateBanner, YES);
@@ -5926,7 +6296,8 @@ static void PressViewForTest(NSView* hit, NSEvent* down) {
     if (NSMaxX(f) > listRight + 1) { [bad addObject:[NSString stringWithFormat:@"row%ld(%.0f>%.0f)", (long)r, NSMaxX(f), listRight]]; break; }
   }
   NSView* back = _navBack;  // Arc keeps back / forward / reload at the right end
-  if (back && fabs(NSMaxX([back convertRect:back.bounds toView:_sidebar]) - (W - 77)) > 1.5) [bad addObject:@"navRight"];
+  CGFloat backRight = _navMore.hidden ? W - 74 : W - 63;  // Arc's narrow row: back, forward, "..." (layoutNavButtons)
+  if (back && fabs(NSMaxX([back convertRect:back.bounds toView:_sidebar]) - backRight) > 1.5) [bad addObject:@"navRight"];
   if (!_sidebar.hidden && NSMinX(_content.frame) < W - 0.5) [bad addObject:@"card"];
   return [NSString stringWithFormat:@"fits=%d width=%.0f bad=%@", bad.count == 0, W, [bad componentsJoinedByString:@","]];
 }
@@ -7075,6 +7446,15 @@ static NSString* RelativeAgo(NSDate* d) {
   NSPoint p = [_outline convertPoint:event.locationInWindow fromView:nil];
   NSInteger row = [_outline rowAtPoint:p];
   [self setSidebarHoverRow:row];
+  if (row >= 0 && [_outline itemAtRow:row] == _space.unpinned) {
+    // Arc: over the Today line Clear shows, but only the pointer on "+ New Tab" itself lights its pill.
+    SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:NO];
+    if ([rv isKindOfClass:SidebarRowView.class] &&
+        !NSPointInRect([rv convertPoint:event.locationInWindow fromView:nil], [rv pillRect]) && rv.hovered) {
+      rv.hovered = NO;
+      rv.needsDisplay = YES;
+    }
+  }
   ArcItem* item = row >= 0 ? [_outline itemAtRow:row] : nil;
   if (!item.url.length || item.isSection) item = nil;
   if (item == _hoverItem) return;
@@ -9189,8 +9569,14 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   // The white backing under the card must keep the card's frame, or it sticks out above or beside the page as a white
   // bar (it used to keep its old size until the sidebar or toolbar was toggled).
   if (_cardEdge && !NSEqualRects(_cardEdge.frame, _content.frame)) _cardEdge.frame = _content.frame;
-  if (_loadingGlow.superlayer) [self updateLoadingGlow];
+  if (_loadingBarView.superview) [self updateLoadingGlow];
   if (_splitItems.count > 1) [self layoutPanes];
+  [_statusBubble hideNow];
+  if (_toastWindow) {  // the toast stays centred on the card
+    NSRect c = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+    NSRect t = _toastWindow.frame;
+    [_toastWindow setFrameOrigin:NSMakePoint(round(NSMidX(c) - t.size.width / 2), NSMinY(c) + 20)];
+  }
 }
 
 // Wraps the tab in a split item at its place in the sidebar (Favorites can't hold splits).
@@ -9974,6 +10360,7 @@ static NSString* SiteOf(NSString* url) {
 
 - (NSString*)lastClosedPeekURL { return _lastClosedPeekURL; }
 - (BOOL)peekToastShown { return _toast != nil; }
+- (NSTimeInterval)lastToastFade { return _lastToastFade; }
 
 - (IBAction)reopenClosedPeek:(id)sender {
   NSString* url = _lastClosedPeekURL;
@@ -10032,10 +10419,33 @@ static NSString* SiteOf(NSString* url) {
   stack.layer.backgroundColor = [NSColor colorWithSRGBRed:0.11 green:0.11 blue:0.13 alpha:0.96].CGColor;
   NSSize sz = stack.fittingSize;
   stack.layer.cornerRadius = sz.height / 2;
-  NSRect c = _content.frame;
-  stack.frame = NSMakeRect(NSMidX(c) - sz.width / 2, NSMinY(c) + 20, sz.width, sz.height);
-  stack.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin;
-  [self.window.contentView addSubview:stack positioned:NSWindowAbove relativeTo:nil];
+  // Its own borderless child window, centred 20 pt above the card's bottom: a view in this window sat under
+  // Chrome-style pages, which are child windows. It fades in (Arc's 0.15 s), at once with Reduce Motion.
+  NSRect c = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+  NSPanel* tw = [[NSPanel alloc] initWithContentRect:NSMakeRect(NSMidX(c) - sz.width / 2, NSMinY(c) + 20, sz.width, sz.height)
+                                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+  tw.opaque = NO;
+  tw.backgroundColor = NSColor.clearColor;
+  tw.hasShadow = YES;
+  tw.releasedWhenClosed = NO;
+  tw.becomesKeyOnlyIfNeeded = YES;
+  tw.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
+  stack.frame = NSMakeRect(0, 0, sz.width, sz.height);
+  stack.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  tw.contentView = stack;
+  CGFloat full = self.window.alphaValue;  // hidden test windows stay hidden
+  tw.alphaValue = NotArcReduceMotion() ? full : 0;
+  [self.window addChildWindow:tw ordered:NSWindowAbove];
+  [tw orderFront:nil];
+  _lastToastFade = NotArcReduceMotion() ? 0 : 0.15;
+  if (!NotArcReduceMotion())
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.15;
+      tw.animator.alphaValue = full;
+    }];
+  _toastWindow = tw;
   _toast = stack;
   _toastText = [text copy];
   __weak MainWindowController* weakSelf = self;
@@ -10045,6 +10455,25 @@ static NSString* SiteOf(NSString* url) {
 - (void)hideToast {
   [_toastTimer invalidate];
   _toastTimer = nil;
+  NSPanel* tw = _toastWindow;
+  _toastWindow = nil;
+  if (tw) {
+    void (^gone)(void) = ^{
+      [tw.parentWindow removeChildWindow:tw];
+      [tw orderOut:nil];
+    };
+    if (NotArcReduceMotion() || !tw.isVisible) {
+      gone();
+    } else {
+      [tw.parentWindow removeChildWindow:tw];  // stays put while it fades, but no longer follows the window
+      [NSAnimationContext
+          runAnimationGroup:^(NSAnimationContext* ctx) {
+            ctx.duration = 0.15;
+            tw.animator.alphaValue = 0;
+          }
+          completionHandler:gone];
+    }
+  }
   [_toast removeFromSuperview];
   _toast = nil;
   _toastText = nil;
@@ -10425,20 +10854,35 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
 
 - (void)updateSpaceHeader {
   NSString* name = _space.title ?: @"Space";
-  _spaceHeaderTitle.stringValue = _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, name] : name;
+  _spaceHeaderTitle.stringValue = name;
+  // Arc 1.177 (sidebar-whole-*): the Space's icon (an emoji or one of Arc's icons, in the name's grey) sits where the
+  // chevron shows under the pointer, centred 18 pt in, and the name beside it at the chevron's spacing.
   NSImage* sym = _space.iconSymbol.length ? [NSImage imageWithSystemSymbolName:_space.iconSymbol accessibilityDescription:nil] : nil;
-  if (sym) {  // Arc's Icon: the glyph in the title's colour, then the name
-    NSImageSymbolConfiguration* cfg = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightSemibold];
-    NSTextAttachment* att = [NSTextAttachment new];
-    att.image = [sym imageWithSymbolConfiguration:cfg];
-    NSMutableAttributedString* s = [[NSAttributedString attributedStringWithAttachment:att] mutableCopy];
-    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[@"  " stringByAppendingString:name]]];
-    [s addAttributes:@{NSFontAttributeName : _spaceHeaderTitle.font, NSForegroundColorAttributeName : _spaceHeaderTitle.textColor}
-               range:NSMakeRange(0, s.length)];
-    _spaceHeaderTitle.attributedStringValue = s;
+  if (sym)
+    sym = [sym imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold]];
+  NSImage* img = sym ?: (_space.iconEmoji.length ? EmojiImage(_space.iconEmoji, 16) : nil);
+  SpaceHeaderView* h = (SpaceHeaderView*)_spaceHeader;
+  h.icon.image = img ?: [NSImage new];
+  h.icon.hidden = img == nil;
+  h.restX = img ? kSpaceTitleBesideX : kSpaceTitleRestX;
+  // The name at its resting place, or beside the chevron while hovered. Read the hover state, not the chevron's alpha:
+  // that is still fading in for 0.15 s, and a refresh then (a pin landing) put the name back at rest under the pointer.
+  {
+    NSRect f = _spaceHeaderTitle.frame;
+    CGFloat right = NSMaxX(f), x = h.hoverOn ? h.hoverX : h.restX;
+    if (f.origin.x != x) {
+      f.origin.x = x;
+      f.size.width = right - f.origin.x;
+      _spaceHeaderTitle.frame = f;
+    }
   }
 }
-- (NSString*)spaceHeaderText { return _spaceHeaderTitle.stringValue; }  // tests
+// Tests: the title as read, the Space's emoji first as Arc's row shows it.
+- (NSString*)spaceHeaderText {
+  return _space.iconEmoji.length ? [NSString stringWithFormat:@"%@  %@", _space.iconEmoji, _spaceHeaderTitle.stringValue]
+                                 : _spaceHeaderTitle.stringValue;
+}
+- (BOOL)spaceHeaderShowsIconForTest { return !((SpaceHeaderView*)_spaceHeader).icon.hidden; }
 // Arc 1.177's Space menu, from the Space's title and from its icon in the switcher (shots/arc/16/ctx-space-title-*,
 // ctx-space-icon-*): Change Space Icon…, Rename Space…, Edit Theme Color…, Set Profile ▸ | New Folder, Live Folders ▸ |
 // Share Space…, Export "<Space>" into Folder ▸ | Manage Spaces… | Delete Space. No icons. NotArc's Appearance submenu
@@ -11407,7 +11851,13 @@ static NSArray<NSNumber*>* BoostZoomSteps() { return @[ @0.8, @0.9, @1.0, @1.1, 
 
 // Arc slides the sidebar sideways when switching Spaces (next Space comes in from the right), and the page card
 // "pops" (a quick scale-in) when its contents change. Both are skipped when Reduce Motion is on.
-static BOOL ReduceMotion() { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+static int gReduceMotionForTest = -1;
+void SetReduceMotionForTest(int on) { gReduceMotionForTest = on; }
+BOOL NotArcReduceMotion(void) {
+  if (gReduceMotionForTest >= 0) return gReduceMotionForTest == 1;
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+static BOOL ReduceMotion() { return NotArcReduceMotion(); }
 // Visual parity V55: the Space's sidebar pages in with a little spring overshoot (Arc's pager), and the window's theme
 // colours cross-fade from the old Space to the new one.
 static CAMediaTimingFunction* SpringTiming() {  // overshoots a touch past the end, then settles
@@ -11608,7 +12058,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [_newSpacePanel removeFromSuperview];
   BOOL dark = IsDark(_sidebar);
   NSColor* text = dark ? NSColor.whiteColor : NSColor.blackColor;
-  CGFloat W = NSWidth(_sidebar.bounds) - 17;
+  CGFloat W = NSWidth(_sidebar.bounds) - 16;
   NewSpacePanelView* panel = [[NewSpacePanelView alloc] initWithFrame:NSMakeRect(8, 42, W, 600)];
   panel.autoresizingMask = NSViewWidthSizable;
   CGFloat y = 30;
@@ -12323,40 +12773,39 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self updateLoadingGlow];
 }
 - (void)updateLoadingGlow {
+  // Arc 1.177: a short capsule centred over the page card, in the margin above it, that sways while the page loads
+  // (shots/arc/2/page-loading-*.png: ~46 x 4 pt, 3 pt below the window's top edge, white ~50% on a dark frame).
   BOOL on = _shown.loading && !_sidebarPeeking;
-  if (!_loadingGlow) {
-    CAGradientLayer* g = [CAGradientLayer layer];
-    g.startPoint = CGPointMake(0, 0.5);
-    g.endPoint = CGPointMake(1, 0.5);
-    g.locations = @[ @0, @0.5, @1 ];
-    _loadingGlow = g;
-  }
-  CAGradientLayer* g = (CAGradientLayer*)_loadingGlow;
+  NSView* bar = _loadingBarView;
   if (!on) {
-    [g removeAllAnimations];
-    [g removeFromSuperlayer];
+    [_loadingGlow removeAllAnimations];
+    [bar removeFromSuperview];
     return;
   }
-  NSColor* tint = _space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil;
-  if (!tint) tint = [NSColor colorWithSRGBRed:0.333 green:0.522 blue:1 alpha:1];  // Arc's accent
-  g.colors = @[ (id)[tint colorWithAlphaComponent:0].CGColor, (id)[tint colorWithAlphaComponent:0.9].CGColor,
-                (id)[tint colorWithAlphaComponent:0].CGColor ];
-  _cardEdge.wantsLayer = YES;
-  CGFloat W = NSWidth(_cardEdge.bounds), H = NSHeight(_cardEdge.bounds);
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  g.frame = CGRectMake(0, H - 2.5, W * 0.4, 2.5);
-  g.cornerRadius = 1.25;
-  [CATransaction commit];
-  if (g.superlayer != _cardEdge.layer) [_cardEdge.layer addSublayer:g];
-  if (![g animationForKey:@"sweep"] && !ReduceMotion()) {
-    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    a.fromValue = @(-W * 0.2);
-    a.toValue = @(W * 1.2);
-    a.duration = 1.4;
+  NSView* host = self.window.contentView;
+  if (!bar) {
+    bar = [[NSView alloc] initWithFrame:NSZeroRect];
+    bar.wantsLayer = YES;
+    bar.layer.cornerRadius = 2;
+    _loadingBarView = bar;
+    _loadingGlow = bar.layer;
+  }
+  NSRect card = [self pageCardFrame];
+  NSRect b = host.bounds;
+  CGFloat W = 46, H = 4, top = 3;
+  bar.frame = NSMakeRect(round(NSMidX(card) - W / 2), NSMaxY(b) - top - H, W, H);
+  NSColor* c = [self sidebarIsDark] ? [NSColor colorWithWhite:1 alpha:0.5] : [NSColor colorWithWhite:0 alpha:0.3];
+  bar.layer.backgroundColor = c.CGColor;
+  if (bar.superview != host) [host addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+  if (![bar.layer animationForKey:@"sway"] && !ReduceMotion()) {
+    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    a.fromValue = @(-22);
+    a.toValue = @(22);
+    a.duration = 0.8;
+    a.autoreverses = YES;
     a.repeatCount = HUGE_VALF;
     a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [g addAnimation:a forKey:@"sweep"];
+    [bar.layer addAnimation:a forKey:@"sway"];
   }
 }
 - (NSString*)splitRowStateForItem:(ArcItem*)split {  // tests (V19): segments, slashes, the dimmed pane count
@@ -12404,7 +12853,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   for (NSView* v in cell.subviews)
     if ([v.identifier isEqual:@"spinner"]) spin = (NSProgressIndicator*)v;
   return [NSString stringWithFormat:@"spinner=%d icon=%d glow=%d", spin && !spin.hidden, !cell.imageView.hidden,
-                                    _loadingGlow.superlayer != nil];
+                                    _loadingBarView.superview != nil];
 }
 - (void)setItem:(ArcItem*)item loadingForTest:(BOOL)loading {
   item.loading = !loading;
@@ -12413,6 +12862,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     item.loading = loading;
     [_outline reloadItem:item];
     [self updateLoadingGlow];
+    [self updateNavButtons];
   }
 }
 
@@ -12424,6 +12874,13 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     BOOL on = b == _navBack ? back : fwd;
     b.enabled = on;
     b.contentTintColor = on ? SidebarIconColor() : SidebarIconDimColor();
+  }
+  BOOL stop = _shown.loading;  // Arc: reload turns into Stop (an X) while the page loads
+  if (_navReload && (_navReload.action == @selector(stopLoadingPage:)) != stop) {
+    _navReload.image = [NSImage imageWithSystemSymbolName:stop ? @"xmark" : @"arrow.clockwise"
+                                 accessibilityDescription:stop ? @"Stop" : @"Reload"];
+    _navReload.action = stop ? @selector(stopLoadingPage:) : @selector(reloadPage:);
+    _navReload.toolTip = stop ? @"Stop loading this page  \u2318." : @"Reload this page  \u2318R";
   }
 }
 - (BOOL)spaceDotsAreArcStyle {  // tests: every dot filled, the current one brighter
@@ -12479,6 +12936,48 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     @"nameX" : @(NSMinX(_spaceHeaderTitle.frame)),
   };
 }
+- (NSDictionary*)spaceTitleStateForTest {
+  SpaceHeaderView* h = (SpaceHeaderView*)_spaceHeader;
+  NSView* sb = _spaceHeader.superview;
+  CGFloat SH = NSHeight(sb.bounds);
+  [sb layoutSubtreeIfNeeded];
+  auto mid = ^NSString*(NSView* v) {
+    NSRect r = [v.superview convertRect:v.frame toView:sb];
+    return [NSString stringWithFormat:@"%g,%g", NSMidX(r), SH - NSMidY(r)];
+  };
+  auto ink = ^NSString*(NSColor* c) {
+    NSColor* g = [c colorUsingColorSpace:NSColorSpace.genericGrayColorSpace];
+    return g ? [NSString stringWithFormat:@"%.2f", g.alphaComponent] : @"-";
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  NSRect hr = [h.superview convertRect:h.frame toView:sb];
+  d[@"row"] = [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(hr), SH - NSMaxY(hr), NSWidth(hr), NSHeight(hr)];
+  NSView* icon = [h respondsToSelector:NSSelectorFromString(@"icon")] ? [h valueForKey:@"icon"] : nil;
+  BOOL hasIcon = icon && !icon.hidden && [(NSImageView*)icon image];
+  d[@"icon"] = hasIcon ? [NSString stringWithFormat:@"%@ %.2f", mid(icon), icon.alphaValue] : @"none";
+  NSButton* chev = h.chevron;
+  d[@"chevron"] = chev ? [NSString stringWithFormat:@"%@ %.2f %@", mid(chev), chev.alphaValue, ink(chev.contentTintColor)] : @"none";
+  NSButton* more = (NSButton*)h.reveal;
+  d[@"more"] = [NSString stringWithFormat:@"%@ %.2f %@", mid(more), more.alphaValue, ink(more.contentTintColor)];
+  NSTextField* t = _spaceHeaderTitle;
+  NSRect tf = [t.superview convertRect:t.frame toView:sb];
+  d[@"nameX"] = @(NSMinX(tf) + 2);  // the label draws its text 2 pt in
+  d[@"nameFont"] = FontLookForTest(t.font);
+  d[@"nameInk"] = ink(t.textColor);
+  NSFont* f = t.font;
+  d[@"capTop"] = @(SH - NSMaxY(tf) + f.ascender - f.capHeight);  // a label draws from its top
+  NSRect gr = [_favGrid.superview convertRect:_favGrid.frame toView:sb];
+  d[@"gridBottom"] = @(SH - NSMinY(gr));
+  if (_space.pinned.children.count) {
+    NSInteger r = [_outline rowForItem:_space.pinned.children.firstObject];
+    if (r >= 0) {
+      SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:r makeIfNecessary:YES];
+      NSRect pr = [rv convertRect:[rv pillRect] toView:sb];
+      d[@"firstPinnedMid"] = @(SH - NSMidY(pr));
+    }
+  }
+  return d;
+}
 - (void)setSpaceHeaderHoveredForTest:(BOOL)hovered {
   if (hovered) [_spaceHeader mouseEntered:[NSEvent new]];
   else [_spaceHeader mouseExited:[NSEvent new]];
@@ -12517,6 +13016,379 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
 
 - (BOOL)sidebarHidden { return [self sidebarCollapsed]; }
 - (NSRect)pageCardFrame { return _content.frame; }
+// Arc keeps Chromium's status bubble: pointing at a link shows its address in a small capsule at the page's
+// bottom-left. Only the shown page's links count (a background tab's status never shows).
+- (void)browser:(int)browserId statusText:(NSString*)text {
+  [self maxLinkHovered:text browser:browserId];
+  if (!_statusBubble) _statusBubble = [StatusBubble new];
+  BOOL onScreen = browserId == _shown.browserId;
+  for (ArcItem* pane in _splitItems) onScreen = onScreen || pane.browserId == browserId;
+  if (!onScreen) return;
+  NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+  [_statusBubble showURL:text inCard:card parent:self.window];
+}
+- (int)shownBrowserIdForTest { return _shown.browserId; }
+static NSString* gTitleBarActionForTest;  // nil: macOS's own setting
+static NSUInteger gTitleBarDoubleClicks;
++ (void)setTitleBarDoubleClickActionForTest:(NSString*)action { gTitleBarActionForTest = [action copy]; }
++ (NSRect)restoredFrameForTest:(NSRect)f {
+  if (f.size.width < 100 || f.size.height < 100) return NSZeroRect;  // not a real frame: keep the default
+  f.size.width = MAX(f.size.width, kWindowMinSize.width);  // never smaller than Arc lets a window be
+  f.size.height = MAX(f.size.height, kWindowMinSize.height);
+  return f;
+}
+- (NSString*)lastTitleBarDoubleClickForTest {
+  return [NSString stringWithFormat:@"%lu:%@", (unsigned long)gTitleBarDoubleClicks, _lastTitleBarDoubleClick ?: @""];
+}
+// Arc's WindowDraggableView: a double-click does what System Settings > Desktop & Dock > "Double-click a window's
+// title bar to" says (AppleActionOnDoubleClick: Maximize, Minimize or None; macOS zooms when it isn't set). Newer
+// macOS also has "Fill", which Arc doesn't name; it zooms here, its nearest match.
+- (IBAction)performTitleBarDoubleClick {
+  NSString* pref = gTitleBarActionForTest ?: [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+  NSString* action = [pref isEqualToString:@"Minimize"] ? @"minimize" : [pref isEqualToString:@"None"] ? @"none" : @"zoom";
+  _lastTitleBarDoubleClick = action;
+  ++gTitleBarDoubleClicks;
+  if (self.selfTestProfiles) return;  // hidden test windows record it; they never zoom or go to the Dock
+  if ([action isEqualToString:@"minimize"]) [self.window performMiniaturize:nil];
+  else if ([action isEqualToString:@"zoom"]) [self.window performZoom:nil];
+}
+- (NSPoint)emptySidebarTopPointForTest {
+  NSRect nav = [_sidebarNav convertRect:_sidebarNav.bounds toView:nil];
+  return NSMakePoint(NSMinX(nav) + 115, NSMidY(nav));  // between the toggle (77-109) and back (122-154)
+}
+- (NSPoint)emptySidebarSpacePointForTest {
+  NSInteger n = _outline.numberOfRows;
+  if (!n) return NSZeroPoint;
+  NSRect last = [_outline rectOfRow:n - 1];
+  NSRect visible = _outline.visibleRect;
+  CGFloat y = NSMaxY(last) + 40;  // the outline is flipped
+  if (y > NSMaxY(visible) - 4) return NSZeroPoint;
+  return [_outline convertPoint:NSMakePoint(NSMidX(last), y) toView:nil];
+}
+// Tests: how strongly a button's icon is drawn, as the strongest pixel's alpha when it's drawn alone on a clear
+// background (Arc's icons are measured the same way: their darkest pixel over the sidebar).
+- (CGFloat)iconInkAlphaForTest:(NSButton*)b {
+  NSBitmapImageRep* rep = [b bitmapImageRepForCachingDisplayInRect:b.bounds];
+  if (!rep) return 0;
+  BOOL hidden = NO;
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) { hidden = l.hidden; l.hidden = YES; }
+  [b cacheDisplayInRect:b.bounds toBitmapImageRep:rep];
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) l.hidden = hidden;
+  CGFloat best = 0;
+  for (NSInteger y = 0; y < rep.pixelsHigh; ++y)
+    for (NSInteger x = 0; x < rep.pixelsWide; ++x) best = MAX(best, [rep colorAtX:x y:y].alphaComponent);
+  return best;
+}
+static NSString* InkSizeOfButton(NSButton* b) {
+  // The icon's drawn size: render the button and measure what's inked (alpha over 12%), in points.
+  if (!b) return @"";
+  NSBitmapImageRep* rep = [b bitmapImageRepForCachingDisplayInRect:b.bounds];
+  [b cacheDisplayInRect:b.bounds toBitmapImageRep:rep];
+  NSInteger W = rep.pixelsWide, H = rep.pixelsHigh, x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (NSInteger y = 0; y < H; ++y)
+    for (NSInteger x = 0; x < W; ++x)
+      if ([rep colorAtX:x y:y].alphaComponent > 0.12) {  // as Arc's screenshots were measured (a 40/765 change)
+        x0 = MIN(x0, x), x1 = MAX(x1, x), y0 = MIN(y0, y), y1 = MAX(y1, y);
+      }
+  CGFloat scale = W / MAX(1.0, NSWidth(b.bounds));
+  if (x1 < 0) return @"0,0";
+  return [NSString stringWithFormat:@"%.0f,%.0f", (x1 - x0 + 1) / scale, (y1 - y0 + 1) / scale];
+}
+- (NSColor*)libraryAccentColor { return [self commandSpaceColor] ?: LibraryDefaultAccent(); }
+- (NSDictionary*)tabRowStateForTest:(ArcItem*)item hovered:(BOOL)hovered closeHovered:(BOOL)closeHovered {
+  NSInteger row = [_outline rowForItem:item];
+  if (row < 0) return @{};
+  [self setSidebarHoverRow:hovered ? row : -1];
+  SidebarRowView* rv = (SidebarRowView*)[_outline rowViewAtRow:row makeIfNecessary:YES];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:row makeIfNecessary:YES];
+  RowCloseButton* close = [cell viewWithTag:81];
+  close.mouseInside = closeHovered;
+  close.needsDisplay = YES;
+  [cell layoutSubtreeIfNeeded];
+  NSView* sb = _sidebar;
+  CGFloat SH = NSHeight(sb.bounds);
+  auto top = ^NSString*(NSView* v, NSRect r) {
+    NSRect q = [v convertRect:r toView:sb];
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(q), SH - NSMaxY(q), NSWidth(q), NSHeight(q)];
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"pill"] = top(rv, [rv pillRect]);
+  d[@"listWidth"] = [NSString stringWithFormat:@"%g/%g", NSWidth(_outline.frame), _outline.outlineTableColumn.width];
+  d[@"radius"] = @(kRowRadius);
+  // The icon's drawn box: the image scaled into its view, centred.
+  NSImageView* iv = cell.imageView;
+  NSSize is = iv.image.size;
+  NSRect ib = iv.bounds;
+  CGFloat k = is.width > 0 && is.height > 0 ? MIN(1.0, MIN(NSWidth(ib) / is.width, NSHeight(ib) / is.height)) : 0;
+  if (iv.imageScaling == NSImageScaleProportionallyUpOrDown && is.width > 0) k = MIN(NSWidth(ib) / is.width, NSHeight(ib) / is.height);
+  NSRect drawn = NSMakeRect(NSMidX(ib) - is.width * k / 2, NSMidY(ib) - is.height * k / 2, is.width * k, is.height * k);
+  d[@"favicon"] = top(iv, drawn);
+  NSTextField* l = cell.textField;
+  CGFloat inset = l.cell ? [l.cell titleRectForBounds:l.bounds].origin.x : 2;
+  d[@"titleX"] = @([l convertPoint:NSMakePoint(inset + 2, 0) toView:sb].x);  // where the text starts (2 pt padding)
+  d[@"titleFont"] = FontLookForTest(l.font);
+  d[@"titleText"] = l.stringValue ?: @"";
+  d[@"titleEnd"] = @([l convertPoint:NSMakePoint(NSWidth(l.bounds), 0) toView:sb].x);
+  d[@"fades"] = @([l respondsToSelector:@selector(fadesForTest)] && [(id)l fadesForTest]);
+  d[@"truncates"] = @(l.lineBreakMode == NSLineBreakByTruncatingTail);
+  auto rgba = ^NSString*(NSColor* c) {
+    NSColor* q = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return q ? [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.2f", q.redComponent * 255, q.greenComponent * 255, q.blueComponent * 255,
+                                          q.alphaComponent]
+             : @"none";
+  };
+  d[@"fills"] = [NSString stringWithFormat:@"light sel=%@ hov=%@ dark sel=%@ hov=%@", rgba(SidebarRowFill(NO, YES, NO)),
+                                           rgba(SidebarRowFill(NO, NO, YES)), rgba(SidebarRowFill(YES, YES, NO)),
+                                           rgba(SidebarRowFill(YES, NO, YES))];
+  d[@"close"] = close && !close.hidden ? top(close, [close hoverSquareForTest]) : @"hidden";
+  d[@"cross"] = close ? [close crossLookForTest] : @"";
+  if (row + 1 < _outline.numberOfRows) d[@"pitch"] = @(NSMinY([_outline rectOfRow:row + 1]) - NSMinY([_outline rectOfRow:row]));
+  if (!hovered) [self setSidebarHoverRow:-1];
+  return d;
+}
+- (NSDictionary*)todayHoverAtLine:(BOOL)atLine {
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  SidebarRowView* rv = hr >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:hr makeIfNecessary:YES] : nil;
+  if (![rv isKindOfClass:SidebarRowView.class]) return @{};
+  NSRect pill = [rv pillRect];
+  NSPoint p = atLine ? NSMakePoint(NSMidX(rv.bounds), rv.flipped ? 6 : NSHeight(rv.bounds) - 6) : NSMakePoint(NSMidX(pill), NSMidY(pill));
+  NSPoint w = [rv convertPoint:p toView:nil];
+  NSEvent* e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:w modifierFlags:0 timestamp:0
+                              windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
+  [self mouseMoved:e];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:hr makeIfNecessary:NO];
+  NSDictionary* d = @{@"clear" : @([cell viewWithTag:83] && ![cell viewWithTag:83].hidden), @"pill" : @(rv.hovered)};
+  [self setSidebarHoverRow:-1];
+  return d;
+}
+- (NSDictionary*)todayHeaderStateForTest:(BOOL)hovered clearHovered:(BOOL)clearHovered {
+  NSInteger hr = [_outline rowForItem:_space.unpinned];
+  if (hr < 0) return @{};
+  [self setSidebarHoverRow:hovered ? hr : -1];
+  [self setTodayHeaderHoveredForTest:hovered];
+  SidebarRowView* rv = [_outline rowViewAtRow:hr makeIfNecessary:YES];
+  NSTableCellView* cell = [_outline viewAtColumn:0 row:hr makeIfNecessary:YES];
+  TodayTextButton* clear = [cell viewWithTag:83];
+  clear.mouseInside = clearHovered;
+  [cell layoutSubtreeIfNeeded];
+  NSView* sb = _sidebar;
+  auto sx = ^CGFloat(NSView* v, CGFloat x) { return [v convertPoint:NSMakePoint(x, 0) toView:sb].x; };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"height"] = @(NSHeight(rv.frame));
+  d[@"divider"] = [NSString stringWithFormat:@"%g,%g", sx(rv, 10), sx(rv, [rv todayLineEnd])];
+  // The line's y (10 pt down the row) against the New Tab text's middle.
+  NSRect lf = cell.textField.frame;
+  CGFloat lineY = rv.flipped ? 10.5 : NSHeight(rv.bounds) - 10.5;
+  CGFloat textMid = [rv convertPoint:NSMakePoint(0, NSMidY(lf)) fromView:cell].y;
+  d[@"dividerToNewTab"] = @(fabs(textMid - lineY));
+  d[@"lineInk"] = [NSString stringWithFormat:@"%.2f/%.2f", SidebarDividerColor(NO).alphaComponent, SidebarDividerColor(YES).alphaComponent];
+  // From the line's top to the first Today pill's top (Arc: 52.5).
+  if (_space.unpinned.children.count) {
+    NSInteger fr = [_outline rowForItem:_space.unpinned.children.firstObject];
+    SidebarRowView* frv = fr >= 0 ? (SidebarRowView*)[_outline rowViewAtRow:fr makeIfNecessary:YES] : nil;
+    if ([frv isKindOfClass:SidebarRowView.class]) {
+      NSRect pr = [_outline convertRect:[frv pillRect] fromView:frv];
+      NSRect hrr = [_outline rectOfRow:hr];
+      CGFloat lineTop = _outline.flipped ? NSMinY(hrr) + 10 : NSMaxY(hrr) - 11;
+      d[@"lineToPill"] = @(_outline.flipped ? NSMinY(pr) - lineTop : lineTop - NSMaxY(pr));
+    }
+  }
+  if ([clear isKindOfClass:TodayTextButton.class] && !clear.hidden)
+    d[@"clear"] = [NSString stringWithFormat:@"%g,%g", sx(cell, NSMaxX(clear.frame) - [clear textWidth]), sx(cell, NSMaxX(clear.frame))];
+  else
+    d[@"clear"] = clear.hidden ? @"hidden" : @"";
+  if ([clear isKindOfClass:TodayTextButton.class]) {
+    d[@"clearLook"] = [NSString stringWithFormat:@"%@ image=%d", FontLookForTest([TodayTextButton textFont]), clear.image != nil];
+    d[@"clearInk"] = @([clear inkAlpha]);
+  } else if (clear) {
+    d[@"clearLook"] = [NSString stringWithFormat:@"%g ? image=%d", clear.font.pointSize, clear.image != nil];
+  }
+  d[@"newTabTextX"] = @(sx(cell, NSMinX(lf) + 2));
+  d[@"newTabIconMid"] = @(sx(cell, NSMidX(cell.imageView.frame)));
+  d[@"newTabInk"] = @([cell.textField.textColor colorUsingColorSpace:NSColorSpace.genericGrayColorSpace].alphaComponent);
+  d[@"newTabFont"] = FontLookForTest(cell.textField.font);
+  if (!hovered) [self setSidebarHoverRow:-1];
+  return d;
+}
+- (NSDictionary*)libraryRailStateForTest {
+  NSView* root = self.window.contentView;
+  CGFloat RH = NSHeight(root.bounds);
+  auto fromTop = ^NSString*(NSRect r) {  // r in root coordinates
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(r), RH - NSMaxY(r), NSWidth(r), NSHeight(r)];
+  };
+  NSMutableDictionary* d = [NSMutableDictionary dictionary];
+  d[@"windowHeight"] = @(RH);
+  d[@"width"] = @(NSWidth(_sidebar.frame));
+  NSRect page = [_content convertRect:_content.bounds toView:root];
+  d[@"pageGap"] = @(round(NSMinX(page) - NSMaxX(_sidebar.frame)));
+  d[@"pageGapClosed"] = @(_libraryShown ? _pageGapBeforeLibrary : round(NSMinX(page) - NSMaxX(_sidebar.frame)));
+  NSColor* accent = [[self libraryAccentColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  d[@"spaceColor"] = [NSString stringWithFormat:@"%d,%d,%d,%.2f", (int)lround(accent.redComponent * 255),
+                                                (int)lround(accent.greenComponent * 255), (int)lround(accent.blueComponent * 255),
+                                                accent.alphaComponent];
+  if (_libraryShown && _library) {
+    NSDictionary* R = [_library railStateForTest];
+    [d addEntriesFromDictionary:R];
+    NSMutableArray* frames = [NSMutableArray array];
+    for (NSValue* v in R[@"frames"]) [frames addObject:fromTop([_library convertRect:v.rectValue toView:root])];
+    d[@"frames"] = frames;
+    d[@"search"] = fromTop([_library convertRect:[R[@"search"] rectValue] toView:root]);
+    d[@"section"] = _library.section ?: @"";
+  }
+  NSMutableArray* chrome = [NSMutableArray array];
+  if (!_addressPill.hidden) [chrome addObject:@"pill"];
+  if (!_sidebarNav.hidden) [chrome addObject:@"nav"];
+  if (!_spaceBar.hidden) [chrome addObject:@"bottomRow"];
+  d[@"chrome"] = [chrome componentsJoinedByString:@","];
+  if (_libraryExit && !_libraryExit.hidden) {
+    NSRect e = [_libraryExit convertRect:_libraryExit.bounds toView:_sidebar];
+    d[@"exit"] = [NSString stringWithFormat:@"%g,%g,%g,%g %@ %@", NSMinX(e), NSMinY(e), NSWidth(e), NSHeight(e), _libraryExit.toolTip,
+                                            [_libraryExit.image.accessibilityDescription isEqual:@"Exit Library"] ? @"arrow.left" : @"?"];
+  } else {
+    d[@"exit"] = @"hidden";
+  }
+  return d;
+}
+- (void)libraryClickTileForTest:(NSString*)title { [_library clickTileForTest:title]; }
+- (void)libraryExitForTest { [_libraryExit performClick:nil]; }
+- (void)resetLibraryTileForTest { _lastLibraryTile = nil; }
+- (NSDictionary*)bottomBarStateForTest {
+  [_sidebar layoutSubtreeIfNeeded];
+  auto frame = ^NSString*(NSView* v) {
+    NSRect r = [v convertRect:v.bounds toView:_sidebar];
+    return [NSString stringWithFormat:@"%g,%g,%g,%g", NSMinX(r), NSMinY(r), NSWidth(r), NSHeight(r)];
+  };
+  return @{
+    @"lib" : frame(_libraryButton),
+    @"plus" : frame(_plusButton),
+    @"libInk" : InkSizeOfButton(_libraryButton),
+    @"plusInk" : InkSizeOfButton(_plusButton),
+    @"listBottom" : @(NSMinY([_sidebarScroll convertRect:_sidebarScroll.bounds toView:_sidebar])),
+  };
+}
+- (NSDictionary*)addressPillStateForTest:(BOOL)hovered {
+  _addressPill.hovered = hovered;
+  _addressPill.needsDisplay = YES;
+  [_addressPill displayIfNeeded];
+  NSRect f = [_addressPill convertRect:_addressPill.bounds toView:_sidebar];
+  __block CGFloat fill = 0, ink = 0, iconInk = 0;
+  [_addressPill.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [_addressPill updateLayer];
+    fill = _addressPill.layer.backgroundColor ? CGColorGetAlpha(_addressPill.layer.backgroundColor) : 0;
+    ink = [_addressPillText.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+    iconInk = [_copyURLButton.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+  }];
+  return @{
+    @"frame" : [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f", NSMinX(f), NSHeight(_sidebar.bounds) - NSMaxY(f), NSWidth(f), NSHeight(f)],
+    @"radius" : @(_addressPill.layer.cornerRadius),
+    @"fill" : @(fill),
+    @"text" : _addressPillText.stringValue ?: @"",
+    @"font" : @(_addressPillText.font.pointSize),
+    @"ink" : @(ink),
+    @"weight" : @([[_addressPillText.font.fontDescriptor objectForKey:NSFontTraitsAttribute][NSFontWeightTrait] doubleValue]),
+    @"siteIcon" : @([_siteControlsButton.image.TIFFRepresentation
+        isEqual:[NSImage imageWithSystemSymbolName:@"slider.horizontal.2.square" accessibilityDescription:@"Site Controls"]
+                    .TIFFRepresentation]),
+    @"iconInk" : @(iconInk),
+    @"buttons" : [NSString stringWithFormat:@"copy@%.1f site@%.1f", NSMidX(_copyURLButton.frame) - NSWidth(_addressPill.bounds),
+                                            NSMidX(_siteControlsButton.frame) - NSWidth(_addressPill.bounds)],
+  };
+}
+- (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered {
+  NSButton* b = [name isEqual:@"toggle"] ? _navToggle : [name isEqual:@"back"] ? _navBack
+              : [name isEqual:@"forward"] ? _navForward : [name isEqual:@"reload"] ? _navReload : nil;
+  if (!b) return @{};
+  SEL setHover = NSSelectorFromString(@"setHoveredForTest:");
+  if ([b respondsToSelector:setHover]) ((void (*)(id, SEL, BOOL))[b methodForSelector:setHover])(b, setHover, hovered);
+  NSRect f = [b convertRect:b.bounds toView:_sidebar];
+  CGFloat top = NSHeight(_sidebar.bounds) - NSMaxY(f);
+  CALayer* sq = nil;
+  for (CALayer* l in b.layer.sublayers)
+    if ([l.name isEqual:@"hoverSquare"]) sq = l;
+  __block CGFloat alpha = 0;
+  [self.window.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    if (sq && !sq.hidden && sq.backgroundColor) alpha = CGColorGetAlpha(sq.backgroundColor) * sq.opacity;
+  }];
+  return @{
+    @"frame" : [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f", NSMinX(f), top, NSWidth(f), NSHeight(f)],
+    @"enabled" : @(b.enabled),
+    @"tip" : b.toolTip ?: @"",
+    @"square" : @(alpha > 0.01),
+    @"radius" : @(sq.cornerRadius),
+    @"alpha" : @(alpha),
+    @"iconAlpha" : @([self iconInkAlphaForTest:b]),
+  };
+}
+- (NSString*)navButtonsLayoutForTest {
+  NSMutableArray* parts = [NSMutableArray array];
+  NSArray* views = [_sidebarNav.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
+  }];
+  for (NSView* v in views) {
+    if (![v isKindOfClass:NSButton.class] || v.hidden) continue;
+    SEL a = ((NSButton*)v).action;
+    NSString* name = a == @selector(toggleSidebar:) ? @"toggle" : a == @selector(goBack:) ? @"back"
+                   : a == @selector(goForward:) ? @"forward" : (a == @selector(reloadPage:) || a == @selector(stopLoadingPage:)) ? @"reload"
+                   : a == @selector(showNavOverflowMenu:) ? @"more" : nil;
+    if (name) [parts addObject:[NSString stringWithFormat:@"%@@%.0f-%.0f", name, NSMinX(v.frame), NSMaxX(v.frame)]];
+  }
+  return [parts componentsJoinedByString:@" "];
+}
+- (void)dragSidebarEdgeForTest:(CGFloat)dx {
+  if (_sidebarEdge.began) _sidebarEdge.began();
+  if (_sidebarEdge.moved) _sidebarEdge.moved(dx);
+  if (_sidebarEdge.ended) _sidebarEdge.ended();
+}
+- (NSRect)loadingBarFrameForTest {
+  NSView* bar = _loadingBarView;
+  if (!bar.superview || bar.hidden) return NSZeroRect;
+  return [bar convertRect:bar.bounds toView:nil];
+}
+- (NSString*)reloadButtonStateForTest {
+  NSButton* r = _navReload;
+  return [NSString stringWithFormat:@"%@ %@", r.image.accessibilityDescription ?: @"?", NSStringFromSelector(r.action)];
+}
+- (BOOL)rowSpinnerShownForItem:(ArcItem*)item {
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  for (NSView* v in cell.subviews)
+    if ([v.identifier isEqual:@"spinner"] && !v.hidden) return YES;
+  return NO;
+}
+- (NSPoint)dragProbePointForTest:(NSString*)name {
+  NSRect b = self.window.contentView.bounds;
+  NSRect card = [self pageCardFrame];
+  if ([name isEqual:@"topStrip"]) return NSMakePoint(NSMidX(card), NSMaxY(b) - 4);
+  if ([name isEqual:@"sidebarTopGap"]) {  // between the sidebar toggle and back
+    NSButton* toggle = [self sidebarToggleButton];
+    NSRect t = [toggle convertRect:toggle.bounds toView:nil], k = [_navBack convertRect:_navBack.bounds toView:nil];
+    return toggle && _navBack ? NSMakePoint(round((NSMaxX(t) + NSMinX(k)) / 2), NSMidY(t)) : NSZeroPoint;
+  }
+  if ([name isEqual:@"pill"]) {
+    NSRect p = [self sidebarAddressFrame];
+    return NSMakePoint(NSMinX(p) + 40, NSMidY(p));
+  }
+  if ([name isEqual:@"emptyList"]) return [self emptySidebarSpacePointForTest];
+  if ([name isEqual:@"bottomBarGap"]) {
+    NSRect bar = [_spaceBar convertRect:_spaceBar.bounds toView:nil];
+    return NSMakePoint(NSMinX(bar) + NSMaxX(_libraryButton.frame) + 4, NSMidY(bar));
+  }
+  if ([name isEqual:@"rightMargin"]) return NSMakePoint(NSMaxX(b) - 4, NSMidY(card));
+  if ([name isEqual:@"bottomMargin"]) return NSMakePoint(NSMidX(card), NSMinY(b) + 4);
+  if ([name isEqual:@"page"]) return NSMakePoint(NSMidX(card), NSMidY(card));
+  return NSZeroPoint;
+}
+- (BOOL)commandBarOpenForNewTabForTest { return _commandBar.isVisible && _commandOpensNewTab; }
+- (NSRect)sidebarRowFrameForTest:(ArcItem*)item {
+  NSInteger r = item ? [_outline rowForItem:item] : -1;
+  return r < 0 ? NSZeroRect : [_outline convertRect:[_outline rectOfRow:r] toView:nil];
+}
+- (StatusBubble*)statusBubbleForTest {
+  if (!_statusBubble) _statusBubble = [StatusBubble new];
+  return _statusBubble;
+}
 - (CGFloat)pageCardRadius { return _content.layer.cornerRadius; }
 - (NSString*)pageCardEdgeStyle {  // tests: "border=<alpha> shadow=<opacity>" after the window has drawn
   CGFloat a = _content.layer.borderWidth > 0 ? CGColorGetAlpha(_content.layer.borderColor) : 0;
@@ -12554,7 +13426,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     if (v && v != page && !v.hidden && v.superview == _content && ![_splitItems containsObject:[self itemForBrowserId:kv.first]])
       ++others;
   }
-  BOOL glow = _shown.loading || _loadingGlow.superlayer == nil;
+  BOOL glow = _shown.loading || _loadingBarView.superview == nil;
   return [NSString stringWithFormat:@"edge=%d page=%d window=%d glow=%d others=%d card=%.0fx%.0f chrome=%d | edgeFrame=%@ cardFrame=%@ "
                                     @"pageWin=%@ want=%@ radius=%.1f/%.1f",
                                     edge, fills, window, glow, others == 0, NSWidth(_content.frame), NSHeight(_content.frame), host != nil,
@@ -13177,7 +14049,8 @@ BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWind
     CGFloat y = _outline.numberOfRows ? NSMinY(lastIn) - 20 : NSMidY(list);
     if (y > NSMinY(list) + 6) put(@"sidebarEmpty", NSMidX(list), MIN(y, NSMaxY(list) - 6));
     put(@"cardLeft", NSMinX(card) - 1, NSMidY(card));
-    NSRect reload = [root convertRect:_sidebarNav.subviews.lastObject.frame fromView:_sidebarNav];
+    // The reload button itself (the nav row also holds the toggle and the narrow sidebar's "..." button).
+    NSRect reload = [root convertRect:_navReload.frame fromView:_sidebarNav];
     put(@"button", NSMidX(reload), NSMidY(reload));
     NSRect pill = [root convertRect:_addressPill.bounds fromView:_addressPill];
     put(@"pill", NSMidX(pill) - 30, NSMidY(pill));
@@ -14505,7 +15378,7 @@ static void ApplyArcMenuIcons(NSMenu* menu) {
     // Arc's dropdown (measured at 1x from Omar's screenshot): its top-left on the pill's, 348 pt wide (the pill plus
     // 92), a 50 pt input row with the site's icon and the address in 13 pt, then 50 pt rows, 8 pt padding below.
     NSRect pill = [self.window convertRectToScreen:[_addressPill convertRect:_addressPill.bounds toView:nil]];
-    W = round(MIN(NSWidth(pill) + kCompactExtraWidth, NSMaxX(f) - NSMinX(pill) - 8));
+    W = round(MIN(MAX(348, NSWidth(pill) + kCompactExtraWidth), NSMaxX(f) - NSMinX(pill) - 8));  // Arc 1.177: ~350 at 228
     listH = _suggestionList.items.count * kSuggestionRow + (_suggestionList.items.count ? 8 : 0);
     h = kCompactInputRow + listH;
     [_commandBar setFrame:NSMakeRect(NSMinX(pill), NSMaxY(pill) - h, W, h) display:YES];
@@ -15051,14 +15924,15 @@ static const NSUInteger kPillMaxExtensions = 2;  // Arc showed two of Omar's ext
   if (!_extensionsButton.hidden) [order addObject:_extensionsButton];
   if (_copyURLButton) [order addObject:_copyURLButton];
   if (_siteControlsButton) [order addObject:_siteControlsButton];
-  CGFloat W = _addressPill.bounds.size.width, px = W - 6 - 26 * (CGFloat)order.count;
+  // Arc: 28 pt apart, the last one centred 19 pt in from the pill's right end (its icons' ink lines up there).
+  CGFloat W = _addressPill.bounds.size.width, px = W - 5 - 28 * (CGFloat)order.count;
   for (NSButton* b in order) {
-    b.frame = NSMakeRect(px, 5, 26, 26);
-    px += 26;
+    b.frame = NSMakeRect(px, 4, 28, 28);
+    px += 28;
   }
   _pillButtonOrder = order;
   NSRect f = _addressPillText.frame;
-  f.size.width = MAX(40, W - 11 - 8 - 26 * (CGFloat)order.count);
+  f.size.width = MAX(40, W - 11 - 8 - 28 * (CGFloat)order.count);
   _addressPillText.frame = f;
 }
 
@@ -16770,30 +17644,40 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
 // Arc: the Library button opens Archive inside the sidebar, in place of the Space's tabs; again closes it.
 // The Library button opens Arc's Library home list (Spaces, then Archive, Downloads, Media, Easels, Notes, Boosts);
 // File > Show Archive goes straight to Archive.
+// Arc 1.177: the Library widens the sidebar to 416 pt for its rail and list; leaving it puts back the width the
+// sidebar had (which stays the saved one).
+- (void)openLibraryOn:(NSString*)section {
+  [self libraryPanel];
+  if (!_libraryShown) {
+    _responderBeforeLibrary = self.window.firstResponder;
+    _widthBeforeLibrary = _sidebarWidth;
+    _pageGapBeforeLibrary = round(NSMinX([_content convertRect:_content.bounds toView:self.window.contentView]) - NSMaxX(_sidebar.frame));
+    _libraryShown = YES;
+    [self setSidebarWidth:kLibraryWidth];
+  }
+  if ([[LibraryPanelView railTiles] indexOfObjectPassingTest:^BOOL(NSDictionary* t, NSUInteger i, BOOL* stop) {
+        return [t[@"id"] isEqual:section];
+      }] != NSNotFound)
+    _lastLibraryTile = section;
+  [_library openSection:section];
+  [self layoutSidebar];
+  [self applyLibraryColors];
+}
+- (IBAction)exitLibrary:(id)sender { [self hideLibrary]; }
 - (IBAction)showLibrary:(id)sender {
   if (_libraryShown) {
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:kLibraryHome];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
+  [self openLibraryOn:_lastLibraryTile ?: @"media"];
 }
 - (IBAction)showArchive:(id)sender {
   if (_libraryShown && sender == _libraryButton) {
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:@"archive"];
+  [self openLibraryOn:@"archive"];
   [_library setQuery:@""];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
   [_library focusSearch];
 }
 // Arc's Window menu opens each Library section in the sidebar: View Downloads (Shift-Cmd-J), View Media, View Easels
@@ -16803,12 +17687,7 @@ static NSString* const kSpaceStartingError = @"The Space is still starting";
     [self hideLibrary];
     return;
   }
-  [self libraryPanel];
-  [_library openSection:section];
-  _libraryShown = YES;
-  [self layoutSidebar];
-  [self applyLibraryColors];
-  _responderBeforeLibrary = self.window.firstResponder;
+  [self openLibraryOn:section];
 }
 - (IBAction)showDownloads:(id)sender { [self showLibrarySection:@"downloads"]; }
 - (IBAction)showMediaLibrary:(id)sender { [self showLibrarySection:@"media"]; }
@@ -16931,7 +17810,7 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
 - (LibraryPanelView*)libraryPanel {
   if (_library) return _library;
   __weak MainWindowController* weakSelf = self;
-  _library = [[LibraryPanelView alloc] initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 17, 300)];
+  _library = [[LibraryPanelView alloc] initWithFrame:NSMakeRect(8, 42, _sidebarWidth - 16, 300)];
   _library.archiveProvider = ^NSArray<ArchivedTab*>* { return [weakSelf archivedTabs]; };
   _library.reopen = ^(ArchivedTab* tab) {
     [weakSelf reopenArchivedTab:tab];
@@ -16958,6 +17837,10 @@ static int ChromeCommandID(const char* name) { return cef_id_for_command_id_name
     ];
   };
   _library.entriesProvider = ^NSArray<LibraryEntry*>*(NSString* sid) { return [weakSelf libraryEntries:sid]; };
+  _library.tileOpened = ^(NSString* sid) {
+    MainWindowController* me = weakSelf;
+    if (me) me->_lastLibraryTile = sid;
+  };
   _library.hidden = YES;
   [_sidebar addSubview:_library];
   return _library;
@@ -17199,6 +18082,9 @@ static BOOL LibraryIsMediaFile(NSString* path) {
 - (void)applyLibraryColors {
   BOOL dark = IsDark(_sidebar);
   _library.textColor = [self usingDefaultTheme] && dark ? ArcDefaultTabText() : NSColor.labelColor;
+  _library.accentColor = [self libraryAccentColor];
+  _libraryExit.contentTintColor = [(_library.textColor ?: NSColor.labelColor) colorWithAlphaComponent:0.6];
+  _libraryExit.layer.backgroundColor = [NSColor colorWithWhite:1 alpha:dark ? 0.09 : 0.25].CGColor;
   _libraryButton.contentTintColor = _libraryShown ? (_library.textColor ?: NSColor.labelColor) : SidebarIconColor();
 }
 - (void)hideLibrary {
@@ -17211,6 +18097,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
            [(NSView*)[(NSTextView*)r delegate] isDescendantOf:_library])
     [self.window makeFirstResponder:_responderBeforeLibrary];
   _responderBeforeLibrary = nil;
+  if (_widthBeforeLibrary > 0) [self setSidebarWidth:_widthBeforeLibrary];
+  _widthBeforeLibrary = 0;
   [self layoutSidebar];
   [self updateFavoritesGrid];
   [self applyLibraryColors];
@@ -17601,7 +18489,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
     d[@"space"] = w->_space.spaceID;
     if (w->_shown.itemID) d[@"item"] = w->_shown.itemID;
     d[@"frame"] = NSStringFromRect(w.window.frame);
-    d[@"sidebarWidth"] = @(w->_sidebarWidth);
+    d[@"sidebarWidth"] = @([w savedSidebarWidth]);  // not the Library's 416 pt
     d[@"sidebarHidden"] = @(w->_sidebar.hidden || w->_sidebarPeeking);
     [out addObject:d];
   }
@@ -17644,7 +18532,8 @@ static BOOL LibraryIsMediaFile(NSString* path) {
       if ([t.itemID isEqualToString:d[@"item"]]) item = t;
     MainWindowController* w = [[MainWindowController alloc] initSecondaryFrom:main space:space];
     NSRect f = [d[@"frame"] isKindOfClass:NSString.class] ? NSRectFromString(d[@"frame"]) : NSZeroRect;
-    if (f.size.width >= 400 && f.size.height >= 300) [w.window setFrame:f display:NO];
+    f = [MainWindowController restoredFrameForTest:f];
+    if (!NSIsEmptyRect(f)) [w.window setFrame:f display:NO];
     if ([d[@"sidebarWidth"] respondsToSelector:@selector(doubleValue)] && [d[@"sidebarWidth"] doubleValue] > 0)
       [w setSidebarWidth:[d[@"sidebarWidth"] doubleValue]];  // its own width
     if ([d[@"sidebarHidden"] respondsToSelector:@selector(boolValue)]) [w applySavedSidebarHidden:[d[@"sidebarHidden"] boolValue]];

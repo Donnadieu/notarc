@@ -29,6 +29,8 @@
 //   fake-extension <name> <#hex> add an extension with a lettered icon (renders only; pinned like a new one)
 //   shot-popover <name>          the site control center's content on its own (popovers land on a real screen)
 //   js <script>                  run a script in the shown tab
+//   status <url>                 the status bubble for a link to <url> (empty: hide it)
+//   dblclick-space               double-click empty sidebar space under the rows
 //   poll-media                   ask every tab what it's playing now
 //   load <n>                     load the first n tabs of every Space (real icons and titles)
 //   do <selector>                send an action (e.g. showArchive:) to the window controller

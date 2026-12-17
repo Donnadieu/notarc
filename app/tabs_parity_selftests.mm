@@ -2087,13 +2087,8 @@ static void RunSpaceIconCheck(MainWindowController *w, void (^done)(void)) {
           mark(@"look");
           [NSApp sendAction:heart.action to:heart.target from:heart];
           mark(@"pickSymbol");
-          BOOL inTitle = NO;
-          NSAttributedString *t =
-              [w spaceHeaderTitleForTest].attributedStringValue;
-          if (t.length)
-            inTitle = [t attribute:NSAttachmentAttributeName
-                                 atIndex:0
-                          effectiveRange:nil] != nil;
+          // The icon shows beside the Space's name (Arc 1.177: in the chevron's place, SPACETITLE).
+          BOOL inTitle = [w spaceHeaderShowsIconForTest];
           NSButton *dot = nil;
           for (NSButton *d in [w spaceIconsViewForTest].subviews)
             if (d.tag == (NSInteger)[w.spaces indexOfObject:sp])

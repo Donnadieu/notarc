@@ -304,10 +304,16 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                         if (!s) debug([@"arcScheme " stringByAppendingString:[w currentURL] ?: @"-"]);
                         RunPageJS(w, x, @"hp",
                             [kRowLinkJS stringByAppendingString:
+                                // As for the Cmd-click: this freshly opened History page can drop its first input on a
+                                // busy CI Mac (#249's parity run, Dec 17: click=0, the tab stayed on chrome://history/),
+                                // so the click waits until the page has seen a mouse move.
+                                @" window.__moved = 0; document.addEventListener('mousemove', () => { window.__moved = 1; });"
                                 @"until(() => row('Parity Hist Alpha'), 4000, () => done(at('Parity Hist Alpha')));"],
                             ^(NSString* t6) {
                           NSArray* f6 = [t6 componentsSeparatedByString:@"|"];
                           NSUInteger tabs = [w currentSpace].unpinned.children.count;
+                          MoveUntilSeen(w, x, Field(f6, 0), Field(f6, 1), 12, ^(BOOL moved6) {
+                          if (!moved6) debug(@"click: the page never saw a mouse move");
                           [w clickPageForTest:x x:Field(f6, 0) y:Field(f6, 1)];
                           Poll(4, ^BOOL { return [[w currentURL] hasPrefix:@"https://hist-alpha.example/"]; }, ^(BOOL k) {
                             r[@"click"] = @(k && Field(f6, 0) > 0 && [w shownItem] == x &&
@@ -347,6 +353,7 @@ static void RunHistoryChecks(MainWindowController* w, void (^done)(void)) {
                                     });
                                   });
                             });
+                          });
                           });
                         });
                       });

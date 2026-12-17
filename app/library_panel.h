@@ -50,6 +50,13 @@ extern NSString* const kLibraryHome;
 @property(nonatomic, copy) NSImage* (^iconForURL)(NSString* url);
 @property(nonatomic, copy) void (^back)(void);
 @property(nonatomic, strong) NSColor* textColor;  // the Space's tab text colour
+// Arc 1.177's Library: a rail of tiles (Media, Downloads, Easels & Notes, Spaces, Archived Tabs) at the left, the open
+// one filled and its icon in the Space's colour, and the section's list with its search field beside it.
+@property(nonatomic, strong) NSColor* accentColor;  // the Space's colour (the open tile's icon)
+@property(nonatomic, copy) void (^tileOpened)(NSString* sectionID);  // a tile was clicked
++ (NSArray<NSDictionary*>*)railTiles;  // @{id, title, symbol}, top to bottom
+- (void)clickTileForTest:(NSString*)title;
+- (NSDictionary*)railStateForTest;  // titles, frames (this view's coordinates), selected, fill, tints, search, placeholder
 - (void)reload;
 - (void)focusSearch;
 - (void)setQuery:(NSString*)query;      // tests

@@ -77,6 +77,17 @@ for p in $(seq 1 "$PASSES"); do
       PIDS+=($!); LOGS+=("$LOG")
     done
   fi
+  # The window and sidebar part (app/window_sidebar_selftests.mm, sections 2, 3, 20, 21), on its own so the parity
+  # part stays inside its 120 s; with NOTARC_SELFTEST_HALF it runs with parts 3-4 (the half without the parity part).
+  if [ -z "${NOTARC_SELFTEST_HALF:-}" ] || [ "${NOTARC_SELFTEST_HALF%% *}" = "3" ]; then
+    HOME_DIR="$WORK/p$p-winside"
+    python3 "$HERE/make-test-home.py" "$HOME_DIR" >/dev/null || exit 2
+    mkdir -p "$HOME_DIR/tmp"
+    LOG="$LOGDIR/selftest-$STAMP-p$p-winside.log"
+    CFFIXED_USER_HOME="$HOME_DIR" TMPDIR="$HOME_DIR/tmp/" NOTARC_SELFTEST_ONLY=winside NOTARC_CHROME_PAGES=1 \
+      perl -e 'alarm 120; exec @ARGV' "$BIN" --selftest > "$LOG" 2>&1 &
+    PIDS+=($!); LOGS+=("$LOG")
+  fi
   EXITS=""
   for pid in "${PIDS[@]}"; do wait "$pid"; EXITS="$EXITS $?"; done
   SECS=$(( $(date +%s) - START ))

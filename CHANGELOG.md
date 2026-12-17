@@ -146,6 +146,51 @@ or later. From 0.5.0 on, NotArc updates itself.
   is on. New check: TODAYTIDY.
 - Closing the bottom tab selects the one above it, as in Arc (it jumped to the top). New check: TABBASICS (new tab,
   close, pin, duplicate, archive others / above / below, next / previous, Cmd+1-9).
+- The status bubble, as in Arc: pointing at a link shows its address in a small capsule at the page's bottom-left
+  (above the page in both page modes), and it goes when the pointer leaves the link. New check: STATUSBUBBLE.
+- Toasts ("Copied URL" with Undo) now show above Chrome-style pages too, fade in and out as in Arc and stay centred
+  on the page when the window resizes. macOS's Reduce Motion now turns off every NotArc animation it should, and tests
+  can force it either way. New checks: TOASTLOOK, REDUCEMOTION.
+- Double-clicking the sidebar's empty top line does what macOS's "Double-click a window's title bar to" says (zoom,
+  minimise or nothing), as in Arc. New check: SIDEBARDOUBLECLICK.
+- The window can't be made smaller than Arc's (470 x 382 pt), and a saved window smaller than that comes back at it.
+  New check: WINDOWMINSIZE.
+- New check WINDOWDRAGAREAS: where a press drags the window matches Arc's measured map (top strip and sidebar top gaps
+  move it; the pill, empty sidebar space, bottom bar, margins and page don't).
+- Loading looks like Arc's: a short bar sways above the page card, reload turns into Stop (an X), and the tab keeps
+  its icon (no spinner). New check: LOADINGBAR.
+- Sidebar widths as in Arc 1.177: new windows open at 228 pt, the edge drags between 164 and 500 pt, dragging well
+  past the minimum collapses the sidebar, and a narrow sidebar puts the toggle and reload in a "..." button.
+  New check: SIDEBARWIDTH.
+- The sidebar's top buttons sit where Arc's do (32 pt, 7 pt from the top) and show Arc's rounded hover square;
+  their tooltips name the action and its shortcut ("Go back  ⌘["). New check: NAVBUTTONS.
+- Sidebar icons are as dark as Arc's (57% black in light; disabled back / forward 22%).
+- The Today header is Arc's: the Pinned/Today line sits 29.5 pt above "+ New Tab" (60 pt header, was 64) and stops
+  11 pt short of "Clear" while it shows; Clear is plain 10 pt bold text (no arrow), grey, darker under the pointer;
+  "+ New Tab" 14 pt regular from x 45 at 50%; the pointer on the line shows Clear without lighting the New Tab row.
+  New check: TODAYHEADER.
+- Tab rows are Arc's: 14 pt regular titles (were medium), 212 pt pills that follow the sidebar's width (they kept the
+  list's first width and ran under the sidebar's edge after it narrowed), and the cross Arc's 13 pt bold at 57%,
+  18.5 pt from the pill's end, with a 22 pt hover square; light pills as Arc 1.177 draws them (selected white 75%,
+  hovered black 5%, were white 85% and 50%); pinned rows drawn as Today's, the cross at the same spot on every row.
+  New check: TABROW.
+- The Space title row placed as Arc 1.177 draws it: 36 pt tall, 11 pt under the Favorites; the name at 50% from Arc's
+  spots (alone, and beside the chevron); a Space's icon sits in the chevron's place left of the name instead of inside
+  it, and gives way to the chevron under the pointer; the chevron and "..." at Arc's spots in its 57% grey. Tab titles
+  start a point further left, as Arc's do. New check: SPACETITLE.
+- The Library is Arc's: the sidebar widens to 416 pt with a rail of five tiles (Media, Downloads, Easels & Notes,
+  Spaces, Archived Tabs) and the open one's list beside it, searchable ("Search Media..."); no address pill, top
+  buttons or bottom row while it's open, and an Exit Library button at the bottom left. It opens on the last tile
+  (Media the first time); leaving it puts the sidebar back at its width. New check: LIBRARYRAIL.
+- Everything in the sidebar is 8 pt in on both sides, as in Arc (rows, Favorites, cards 212 pt wide at 228): two
+  Favorites side by side now split the row evenly.
+- The sidebar's bottom row sits where Arc's does: 32 pt buttons 9 pt up, the Library at x 8 and "+" 40 pt in from
+  the right, with Arc's icon sizes (Library 15 x 16, "+" 14 pt). New check: BOTTOMBAR.
+- Tests: WINDOWDRAG presses the reload button itself; with the sidebar's new top row it pressed the window's close
+  button and ended the parity run early. Mine is now WINDOWDRAGAREAS (its own name).
+- The address pill matches Arc's: 8 pt in on both sides, the domain in 13 pt medium at Arc's grey, and its hover
+  icons drawn like the text, 28 pt apart, with Arc's site control icon (sliders in a square). New check: PILLLOOK.
+- Tests: the window and sidebar checks run as their own part, beside the parity part, so it stays inside its time.
 - Three more of Arc's menu commands: File > New Profile, Spaces > Change Profile (the Space's profiles, its own
   ticked) and Help > Export Notes (every note, open or archived, as a Markdown file in a new folder). 111 of Arc's
   123 menu commands.

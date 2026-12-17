@@ -317,6 +317,18 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       NSOutlineView* ov = [c valueForKey:@"_outline"];
       NSInteger row = [ov rowForItem:c.currentSpace.unpinned];
       ((void (*)(id, SEL, NSInteger))[c methodForSelector:s])(c, s, row);
+    } else if ([cmd isEqual:@"space-title"]) {  // space-title [0|1]: the pointer on the Space's title row, or off it
+      [c setSpaceHeaderHoveredForTest:arg.length == 0 || arg.boolValue];
+    } else if ([cmd isEqual:@"today-divider"]) {  // today-divider [0|1|clear]: the pointer on the Today line (Clear
+                                                   // shown, the New Tab pill plain), or on Clear itself
+      BOOL on = arg.length == 0 || [arg isEqual:@"clear"] || arg.boolValue;
+      [c todayHeaderStateForTest:on clearHovered:[arg isEqual:@"clear"]];
+      if (on) {
+        NSOutlineView* ov = [c valueForKey:@"_outline"];
+        NSTableRowView* rv = [ov rowViewAtRow:[ov rowForItem:c.currentSpace.unpinned] makeIfNecessary:NO];
+        [rv setValue:@NO forKey:@"hovered"];
+        rv.needsDisplay = YES;
+      }
     } else if ([cmd isEqual:@"peek"]) {
       [c openPeek:arg];
       // macOS moves a window onto a screen when it's first ordered in; put the Peek back where it was asked to be.
@@ -442,9 +454,14 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
     } else if ([cmd isEqual:@"hover"]) {
       ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
       [c hoverSidebarItem:t];
+    } else if ([cmd isEqual:@"close-hover"]) {  // close-hover <tab>: the row hovered with the pointer on its cross
+      ArcItem* t = arg.length ? FindTab(c.currentSpace, arg) : nil;
+      if (t) [c tabRowStateForTest:t hovered:YES closeHovered:YES];
     } else if ([cmd isEqual:@"rename"]) {  // rename <tab>: its name edited in place, as after a double-click on it
       ArcItem* t = FindTab(c.currentSpace, arg);
       if (t) [c clickSidebarItemForTest:t atCellPoint:NSMakePoint(80, 20) clicks:2];
+    } else if ([cmd isEqual:@"nav-hover"]) {  // nav-hover <toggle|back|forward|reload>: its hover square
+      for (NSString* k in @[ @"toggle", @"back", @"forward", @"reload" ]) [c navButtonStateForTest:k hovered:[k isEqual:arg]];
     } else if ([cmd isEqual:@"pill-hover"]) {  // show the address pill's hover row (V69)
       [c setPillHoveredForTest:arg.length == 0 || arg.boolValue];
     } else if ([cmd isEqual:@"fake-extension"] && args.count >= 2) {  // fake-extension <name> <#hex>: a lettered icon
@@ -533,6 +550,24 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
       capture(sub, [arg stringByAppendingString:@"-submenu"]);
     } else if ([cmd isEqual:@"js"]) {  // run a script in the shown tab
       if (c.shownItem) [c runJS:arg inItem:c.shownItem];
+    } else if ([cmd isEqual:@"status"]) {  // status <url>: the status bubble, as pointing at a link to <url> shows it
+      [c browser:c.shownBrowserIdForTest statusText:arg ?: @""];
+    } else if ([cmd isEqual:@"dblclick-space"]) {  // double-click empty sidebar space under the rows (Arc: nothing)
+      NSPoint p = [c emptySidebarSpacePointForTest];
+      NSView* hit = [c.window.contentView.superview hitTest:p];
+      for (NSInteger n = 1; n <= 2 && hit; ++n) {
+        NSEvent* (^ev)(NSEventType) = ^NSEvent*(NSEventType t) {
+          return [NSEvent mouseEventWithType:t location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:c.window.windowNumber context:nil eventNumber:0 clickCount:n
+                                    pressure:t == NSEventTypeLeftMouseDown ? 1 : 0];
+        };
+        [NSApp postEvent:ev(NSEventTypeLeftMouseUp) atStart:NO];
+        [hit mouseDown:ev(NSEventTypeLeftMouseDown)];
+        while ([NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]) {
+        }
+      }
+      SEL relayout = NSSelectorFromString(@"refreshSuggestions");  // as cmdbar: lay the panel out once it's up
+      if ([c respondsToSelector:relayout]) ((void (*)(id, SEL))[c methodForSelector:relayout])(c, relayout);
     } else if ([cmd isEqual:@"poll-media"]) {
       [c pollMediaNow];
     } else if ([cmd isEqual:@"load"]) {

@@ -220,6 +220,43 @@ static BOOL PanelIsDark(NSView* v) {
 - (void)mouseExited:(NSEvent*)e { [self setHover:-1]; }
 @end
 
+// One of the Library rail's tiles: its icon over its name, filled when it's the open one.
+@interface LibraryTileView : NSView
+@property(nonatomic, copy) NSString* sectionID;
+@property(nonatomic, strong) NSImageView* icon;
+@property(nonatomic, strong) NSTextField* label;
+@property(nonatomic) BOOL selected;
+@property(nonatomic, copy) void (^clicked)(void);
+@end
+
+@implementation LibraryTileView
+- (instancetype)initWithFrame:(NSRect)frame {
+  if (!(self = [super initWithFrame:frame])) return nil;
+  self.wantsLayer = YES;
+  self.layer.cornerRadius = 10;
+  _icon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+  _icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:19 weight:NSFontWeightRegular];
+  [self addSubview:_icon];
+  _label = [NSTextField labelWithString:@""];
+  _label.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+  _label.alignment = NSTextAlignmentCenter;
+  [self addSubview:_label];
+  return self;
+}
+- (BOOL)isFlipped { return YES; }
+- (void)layout {
+  [super layout];
+  CGFloat W = NSWidth(self.bounds);
+  // Arc: the icon centred 31 pt down, the name's middle 55 pt down.
+  _icon.frame = NSMakeRect((W - 30) / 2, 31 - 15, 30, 30);
+  _label.frame = NSMakeRect(2, 55 - 8, W - 4, 16);
+}
+- (void)mouseDown:(NSEvent*)e {}
+- (void)mouseUp:(NSEvent*)e {
+  if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds) && self.clicked) self.clicked();
+}
+@end
+
 @interface LibraryPanelView () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
 @end
 
@@ -239,6 +276,26 @@ static BOOL PanelIsDark(NSView* v) {
   NSDateFormatter* _dayFormat;
   NSString* _section;
   BOOL _cameFromHome;
+  NSMutableArray<LibraryTileView*>* _tiles;
+}
+
+// Arc 1.177's rail (shots/arc/3/bottom-library-*): 112 pt wide; 96 x 80 tiles at x 8, 100 pt apart, the five centred
+// between 40 pt from the top and 50 from the bottom; the list beside it, its search field 121 pt in and 11 pt down.
+static const CGFloat kRailW = 112, kTileW = 96, kTileH = 80, kTilePitch = 100, kListX = 121, kListRight = 7;
+
++ (NSArray<NSDictionary*>*)railTiles {
+  return @[
+    @{@"id" : @"media", @"title" : @"Media", @"symbol" : @"photo.on.rectangle.angled"},
+    @{@"id" : @"downloads", @"title" : @"Downloads", @"symbol" : @"arrow.down.circle"},
+    @{@"id" : @"easels", @"title" : @"Easels & Notes", @"symbol" : @"pencil.and.scribble"},
+    @{@"id" : @"spaces", @"title" : @"Spaces", @"symbol" : @"square.on.square"},
+    @{@"id" : @"archive", @"title" : @"Archived Tabs", @"symbol" : @"archivebox"},
+  ];
+}
+static NSString* TileTitleFor(NSString* section) {
+  for (NSDictionary* t in [LibraryPanelView railTiles])
+    if ([t[@"id"] isEqual:section]) return t[@"title"];
+  return nil;
 }
 
 static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
@@ -312,6 +369,27 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
   _timeFormat.dateStyle = NSDateFormatterNoStyle;
   _dayFormat = [NSDateFormatter new];
   [_dayFormat setLocalizedDateFormatFromTemplate:@"MMMd"];
+
+  _tiles = [NSMutableArray array];
+  __weak LibraryPanelView* weakSelf = self;
+  for (NSDictionary* t in [LibraryPanelView railTiles]) {
+    LibraryTileView* tile = [[LibraryTileView alloc] initWithFrame:NSMakeRect(8, 0, kTileW, kTileH)];
+    tile.sectionID = t[@"id"];
+    tile.label.stringValue = t[@"title"];
+    tile.icon.image = [NSImage imageWithSystemSymbolName:t[@"symbol"] accessibilityDescription:t[@"title"]]
+                          ?: [NSImage imageWithSystemSymbolName:@"square" accessibilityDescription:t[@"title"]];
+    tile.toolTip = t[@"title"];
+    NSString* sid = t[@"id"];
+    tile.clicked = ^{
+      LibraryPanelView* me = weakSelf;
+      if (!me) return;
+      [me openSection:sid];
+      [me focusSearch];
+      if (me.tileOpened) me.tileOpened(sid);
+    };
+    [self addSubview:tile];
+    [_tiles addObject:tile];
+  }
   return self;
 }
 
@@ -320,19 +398,26 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
 - (void)layout {
   [super layout];
   CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
-  BOOL home = [_section isEqual:kLibraryHome];
-  _backButton.frame = NSMakeRect(2, H - kHeaderH + 5, 24, 24);
-  _title.frame = home ? NSMakeRect(10, H - kHeaderH + 8, W - 20, 18) : NSMakeRect(28, H - kHeaderH + 8, W - 36, 18);
-  _backButton.hidden = home;
-  _searchBox.hidden = home;
-  _searchBox.frame = NSMakeRect(0, H - kHeaderH - kSearchH - 2, W - 2, kSearchH);
+  // The rail: tiles centred between 40 pt from the top and 50 from the bottom.
+  CGFloat block = kTileH + kTilePitch * (CGFloat)(_tiles.count - 1);
+  CGFloat top = round(40 + ((H - 90) - block) / 2);
+  for (NSUInteger i = 0; i < _tiles.count; ++i)
+    _tiles[i].frame = NSMakeRect(8, H - top - kTilePitch * (CGFloat)i - kTileH, kTileW, kTileH);
+  // The list beside it: no title or back button (the Exit button at the bottom left leaves the Library).
+  CGFloat lw = MAX(40, W - kListX - kListRight);
+  _backButton.hidden = YES;
+  _title.hidden = YES;
+  _title.frame = NSMakeRect(kListX, H, lw, 0);
+  _searchBox.hidden = NO;
+  _searchBox.frame = NSMakeRect(kListX, H - 11 - kSearchH, lw, kSearchH);
   _searchIcon.frame = NSMakeRect(10, (kSearchH - 16) / 2, 16, 16);
-  _search.frame = NSMakeRect(32, (kSearchH - 18) / 2, W - 2 - 40, 18);
-  CGFloat top = home ? H - kHeaderH - 4 : H - kHeaderH - kSearchH - 10;
-  _scroll.frame = NSMakeRect(0, 0, W, MAX(0, top));
-  _table.tableColumns.firstObject.width = W;
-  _emptyTitle.frame = NSMakeRect(12, top - 70, W - 24, 18);
-  _emptyText.frame = NSMakeRect(18, top - 120, W - 36, 44);
+  _search.frame = NSMakeRect(32, (kSearchH - 18) / 2, lw - 40, 18);
+  CGFloat listTop = H - 11 - kSearchH - 8;
+  _scroll.frame = NSMakeRect(kListX - 4, 50, lw + 8, MAX(0, listTop - 50));
+  _table.tableColumns.firstObject.width = lw + 8;
+  _emptyTitle.frame = NSMakeRect(kListX, listTop - 70, lw, 18);
+  _emptyText.frame = NSMakeRect(kListX + 6, listTop - 120, lw - 12, 44);
+  (void)kRailW;
   [self applyColors];
 }
 
@@ -361,10 +446,22 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
   _searchIcon.contentTintColor = [_textColor colorWithAlphaComponent:0.45];
   _search.textColor = _textColor;
   _search.placeholderAttributedString = [[NSAttributedString alloc]
-      initWithString:[@"Search " stringByAppendingString:_title.stringValue]
+      initWithString:[NSString stringWithFormat:@"Search %@...", _title.stringValue]  // Arc: "Search Media..."
           attributes:@{NSForegroundColorAttributeName : [_textColor colorWithAlphaComponent:0.45], NSFontAttributeName : _search.font}];
   _emptyTitle.textColor = [_textColor colorWithAlphaComponent:0.7];
   _emptyText.textColor = [_textColor colorWithAlphaComponent:0.45];
+  // Arc: the open tile filled white 5% (light) / 9% (dark); its icon in the Space's colour, its name in the text
+  // colour; the others' icons and names dimmer.
+  for (LibraryTileView* t in _tiles) {
+    t.selected = [t.sectionID isEqual:_section];
+    t.layer.backgroundColor = t.selected ? [NSColor colorWithWhite:1 alpha:dark ? 0.09 : 0.05].CGColor : NSColor.clearColor.CGColor;
+    t.icon.contentTintColor = t.selected ? (_accentColor ?: _textColor) : [_textColor colorWithAlphaComponent:0.6];
+    t.label.textColor = t.selected ? _textColor : [_textColor colorWithAlphaComponent:0.6];
+  }
+}
+- (void)setAccentColor:(NSColor*)accentColor {
+  _accentColor = accentColor;
+  [self applyColors];
 }
 
 - (NSString*)section { return _section; }
@@ -376,6 +473,7 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
   if ([_section isEqual:@"archive"]) title = @"Archive";
   for (NSDictionary* s in self.sectionsProvider ? self.sectionsProvider() : @[])
     if ([s[@"id"] isEqual:_section]) title = s[@"title"];
+  title = TileTitleFor(_section) ?: title;  // the rail's names: Archived Tabs, Easels & Notes
   _title.stringValue = title;
   _backButton.toolTip = [_section isEqual:kLibraryHome] ? @"Back to Tabs" : @"Back to Library";
   _search.stringValue = @"";
@@ -431,7 +529,9 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
     }
   } else {
     NSString* q = _search.stringValue.lowercaseString ?: @"";
-    for (LibraryEntry* e in self.entriesProvider ? self.entriesProvider(_section) : @[]) {
+    NSMutableArray* entries = [NSMutableArray arrayWithArray:self.entriesProvider ? self.entriesProvider(_section) : @[]];
+    if ([_section isEqual:@"easels"] && self.entriesProvider) [entries addObjectsFromArray:self.entriesProvider(@"notes")];
+    for (LibraryEntry* e in entries) {
       NSString* hay = [NSString stringWithFormat:@"%@ %@", e.title ?: @"", e.searchText ?: e.detail ?: @""].lowercaseString;
       if (q.length && ![hay containsString:q]) continue;
       [rows addObject:e];
@@ -465,6 +565,48 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
       return;
     }
   }
+}
+
+- (void)clickTileForTest:(NSString*)title {
+  for (LibraryTileView* t in _tiles)
+    if ([t.label.stringValue isEqual:title] && t.clicked) t.clicked();
+}
+static NSString* RGBAText(NSColor* c) {
+  c = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  if (!c) return @"";
+  return [NSString stringWithFormat:@"%d,%d,%d,%.2f", (int)lround(c.redComponent * 255), (int)lround(c.greenComponent * 255),
+                                    (int)lround(c.blueComponent * 255), c.alphaComponent];
+}
+- (NSDictionary*)railStateForTest {
+  [self layoutSubtreeIfNeeded];
+  [self layout];
+  NSMutableArray *titles = [NSMutableArray array], *frames = [NSMutableArray array];
+  NSString *selected = @"", *fill = @"", *selTint = @"", *otherTint = @"";
+  for (LibraryTileView* t in _tiles) {
+    [titles addObject:t.label.stringValue];
+    [frames addObject:[NSValue valueWithRect:t.frame]];
+    if (t.selected) {
+      selected = t.label.stringValue;
+      NSColor* f = [NSColor colorWithCGColor:t.layer.backgroundColor];
+      f = [f colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      BOOL white = f.redComponent > 0.99 && f.greenComponent > 0.99 && f.blueComponent > 0.99;
+      fill = [NSString stringWithFormat:@"%@ %.2f r%.0f", white ? @"white" : RGBAText(f), f.alphaComponent, t.layer.cornerRadius];
+      selTint = RGBAText(t.icon.contentTintColor);
+    } else if (!otherTint.length) {
+      otherTint = RGBAText(t.icon.contentTintColor);
+    }
+  }
+  return @{
+    @"titles" : titles,
+    @"frames" : frames,
+    @"selected" : selected,
+    @"fill" : fill,
+    @"selectedIconTint" : selTint,
+    @"otherIconTint" : otherTint,
+    @"accent" : RGBAText(_accentColor),
+    @"search" : [NSValue valueWithRect:_searchBox.frame],
+    @"placeholder" : _search.placeholderAttributedString.string ?: _search.placeholderString ?: @"",
+  };
 }
 
 - (void)focusSearch { [self.window makeFirstResponder:_searchBox.hidden ? _table : _search]; }

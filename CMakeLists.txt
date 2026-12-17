@@ -142,6 +142,10 @@ set(APP_SRCS
   app/floating_video.mm
   app/app_icons.h
   app/app_icons.mm
+  app/status_bubble.h
+  app/status_bubble.mm
+  app/window_sidebar_selftests.h
+  app/window_sidebar_selftests.mm
   app/main_window.h
   app/main_window.mm
   app/arc_max.h

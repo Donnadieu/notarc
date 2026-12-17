@@ -22,6 +22,7 @@ NSString* MediaBarTitle(NSString* pageTitle);  // the mini player's title for a 
 @class EaselObject;
 @class ExtensionPopup;
 @class ChromePageHost;
+@class StatusBubble;
 @class NotArcExtension;
 @class ArcExtensionCopy;
 NSInteger UnreadCountFromTitle(NSString* title);
@@ -43,6 +44,10 @@ extern const CGFloat kSidebarDefaultWidth, kSidebarMinWidth, kSidebarMaxWidth;  
 NSInteger WebAppearanceMode(void);  // View > Appearance: 0 Automatic, 1 Light, 2 Dark
 NSString* QuoteLinkFor(NSString* url, NSString* quote);
 BOOL WindowLooksActive(NSWindow* window, NSWindow* mainWindow, NSWindow* keyWindow, BOOL appActive);
+// macOS's Reduce Motion (Accessibility > Display), which turns every NotArc animation off, as in Arc. Tests force it
+// on (1) or off (0); -1 follows macOS again.
+BOOL NotArcReduceMotion(void);
+void SetReduceMotionForTest(int on);
 
 // Self-tests: the stand-in clipboard, one per process (main_window.mm).
 NSPasteboard* SelfTestPasteboard(void);
@@ -263,6 +268,11 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSPopover*)spaceIconPickerForTest;
 // arc-parity 4: the Space header's look (tint, chevron, name, "…") and its chevron.
 - (NSDictionary*)spaceHeaderStateForTest;
+// Tests (SPACETITLE): the Space title row as drawn, in the sidebar's top-left coordinates: "row" ("x,y,w,h"), "icon"
+// (the Space's icon "x,y" middle and alpha, or "none"), "chevron" / "more" ("x,y alpha ink"), "nameX" (where the text
+// starts), "nameFont", "nameInk", "capTop", "gridBottom", "firstPinnedMid".
+- (NSDictionary*)spaceTitleStateForTest;
+- (BOOL)spaceHeaderShowsIconForTest;  // the Space's icon shows beside its name
 - (void)setSpaceHeaderHoveredForTest:(BOOL)hovered;
 - (void)clickSpaceHeaderChevronForTest;
 - (IBAction)collapsePinnedSection:(id)sender;
@@ -416,6 +426,7 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)showToast:(NSString*)text buttons:(NSArray<NSArray<NSString*>*>*)buttons target:(id)target
          duration:(NSTimeInterval)duration;
 - (void)hideToast;
+- (NSTimeInterval)lastToastFade;  // tests: the last toast's fade-in time (0 with Reduce Motion)
 @property(nonatomic, readonly) NSString* toastText;  // tests: the toast showing, or nil
 // Passwords and autofill (#67, see autofill.h). Edit > AutoFill > Fill Password, NotArc > Passwords...,
 // File > Import Passwords...
@@ -515,6 +526,63 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)selectTabAtIndex:(NSUInteger)index;
 - (BOOL)sidebarHidden;   // tests
 - (NSRect)pageCardFrame;   // tests: the rounded page card, in window content coordinates
+// The status bubble (the hovered link's address at the card's bottom-left): CEF's status text for a browser.
+- (void)browser:(int)browserId statusText:(NSString*)text;
+- (int)shownBrowserIdForTest;
+// Double-clicks in the sidebar, as in Arc: on the empty top strip (Arc's WindowDraggableView) macOS's own setting
+// "Double-click a window's title bar to" (AppleActionOnDoubleClick: Maximize/zoom, Minimize, None); on empty sidebar
+// space below the rows, a new tab (Arc's sidebarDoubleClick). Tests force the setting (nil = macOS's) and read what
+// happened ("zoom", "minimize", "none") without moving the hidden window.
++ (void)setTitleBarDoubleClickActionForTest:(NSString*)action;
+// The frame a saved window comes back at (NSZeroRect: too small to be real, keep the default).
++ (NSRect)restoredFrameForTest:(NSRect)saved;
+- (NSString*)lastTitleBarDoubleClickForTest;
+- (NSPoint)emptySidebarTopPointForTest;        // window coordinates: the top strip between the toggle and back
+- (NSPoint)emptySidebarSpacePointForTest;      // window coordinates: below the last row (NSZeroPoint if none shows)
+- (BOOL)commandBarOpenForNewTabForTest;
+// Tests: named points in window coordinates for the drag map ("topStrip", "sidebarTopGap", "pill", "emptyList",
+// "bottomBarGap", "rightMargin", "bottomMargin", "page"); NSZeroPoint when the part isn't there.
+- (NSPoint)dragProbePointForTest:(NSString*)name;
+// Tests: the loading bar's frame in window coordinates (NSZeroRect when it isn't showing), the reload button's
+// symbol name ("arrow.clockwise" or "xmark") and what it does, and whether the tab row shows a spinner.
+- (NSRect)loadingBarFrameForTest;
+// Tests: drag the sidebar's right edge by dx as a user would (press, move, release).
+- (void)dragSidebarEdgeForTest:(CGFloat)dx;
+// Tests: the sidebar's top-row buttons that show, left to right, as "name@minX-maxX" (toggle, back, forward, reload,
+// more), in sidebar coordinates.
+- (NSString*)navButtonsLayoutForTest;
+// Tests: one top-row button ("toggle", "back", "forward", "reload") as Arc is measured: its frame from the sidebar's
+// top-left ("x,y,w,h"), whether it's enabled, its tooltip, and the hover square shown while hovered (set on / off
+// first): "square=<0|1> radius=<r> alpha=<a>".
+- (NSDictionary*)navButtonStateForTest:(NSString*)name hovered:(BOOL)hovered;
+// Tests: the address pill as Arc is measured (hovered set first): its frame from the sidebar's top-left ("x,y,w,h"),
+// corner radius, fill alpha, text, font size and text colour alpha.
+- (NSDictionary*)addressPillStateForTest:(BOOL)hovered;
+// Tests: the bottom bar as Arc is measured: "lib" / "plus" frames from the sidebar's bottom-left ("x,y,w,h"), their
+// icons' ink sizes ("libInk" / "plusInk", "w,h" in points) and where the tab list ends ("listBottom").
+- (NSDictionary*)bottomBarStateForTest;
+// Tests: Arc's Library (the rail of tiles and the list beside it). Frames are from the window's top-left
+// ("x,y,w,h"; the Exit button's from its bottom-left); "chrome" names the usual sidebar parts still shown.
+- (NSDictionary*)libraryRailStateForTest;
+// Tests: the Today header (Pinned/Today divider, Clear, "+ New Tab") as drawn, in sidebar coordinates: "height",
+// "divider" ("x0,x1"), "dividerToNewTab" (the line to the New Tab text's middle), "clear" (its text "x0,x1"),
+// "clearLook" ("<pt> <weight> image=<0|1>"), "clearInk" / "clearHoverInk" (alpha), "newTabTextX", "newTabIconMid",
+// "newTabInk". With "hovered", the header is hovered (Clear shown); with "clearHovered", Clear itself.
+- (NSDictionary*)todayHeaderStateForTest:(BOOL)hovered clearHovered:(BOOL)clearHovered;
+// Tests: the pointer moved over the Today line (above "+ New Tab") or over the New Tab row itself: "clear" and
+// "pill" (shown / hovered).
+- (NSDictionary*)todayHoverAtLine:(BOOL)atLine;
+// Tests: a tab row as drawn, in the sidebar's top-left coordinates ("x,y,w,h"): "pill", "favicon" (the icon's drawn
+// box), "titleX" (where the title's text starts), "titleFont", "close" (the cross's hover square), "cross" (the glyph's
+// point size), "pitch" (to the next row), "radius". "hovered" shows the cross; "closeHovered" its square.
+- (NSDictionary*)tabRowStateForTest:(ArcItem*)item hovered:(BOOL)hovered closeHovered:(BOOL)closeHovered;
+- (void)libraryClickTileForTest:(NSString*)title;
+- (void)libraryExitForTest;
+- (void)resetLibraryTileForTest;  // the next Library opens on Media, as the first time
+- (NSString*)reloadButtonStateForTest;
+- (BOOL)rowSpinnerShownForItem:(ArcItem*)item;
+- (NSRect)sidebarRowFrameForTest:(ArcItem*)item;  // window coordinates (NSZeroRect when it has no row)
+- (StatusBubble*)statusBubbleForTest;
 - (CGFloat)pageCardRadius;
 - (NSString*)pageCardEdgeStyle;  // tests: border alpha and shadow opacity of the page card (#122)
 - (NSString*)pageFitState;       // tests: "edge=1 page=1 window=1 glow=1 card=WxH chrome=0|1 | debug"

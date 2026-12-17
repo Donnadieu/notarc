@@ -2267,7 +2267,7 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
   CGFloat start = w.sidebarWidth;
   NSMutableArray<NSDictionary*>* L = [NSMutableArray array];
   NSMutableArray<NSNumber*>* widths = [NSMutableArray array];
-  for (NSNumber* x in @[ @220, @(kSidebarDefaultWidth), @340 ]) {
+  for (NSNumber* x in @[ @220, @273, @340 ]) {  // 273: the width Arc's dots were measured at (34 pt apart)
     [w setSidebarWidth:x.doubleValue];
     [widths addObject:@(w.sidebarWidth)];
     [L addObject:[w spaceBarLayoutForTest]];
@@ -2404,7 +2404,8 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
   CGFloat wmax = w.sidebarWidth;
   NSString* maxState = w.sidebarLayoutState;
   a = edgeOf(w);
-  [w dragInWindowForTest:w.window fromScreen:a toScreen:NSMakePoint(a.x - 1000, a.y)];
+  // To just past the minimum (well past it collapses the sidebar, as in Arc: SELFTEST-SIDEBARWIDTH).
+  [w dragInWindowForTest:w.window fromScreen:a toScreen:NSMakePoint(a.x - (wmax - kSidebarMinWidth) - 30, a.y)];
   CGFloat wmin = w.sidebarWidth;
   NSString* minState = w.sidebarLayoutState;
   BOOL limits = fabs(wmax - kSidebarMaxWidth) < 0.5 && fabs(wmin - kSidebarMinWidth) < 0.5;
@@ -3754,7 +3755,7 @@ static int StartLoopbackPongServer(void) {
   NSRect firstTo = [w favoriteTargetRectForTest:first];
   BOOL slides = first && NSMinX(firstTo) > NSMinX(firstFrom) + 10;
   // With Reduce Motion on (CI's Macs have it on) the tiles jump to their places, so nothing may animate.
-  BOOL animating = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+  BOOL animating = NotArcReduceMotion()
                        ? [mid containsString:@"animating=0"] && NSEqualRects([w favoriteShownRectForTest:first], firstTo)
                        : [mid containsString:@"animating=1"] && !NSEqualRects([w favoriteShownRectForTest:first], firstTo);
   WaitUntil(^{ return NSEqualRects([w favoriteShownRectForTest:first], [w favoriteTargetRectForTest:first]); }, 2, ^{
@@ -3943,7 +3944,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
   ArcItem *Y = made[0], *B = made[1], *G = made[2];
   [w showItem:Y];
   [w favoritesGridDisplayForTest];
-  BOOL fades = w.favoritesGlowAnimatingForTest || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  BOOL fades = w.favoritesGlowAnimatingForTest || NotArcReduceMotion();
   BOOL pending = [w faviconColorsForItem:Y] == nil;  // worked out in the background the first time
   WaitUntil(^{ return (BOOL)([w faviconColorsForItem:Y] && [w faviconColorsForItem:B] && [w faviconColorsForItem:G] && !w.favoritesGlowAnimatingForTest); }, 3, ^{
     NSUInteger computed1 = store.computeCount;
@@ -4002,7 +4003,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     [w favoritesGridHoverForTest:nil];
     [w showItem:B];
     [w favoritesGridDisplayForTest];
-    BOOL fadesAgain = w.favoritesGlowAnimatingForTest || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    BOOL fadesAgain = w.favoritesGlowAnimatingForTest || NotArcReduceMotion();
     WaitUntil(^{ return (BOOL)!w.favoritesGlowAnimatingForTest; }, 2, ^{
       CGFloat e2[3], i2[3];
       NSBitmapImageRep* srep = [w favoritesGridSnapshotForTest:YES];
@@ -5102,7 +5103,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       std::printf("SELFTEST-SPACEBAR icons=%d current=%d click=%d header=%d menu=%d\n", barCount, barMarked, barClick, header,
                   menuOK);
       // Arc motion: switching to a later Space slides in from the right, an earlier one from the left; the page pops.
-      BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+      BOOL reduce = NotArcReduceMotion();
       NSUInteger madeIdx = [w.spaces indexOfObject:made];
       NSUInteger popsBefore = w.cardPopCount;
       [w selectSpaceAtIndex:0];
@@ -5123,7 +5124,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         ArcItem* sel = w.shownItem;
         [w setColorScheme:@"light" forSpace:sp];
         [w.window displayIfNeeded];
-        BOOL light = !w.sidebarIsDark && [[w sidebarRowStyleForItem:sel] containsString:@"alpha=0.85"];
+        BOOL light = !w.sidebarIsDark && [[w sidebarRowStyleForItem:sel] containsString:@"alpha=0.75"];  // Arc 1.177 measured (TABROW)
         // Arc's card edge (#122): hairline border in both modes, a soft shadow only in light mode.
         NSString* edgeLight = w.pageCardEdgeStyle;
         if (![edgeLight hasSuffix:@"0.10"]) std::printf("SELFTEST-FRAME-DEBUG %s\n", [w performSelector:@selector(pageCardEdgeDebug)] ? [(NSString*)[w performSelector:@selector(pageCardEdgeDebug)] UTF8String] : "");
@@ -5162,7 +5163,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w toggleSidebar:nil];
       BOOL shownAgain = ![w sidebarHidden];
       {  // Visual parity V66: the sidebar slides out / in and the page card follows, on a spring; none with Reduce Motion.
-        BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        BOOL reduce = NotArcReduceMotion();
         NSString* showMotion = w.lastSidebarMotion;
         BOOL ok = reduce ? [hideMotion isEqual:@"none"] && [showMotion isEqual:@"none"]
                          : [hideMotion isEqual:@"slide=1 card=1"] && [showMotion isEqual:@"slide=1 card=1"];
@@ -5182,7 +5183,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w clearToday:nil];
       {  // V65: Clear sends the rows flying to the Library button
         NSString* cm = w.sidebarRowMotion;
-        BOOL flew = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || [cm hasSuffix:@"library=1"];
+        BOOL flew = NotArcReduceMotion() || [cm hasSuffix:@"library=1"];
         std::printf("SELFTEST-CLEARMOTION toLibrary=%d\n", flew);
         if (!flew) std::printf("SELFTEST-CLEARMOTION-DEBUG %s\n", cm.UTF8String);
       }
@@ -5234,9 +5235,9 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     SelfTestSlot(44, dispatch_get_main_queue(), ^{
       MainWindowController* w = self.window;
       BOOL before = w.sidebarHidden;
-      // Arc layout: 273 pt sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
+      // Arc layout: the default sidebar, page card inset 10 top / 9 right / 9 bottom, radius 8; full window in focus mode.
       NSRect wb = w.window.contentView.bounds, cf = w.pageCardFrame;
-      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == 273 && cf.origin.y == 9 &&
+      BOOL cardOK = !before && !w.toolbarShown && cf.origin.x == w.sidebarWidth && cf.origin.y == 9 &&
                     NSMaxX(wb) - NSMaxX(cf) == 9 && NSMaxY(wb) - NSMaxY(cf) == 10 && w.pageCardRadius == 8;
       // Arc sidebar top: 36 pt address pill, 8 pt from the left, 46 pt below the window top, showing the site.
       NSRect pf = w.sidebarAddressFrame;
@@ -5587,7 +5588,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         NSString* loadOn = [w loadingIndicatorStateForItem:shownTab];
         [w setItem:shownTab loadingForTest:NO];
         NSString* loadOff = [w loadingIndicatorStateForItem:shownTab];
-        BOOL spinner = [loadOn isEqual:@"spinner=1 icon=0 glow=1"] && [loadOff isEqual:@"spinner=0 icon=1 glow=0"];
+        BOOL spinner = [loadOn isEqual:@"spinner=0 icon=1 glow=1"] && [loadOff isEqual:@"spinner=0 icon=1 glow=0"];
         NSString* clear = w.todayClearState;
         BOOL clearOK = w.currentSpace.unpinned.children.count == 0 || [clear isEqual:@"before=0 during=1 after=0"];
         BOOL wasHidden = w.sidebarHidden;
@@ -5699,14 +5700,14 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
       [w showItem:a];
       [w closeCurrentTab];
       {  // Visual parity V65: the new row grew in; the closed row squashed away and the row under it slid up.
-        BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        BOOL reduce = NotArcReduceMotion();
         NSString* closeMotion = w.sidebarRowMotion;
         BOOL grew = reduce || [openMotion hasPrefix:@"grow=1 "];
         BOOL shrank = reduce || ([closeMotion containsString:@"ghosts=1"] && ![closeMotion hasPrefix:@"grow=1"]);
         std::printf("SELFTEST-ROWMOTION grow=%d closeShrinks=%d\n", grew, shrank);
         NSString* metrics = w.layoutMetricsForTest;  // V63/V64: Arc's type and measurements, read from the live layout
-        NSString* want = @"sidebar=273 inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
-                         @"tab=14-medium space=13-semibold address=13-regular command=18";
+        NSString* want = [NSString stringWithFormat:@"sidebar=%.0f inset=8 pill=36 pillRadius=10 row=36 pitch=41 rowRadius=8 card=8 favRadius=10 "
+                         @"tab=14-regular space=13-semibold address=13-medium command=18", kSidebarDefaultWidth];  // tab: Arc 1.177 diffed (TABROW)
         std::printf("SELFTEST-METRICS arcSizes=%d\n", [metrics isEqual:want]);
         if (![metrics isEqual:want]) std::printf("SELFTEST-METRICS-DEBUG %s\n", metrics.UTF8String);
         NSString* drag = w.dragLookForTest;  // V21: Arc's drop line, lifted pill, folder lights up, page drop splits
@@ -8220,7 +8221,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w showArchive:nil];
         BOOL inSidebar = w.libraryInSidebar;
         NSString* style = w.libraryStyle;
-        BOOL look = [style containsString:@"search=32 radius=8 row=41"] && [style hasSuffix:@"placeholder=Search Archive"];
+        BOOL look = [style containsString:@"search=32 radius=8 row=41"] && [style hasSuffix:@"placeholder=Search Archived Tabs..."];
         NSArray* groups = w.libraryGroupTitles;
         NSCalendar* cal = NSCalendar.currentCalendar;
         NSDate* now = [NSDate date];
@@ -8238,19 +8239,22 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
         [w switchToSpace:home];
         std::printf("SELFTEST-ARCHIVEPANEL inSidebar=%d look=%d grouping=%d closed=%d closedBySpace=%d\n", inSidebar, look, grouping,
                     closed, closedBySpace);
-        {  // Visual parity V41: the Library button opens Arc's Library list; a section opens in place; Back returns
-          NSString* homeList = w.libraryHomeForTest;
-          BOOL list = [homeList hasPrefix:@"#Spaces,space"] &&
-                      [homeList hasSuffix:@"#Library,Archive,Downloads,Media,Easels,Notes,Boosts"];
-          NSUInteger spaces = w.spaces.count;
-          [w openLibraryRowForTest:spaces + 1];  // Downloads
+        {  // Visual parity V41, as Arc 1.177: the Library button opens the rail on a section (no home list); a tile opens
+           // its section in place; Exit Library goes back to the tabs; the button again closes it. (LIBRARYRAIL checks
+           // the rail's look.)
+          [w resetLibraryTileForTest];
+          [w showLibrary:nil];
+          NSString* first = w.librarySectionForTest;
+          BOOL list = [first isEqual:@"media"] && w.libraryInSidebar;
+          [w libraryClickTileForTest:@"Downloads"];
           BOOL opened = [w.librarySectionForTest isEqual:@"downloads"] && w.libraryInSidebar;
-          [w.libraryPanelForTest performSelector:@selector(backClicked:) withObject:nil];
-          BOOL back = [w.librarySectionForTest isEqual:@"home"] && w.libraryShown;
+          [w libraryExitForTest];
+          BOOL back = !w.libraryShown;
+          [w showLibrary:nil];
           [w showLibrary:nil];  // the button again closes it
           BOOL toggled = !w.libraryShown;
           std::printf("SELFTEST-LIBRARYHOME list=%d section=%d back=%d toggles=%d\n", list, opened, back, toggled);
-          if (!list) std::printf("SELFTEST-LIBRARYHOME-DEBUG %s\n", homeList.UTF8String);
+          if (!list) std::printf("SELFTEST-LIBRARYHOME-DEBUG first=%s\n", first.UTF8String);
         }
         if (!look) std::printf("SELFTEST-ARCHIVEPANEL-DEBUG %s\n", style.UTF8String);
       }

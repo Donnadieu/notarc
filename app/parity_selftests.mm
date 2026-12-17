@@ -17,6 +17,7 @@
 #import "app/note_editor.h"
 #import "app/parity_menus_selftests.h"
 #import "app/tabs_parity_selftests.h"
+#import "app/window_sidebar_selftests.h"
 
 // SELFTEST-HISTORYPAGE: History (Cmd+Y, File > Show History) is a page in a new Today tab, as in Arc ("Opens your
 // History in a new Today tab."; Arc's arc://history is Chromium's own history page). Arc turns Chromium's history
@@ -1026,6 +1027,7 @@ static void RunAppearanceCheck(MainWindowController* w, void (^done)(void)) {
 
 BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
   if (RunMenusParitySelfTest(window, only, done)) return YES;  // sections 14-19 (app/parity_menus_selftests.mm)
+  if (RunWindowSidebarSelfTest(window, only, done)) return YES;  // sections 2, 3, 20, 21 (window_sidebar_selftests.mm)
   if (RunHistoryParitySelfTest(window, only, done)) return YES;  // History (section 8): app/history_parity_selftests.mm
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
