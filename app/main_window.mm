@@ -1896,7 +1896,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
     squash.fromValue = @1;
     squash.toValue = @0.01;
     g.animations = @[ squash, fade ];
-    g.duration = 0.2;
+    g.duration = kRowGhostSecs;
     g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   }
   g.removedOnCompletion = NO;
@@ -1911,6 +1911,9 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   return self.window && !self.isHiddenOrHasHiddenAncestor && self.animationsAllowed && self.animationsAllowed() &&
          !NotArcReduceMotion() && self.numberOfRows > 0;
 }
+// Arc 1.177 (shots/arc/20/tab-insert-*, tab-close-*, frames 0.1 s apart): a new row is in place by the first frame;
+// a closed row goes and the rows below slide up over about 0.2 s.
+static const double kRowGrowSecs = 0.1, kRowSlideSecs = 0.2, kRowGhostSecs = 0.2;
 // Clear and auto-archive: the rows fly to the Library button before they go (call before changing the model).
 - (NSUInteger)flyItemsToLibrary:(NSArray*)items {
   if (![self rowAnimationsOn]) return 0;
@@ -1974,7 +1977,7 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
       CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
       a.fromValue = @(d);
       a.toValue = @0;
-      a.duration = 0.2;
+      a.duration = kRowSlideSecs;
       a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
       [rv.layer addAnimation:a forKey:@"rowSlide"];
       slid++;
@@ -1986,13 +1989,16 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
     [self noteHeightOfRowsWithIndexesChanged:added];
     [_growing removeAllObjects];
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
-      ctx.duration = 0.22;
+      ctx.duration = kRowGrowSecs;
       ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
       [self noteHeightOfRowsWithIndexesChanged:added];
     }];
   }
-  _lastRowMotion = [NSString stringWithFormat:@"grow=%lu slideUp=%lu ghosts=%lu library=%d", (unsigned long)added.count,
-                                              (unsigned long)slid, (unsigned long)ghosts, toLibrary && ghosts > 0];
+  _lastRowMotion = [NSString stringWithFormat:@"grow=%lu slideUp=%lu ghosts=%lu library=%d growSecs=%.2f slideSecs=%.2f "
+                                              @"ghostSecs=%.2f",
+                                              (unsigned long)added.count, (unsigned long)slid, (unsigned long)ghosts,
+                                              toLibrary && ghosts > 0, added.count ? kRowGrowSecs : 0,
+                                              slid ? kRowSlideSecs : 0, ghosts && !toLibrary ? kRowGhostSecs : 0];
 }
 // Rows are exactly as wide as the visible sidebar (no hidden scroller gutter), so the pill's right corners show.
 - (void)setFrameSize:(NSSize)size {
@@ -3543,6 +3549,7 @@ static char kSpaceIconFillerKey;
   NSPopover* _spaceIconPopover;         // Arc's Emoji / Icon picker
   NSString* _lastSpaceSlide;   // tests: "left" / "right" / "none"
   NSString* _lastSidebarMotion;  // tests (V66)
+  double _lastSidebarMotionSecs;  // tests (section 20)
   NSUInteger _liftedDrags;
   __weak ArcSpace* _rowAnimationSpace;  // V65: the Space the sidebar rows were last drawn for
   NSMutableArray<Boost*>* _boosts;
@@ -3551,7 +3558,6 @@ static char kSpaceIconFillerKey;
   NSMutableDictionary<NSString*, NSView*>* _boostControls;
   BoostColorWheel* _boostWheel;
   int _zapBrowser;
-  NSUInteger _cardPops;        // tests
   NSHashTable* _sidebarDirtyFrom;  // windows whose sidebar change other windows haven't picked up yet
   BOOL _sidebarRefreshScheduled;
   BOOL _syncingSidebar;
@@ -5204,7 +5210,6 @@ static NSString* const kPiPExitJS =
     [self pictureInPicture:NO item:item done:nil];
     if (_floatItem == item) [self endFloatControls];
   }
-  if (item != _shown && _shown) [self popPageCard];
   _shown.lastActiveAt = [NSDate date];  // the tab we leave was active until now
   BOOL switched = item != _shown;
   _shown = item;
@@ -12679,24 +12684,9 @@ static CAMediaTimingFunction* SpringTiming() {  // overshoots a touch past the e
   return [NSString stringWithFormat:@"push=%d spring=%d crossfade=%d", [t.type isEqual:kCATransitionPush], p[1] > 1.0f,
                                     [_themeGradient animationForKey:@"themeFade"] != nil];
 }
-- (void)popPageCard {
-  if (ReduceMotion() || _sidebar.hidden) return;
-  ++_cardPops;
-  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  a.fromValue = @0.85;
-  a.toValue = @1.0;
-  a.duration = 0.18;
-  [_content.layer addAnimation:a forKey:@"pop"];
-  CASpringAnimation* sc = [CASpringAnimation animationWithKeyPath:@"transform.scale"];
-  sc.fromValue = @0.985;
-  sc.toValue = @1.0;
-  sc.damping = 18;
-  sc.stiffness = 300;
-  sc.duration = sc.settlingDuration;
-  [_content.layer addAnimation:sc forKey:@"popScale"];
-}
 - (NSString*)lastSpaceSlide { return _lastSpaceSlide ?: @""; }
-- (NSUInteger)cardPopCount { return _cardPops; }
+- (NSArray<NSString*>*)cardAnimationKeysForTest { return _content.layer.animationKeys ?: @[]; }
+- (double)lastSidebarMotionSecsForTest { return _lastSidebarMotionSecs; }
 
 - (void)switchToSpace:(ArcSpace*)space {
   [self hideLibrary];
@@ -13222,15 +13212,19 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
   [self updateEdgeStrip];
   [self saveSidebarHidden];
   _lastSidebarMotion = @"none";
+  _lastSidebarMotionSecs = 0;
   if (ReduceMotion()) return;
+  // Arc 1.177 (shots/arc/20/sidebar-hide-*, sidebar-show-*): done by its first frame, about 0.3 s, either way. A
+  // critically damped spring (no bounce) that settles in that time.
   CASpringAnimation* (^spring)(NSString*, id, id) = ^CASpringAnimation*(NSString* key, id from, id to) {
     CASpringAnimation* a = [CASpringAnimation animationWithKeyPath:key];
     a.fromValue = from;
     a.toValue = to;
-    a.damping = 26;
-    a.stiffness = 260;
     a.mass = 1;
-    a.duration = a.settlingDuration;
+    a.stiffness = 900;
+    a.damping = 60;  // 2 * sqrt(stiffness): no overshoot
+    a.duration = MIN(0.3, a.settlingDuration);
+    self->_lastSidebarMotionSecs = MAX(self->_lastSidebarMotionSecs, a.duration);
     return a;
   };
   CGFloat w = NSWidth(_sidebar.frame) ?: _sidebarWidth;

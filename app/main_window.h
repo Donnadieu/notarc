@@ -812,7 +812,8 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSImage*)favoriteLiftedImageForTest:(NSUInteger)tile;
 - (NSRect)spaceHeaderFrame;                  // tests
 - (NSString*)lastSpaceSlide;   // tests
-- (NSUInteger)cardPopCount;    // tests
+- (NSArray<NSString*>*)cardAnimationKeysForTest;  // the page card's running animations (Arc: none on tab change)
+- (double)lastSidebarMotionSecsForTest;            // how long the last sidebar hide/show takes to settle
 - (void)showCommandBarForNewTab:(BOOL)newTab;
 - (void)hideCommandBar;               // tests
 - (NSString*)spaceHeaderText;               // tests: Space title row text
