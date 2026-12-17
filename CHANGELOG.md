@@ -4,6 +4,8 @@ All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc
 or later. From 0.5.0 on, NotArc updates itself.
 
 ## Unreleased
+
+## 0.30.18
 - The Space menu (right-click the Space's name or its icon in the switcher) is Arc's: Change Space Icon…, Rename Space…,
   Edit Theme Color…, Set Profile | New Folder, Live Folders | Share Space…, Export "<Space>" into Folder | Manage Spaces… |
   Delete Space. Export turns the Space into a folder in another Space. Appearance shows while Option is held.
@@ -51,6 +53,44 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Arc's last drags: a sidebar tab dropped outside every window opens it in a new window (same size, cascaded), as
   Move to New Window does; split panes sit 10 pt apart (was 6), the gap being the divider, as in Arc. Checks: TABOUT,
   SPLITGAP, and FILEONPAGE (a Finder file over the page goes to the page itself, which opens it in the tab).
+- Arc's Favorites and split drags: a tab held over Favorites turns into a lifted tile the size of its spot (and a
+  Favorite held over the list turns back into a row); two Favorites are 102 x 47 with Arc's 8 pt gap (was 9). A tab
+  held over the page now shrinks the page to its half and shows Arc's drop pane with a black card holding the tab's
+  icon and title, instead of a tinted overlay. New checks: FAVINTO, SPLITPREVIEW.
+- More of Arc's dragging: a link dragged from a page onto the sidebar opens as a tab at the drop line, named from the
+  link (a Finder file adds nothing there); several selected rows lift as a stack with a red count badge and land
+  together, in order; a tab held over another Space's icon shows "Name ⌃N", springs the sidebar to that Space after
+  half a second and drops at the line there (dropped on the icon, it goes to the top of that Space's Today). Space icon
+  tips now read "Name ⌃N". New checks: DRAGLINK, MULTIDRAG, SPACEDROP, SPACEKEYS (Ctrl+1-9, Cmd+Opt+arrows).
+- New Space works as in Arc: the sidebar itself becomes "Create a Space" (name with an icon well, Profile, Choose a
+  Theme, then Create Space, dimmed until there's a name, and Cancel); it was a sheet over the window. Return creates,
+  Esc cancels. New check: NEWSPACEFLOW.
+- Auto-archive reads as Arc's: Settings > General "Archive tabs after" with 12 hours (default), 24 hours, 7 days or 30
+  days. A 6-hour or Never setting saved before stays as it was. New check: AUTOARCHIVE.
+- Dragging tabs in the sidebar matches Arc: a folder row never lights up; on its upper half the tab lands before the
+  folder, on its lower half it goes in as the first child, with the drop line at that spot. A tab dragged from Today
+  into Pinned is pinned as with Cmd+D (its address becomes the pinned one). New checks: DRAGPIN, DRAGFOLDER.
+- Command bar card as in Arc 1.177: 764 pt wide in a 1280 pt window (in proportion when narrower), its top 31% of the
+  way down, 12 pt corners, Arc's card colours and dark hairline (with a faint light one inside in dark mode), and the
+  window behind is no longer dimmed (Arc doesn't); a click outside still closes it (SELFTEST-CMDLOOK).
+- Command bar results as in Arc 1.177: a strong match (an open tab whose address starts with what you typed, or an
+  action like Add Split View) comes first and selected, then what you typed, then tabs, Spaces and actions, then
+  history, with the engine's suggestions last; five rows at most; actions that can't run right now are left out.
+  Rows are 13 pt semibold titles on their own (only history adds "— address"), "Switch to Tab" (or the other Space's
+  name) on every tab, a shortcut chip on actions, a globe or split picture as the icon, Arc's lighter selected pill
+  (#8f94ff / #4148d7) with a white arrow square, 9 pt in from the card's sides (SELFTEST-CMDORDER, CMDROWS, CMDSEARCH).
+- Command bar field as in Arc 1.177: 18 pt medium text, a black magnifier (a globe once it holds an address) where
+  Arc puts it, Arc's darker placeholder grey, inline completion of an open tab's or visited site's address ("exam" fills
+  in "ple.org", selected; Backspace takes it away), and Arc's (i) button, whose footer says "We talk to your search
+  engine to help us suggest results." with Search Settings… and Dismiss (SELFTEST-CMDFIELD).
+
+## 0.30.17
+- The window drags as Arc's does (recorded in Arc 1.177): from the sidebar's top, the empty sidebar below the last
+  tab and the strip above the page; never from inside the page, the margin beside or below it, or a button. New check:
+  WINDOWDRAG.
+- Tests: the checks that failed only on GitHub's small Macs are stable (UNDO, DOWNLOADS, DOWNLOADLOOK, PINNED,
+  PASSWORDS, AUTOFILL, MEDIAREPEAT, EXTPOPUP, OPEN, EMOJI): each was a race with other checks showing their own tabs
+  or sharing one undo group, not a NotArc bug.
 - Tests: the Arc parity part runs as two runs side by side (parity1, parity2; about 45 s each here, was 85 s as one), in
   its own CI job (Arc parity), so it stays under its 120 s stop and parts 1-4 keep their 3-core CI Macs to themselves; SITESETTINGS and HISTORYLOGO no longer flake on a slow Mac.
 - New check: NEWTABKEYS (Cmd+T brings up the big command bar over the page and makes no tab until an address is
@@ -72,23 +112,6 @@ or later. From 0.5.0 on, NotArc updates itself.
 - View > Exit (Esc), as in Arc: Esc closes a Peek, takes a page out of its own full screen, or leaves focus mode.
   With none of them, or while typing in a field, Esc goes to the page as before. The Services menu is back in the
   NotArc menu (it was dropped while empty at launch). 121 of Arc's 123 menu commands. New check: EXITCMD.
-- Arc's Favorites and split drags: a tab held over Favorites turns into a lifted tile the size of its spot (and a
-  Favorite held over the list turns back into a row); two Favorites are 102 x 47 with Arc's 8 pt gap (was 9). A tab
-  held over the page now shrinks the page to its half and shows Arc's drop pane with a black card holding the tab's
-  icon and title, instead of a tinted overlay. New checks: FAVINTO, SPLITPREVIEW.
-- More of Arc's dragging: a link dragged from a page onto the sidebar opens as a tab at the drop line, named from the
-  link (a Finder file adds nothing there); several selected rows lift as a stack with a red count badge and land
-  together, in order; a tab held over another Space's icon shows "Name ⌃N", springs the sidebar to that Space after
-  half a second and drops at the line there (dropped on the icon, it goes to the top of that Space's Today). Space icon
-  tips now read "Name ⌃N". New checks: DRAGLINK, MULTIDRAG, SPACEDROP, SPACEKEYS (Ctrl+1-9, Cmd+Opt+arrows).
-- New Space works as in Arc: the sidebar itself becomes "Create a Space" (name with an icon well, Profile, Choose a
-  Theme, then Create Space, dimmed until there's a name, and Cancel); it was a sheet over the window. Return creates,
-  Esc cancels. New check: NEWSPACEFLOW.
-- Auto-archive reads as Arc's: Settings > General "Archive tabs after" with 12 hours (default), 24 hours, 7 days or 30
-  days. A 6-hour or Never setting saved before stays as it was. New check: AUTOARCHIVE.
-- Dragging tabs in the sidebar matches Arc: a folder row never lights up; on its upper half the tab lands before the
-  folder, on its lower half it goes in as the first child, with the drop line at that spot. A tab dragged from Today
-  into Pinned is pinned as with Cmd+D (its address becomes the pinned one). New checks: DRAGPIN, DRAGFOLDER.
 - History reads as Arc's: its menu says "NotArc history" (Arc's says "Arc history", stock Chromium "Chromium
   history") beside NotArc's mark instead of Chromium's logo, and Arc's own addresses work: arc://history (and any
   arc:// page) opens Chromium's page underneath. Delete browsing data opens in a NotArc tab; it opened a bare Chromium
@@ -106,19 +129,6 @@ or later. From 0.5.0 on, NotArc updates itself.
 - Close this Split Pane (^Shift-) closes the focused page, as in Arc ("Closes the Split View page that's currently in
   focus"): a Today page goes to the Archive, a pinned one unloads. It used to keep the page as its own tab, which is
   what Separate Page from Split View does. New check: SPLITCLOSE.
-- Command bar card as in Arc 1.177: 764 pt wide in a 1280 pt window (in proportion when narrower), its top 31% of the
-  way down, 12 pt corners, Arc's card colours and dark hairline (with a faint light one inside in dark mode), and the
-  window behind is no longer dimmed (Arc doesn't); a click outside still closes it (SELFTEST-CMDLOOK).
-- Command bar results as in Arc 1.177: a strong match (an open tab whose address starts with what you typed, or an
-  action like Add Split View) comes first and selected, then what you typed, then tabs, Spaces and actions, then
-  history, with the engine's suggestions last; five rows at most; actions that can't run right now are left out.
-  Rows are 13 pt semibold titles on their own (only history adds "— address"), "Switch to Tab" (or the other Space's
-  name) on every tab, a shortcut chip on actions, a globe or split picture as the icon, Arc's lighter selected pill
-  (#8f94ff / #4148d7) with a white arrow square, 9 pt in from the card's sides (SELFTEST-CMDORDER, CMDROWS, CMDSEARCH).
-- Command bar field as in Arc 1.177: 18 pt medium text, a black magnifier (a globe once it holds an address) where
-  Arc puts it, Arc's darker placeholder grey, inline completion of an open tab's or visited site's address ("exam" fills
-  in "ple.org", selected; Backspace takes it away), and Arc's (i) button, whose footer says "We talk to your search
-  engine to help us suggest results." with Search Settings… and Dismiss (SELFTEST-CMDFIELD).
 - Command bar parity: CMDBARURL also checks that the bar has no copy button, as in Arc, and that Cmd+C there copies the
   selected URL.
 - Split view parity check: SPLITDIVIDER (the gap between panes is the divider, with Arc's left-right or up-down
@@ -127,6 +137,7 @@ or later. From 0.5.0 on, NotArc updates itself.
   the right, or below for the horizontal command, and is shown; four panes at most, as in Arc).
 - Split view parity check: SPLITFOCUS (Focus Split View Pane 1-4 count panes left to right on screen, pane 4 with
   three panes does nothing, next and previous follow the same order).
+
 
 ## 0.30.16
 - The floating video (the one over the sidebar's bottom-left when you leave a tab that plays a video) stays in front
