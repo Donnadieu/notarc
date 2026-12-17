@@ -13,6 +13,15 @@ static void After(double secs, dispatch_block_t b) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
 }
 
+// Calls then once cond holds (checked every 0.1 s), or after timeout seconds either way.
+static void CmdWaitUntil(BOOL (^cond)(void), double timeout, dispatch_block_t then) {
+  if (cond() || timeout <= 0) {
+    then();
+    return;
+  }
+  After(0.1, ^{ CmdWaitUntil(cond, timeout - 0.1, then); });
+}
+
 // Every leaf command of the menu bar: title and action, the way a person sees them.
 static void LeafCommands(NSMenu* menu, NSMutableArray<NSMenuItem*>* out) {
   for (NSMenuItem* mi in menu.itemArray) {
@@ -348,7 +357,13 @@ static BOOL IsDarkBar(MainWindowController* w) {
 static void RunCommandRowsCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://rows-tab.example/", "<html><head><title>Rows Tab</title></head><body>r</body></html>");
   [w openInNewTab:@"https://rows-tab.example/"];
-  After(1, ^{
+  // The tab row is built once the page's title is in (after a fixed 1 s, a loaded CI runner built it from the URL and
+  // compared it with the title that came in later: PR #289's run 50042954019, tab=0).
+  CmdWaitUntil(^BOOL {
+    for (ArcItem* t in w.currentSpace.allTabs)
+      if ([t.url hasPrefix:@"https://rows-tab.example"] && [t.displayTitle isEqualToString:@"Rows Tab"]) return YES;
+    return NO;
+  }, 10, ^{
     [w openInNewTab:@"about:blank"];
     After(0.6, ^{
       ArcItem* tab = nil;
