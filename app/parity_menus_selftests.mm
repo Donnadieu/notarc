@@ -954,6 +954,78 @@ static void RunSidebarMenusCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
+// SELFTEST-CTXFAVSPLIT: the Favorite tile's and the split row's right-click menus, as Arc 1.177 has them
+// (shots/arc/16/ctx-favorite-*, ctx-split-row-*): their rows, groups, words and keys, no icons, and what they do.
+//   fav: the open Favorite's rows; favMove: its Move to ▸ offers Pinned; favClose: Close Tab closes the page and keeps
+//   the Favorite; favRemove: Remove Favorite puts it back in Today; split: a Today split's rows, a grey "Tab Options"
+//   then one row per pane, each with its own menu; pane: a pane's menu (Copy Link, Separate Page from Split View, Close
+//   this Split Pane); noIcons: no row carries an icon; convert: Convert to Vertical Split View stacks it (the row then
+//   offers Horizontal); separate: Separate All Tabs leaves the two tabs in Today; archive: Archive Item archives both.
+static void RunFavSplitMenusCheck(MainWindowController* w, void (^done)(void)) {
+  BrowserClient::SetTestResponse("https://ctxf.example/", "<html><head><title>CtxF</title></head><body>f</body></html>");
+  ArcSpace* sp = w.currentSpace;
+  for (NSString* p in @[ @"d", @"c", @"b", @"a" ]) [w openInNewTab:[@"https://ctxf.example/" stringByAppendingString:p]];
+  NSArray<ArcItem*>* today = [sp.unpinned.children copy];
+  ArcItem* a = today[0], *b = today[1], *c = today[2], *d = today[3];
+  // The open Favorite.
+  [w moveItemToFavorites:a];
+  [w showItem:a];
+  NSMenu* fm = [w sidebarMenuForItem:a];
+  NSArray* favRows = MenusDescribe(fm);
+  BOOL fav = [favRows isEqual:@[
+    @"Copy Link ⇧⌘C", @"Share >", @"-", @"Change Icon…", @"Rename…", @"Mute (grey)", @"Edit Pinned Page >", @"-",
+    @"Add Split View", @"Duplicate", @"Move to >", @"-", @"Close Tab ⌘W", @"Remove Favorite"
+  ]];
+  BOOL favMove = [MenusFind(fm, @"Move to").submenu itemWithTitle:@"Pinned"] != nil;
+  __block BOOL noIcons = YES;
+  void (^bare)(NSMenu*) = ^(NSMenu* m) {
+    for (NSMenuItem* it in m.itemArray)
+      if (it.image && !it.isAlternate) noIcons = NO;
+  };
+  bare(fm);
+  MenusRun(MenusFind(fm, @"Close Tab"));
+  BOOL favClose = [sp.favorites.children containsObject:a] && w.shownItem != a;
+  MenusRun(MenusFind([w sidebarMenuForItem:a], @"Remove Favorite"));
+  BOOL favRemove = ![sp.favorites.children containsObject:a] && [sp.unpinned.children containsObject:a];
+  // A Today split of b and c, with d below it.
+  MenusRun(MenusFind([w sidebarMenuForItems:@[ b, c ]], @"Open in Split View"));
+  ArcItem* split = [w parentOfItemForTest:b];
+  BOOL two = split.isSplit && split.children.count == 2;
+  NSMenu* sm = two ? [w sidebarMenuForItem:split] : nil;
+  NSArray* splitRows = MenusDescribe(sm);
+  NSString* moveRow = w.spaces.count > 1 ? @"Move to >" : @"Move to > (grey)";
+  BOOL splitOK = two && [splitRows isEqual:@[
+    @"Share Split View…", @"-", @"Separate All Tabs", @"Add Tab…", @"Convert to Vertical Split View", @"-",
+    @"Tab Options (grey)", [split.children[0].displayTitle stringByAppendingString:@" >"],
+    [split.children[1].displayTitle stringByAppendingString:@" >"], @"-", @"Change Icon…", @"Rename…", @"-",
+    @"Duplicate", moveRow, @"-", @"Archive Item", @"Archive Tabs Below"
+  ]];
+  NSMenu* pm = two ? [sm itemAtIndex:7].submenu : nil;
+  BOOL pane = [MenusDescribe(pm) isEqual:@[ @"Copy Link", @"Separate Page from Split View", @"Close this Split Pane" ]];
+  if (sm) bare(sm);
+  if (pm) bare(pm);
+  MenusRun(MenusFind(sm, @"Convert to Vertical Split View"));
+  BOOL convert = split.splitHorizontal && MenusFind([w sidebarMenuForItem:split], @"Convert to Horizontal Split View") != nil;
+  MenusRun(MenusFind([w sidebarMenuForItem:split], @"Separate All Tabs"));
+  BOOL separate = ![w parentOfItemForTest:b].isSplit && [sp.unpinned.children containsObject:b] &&
+                  [sp.unpinned.children containsObject:c] && ![sp.unpinned.children containsObject:split];
+  MenusRun(MenusFind([w sidebarMenuForItems:@[ b, c ]], @"Open in Split View"));
+  ArcItem* again = [w parentOfItemForTest:b];
+  MenusRun(MenusFind([w sidebarMenuForItem:again], @"Archive Item"));
+  BOOL archive = again.isSplit && ![sp.unpinned.children containsObject:again] && ![sp.unpinned.children containsObject:b] &&
+                 ![sp.unpinned.children containsObject:c];
+  MenusRun(MenusFind([w sidebarMenuForItems:@[ a, d ]], @"Archive Tabs"));
+  std::printf("SELFTEST-CTXFAVSPLIT fav=%d favMove=%d favClose=%d favRemove=%d split=%d pane=%d noIcons=%d convert=%d "
+              "separate=%d archive=%d\n", fav, favMove, favClose, favRemove, splitOK, pane, noIcons, convert, separate,
+              archive);
+  if (!fav || !splitOK || !pane)
+    std::printf("SELFTEST-CTXFAVSPLIT-DEBUG fav=[%s] split=[%s] pane=[%s]\n", [favRows componentsJoinedByString:@","].UTF8String,
+                [splitRows componentsJoinedByString:@","].UTF8String, [MenusDescribe(pm) componentsJoinedByString:@","].UTF8String);
+  std::fflush(stdout);
+  BrowserClient::SetTestResponse("https://ctxf.example/", "");
+  done();
+}
+
 // SELFTEST-CTXPAGE: the right-click menus on a page, as Arc 1.177 has them (shots/arc/16/ctx-page-*, ctx-link-*,
 // ctx-image-*, ctx-text-*), in place of Chromium's.
 //   page, link, linkPlain, image, text, speech, long, field: the rows for each kind of right-click (built from what
@@ -1187,7 +1259,7 @@ static void RunSpaceMenuCheck(MainWindowController* w, void (^done)(void)) {
 }
 
 void RunMenusParityChecks(MainWindowController* w, void (^done)(void)) {
-  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, done); }); }); }); }); }); }); }); }); }); }); });
+  RunExitCommandCheck(w, ^{ RunRestoreDataCheck(w, ^{ RunSpaceManagerCheck(w, ^{ RunNavKeysCheck(w, ^{ RunTabKeysCheck(w, ^{ RunKeyAssignCheck(w, ^{ RunFindKeysCheck(w, ^{ RunNewTabKeysCheck(w, ^{ RunPlusMenuCheck(w, ^{ RunSidebarMenusCheck(w, ^{ RunPageMenusCheck(w, ^{ RunSpaceMenuCheck(w, ^{ RunFavSplitMenusCheck(w, done); }); }); }); }); }); }); }); }); }); }); }); });
 }
 
 BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done)(void)) {
@@ -1202,6 +1274,7 @@ BOOL RunMenusParitySelfTest(MainWindowController* w, NSString* only, void (^done
   if ([only isEqualToString:@"newtabkeys"]) run = RunNewTabKeysCheck;
   if ([only isEqualToString:@"ctxplus"]) run = RunPlusMenuCheck;
   if ([only isEqualToString:@"ctxsidebar"]) run = RunSidebarMenusCheck;
+  if ([only isEqualToString:@"ctxfavsplit"]) run = RunFavSplitMenusCheck;
   if ([only isEqualToString:@"ctxpage"]) run = RunPageMenusCheck;
   if ([only isEqualToString:@"ctxspace"]) run = RunSpaceMenuCheck;
   if ([only isEqualToString:@"menusparity"]) run = RunMenusParityChecks;

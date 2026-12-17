@@ -8128,8 +8128,10 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
                      ![sp.unpinned.children containsObject:t] && [w.favoriteTileTitles count] == favBefore + 1 &&
                      [t.pinnedURL hasPrefix:@"https://example.org/fav-move"];
         NSMutableArray* favMenu = [NSMutableArray array];
-        for (NSMenuItem* mi in [w sidebarMenuForItem:t].itemArray) [favMenu addObject:mi.title];
-        BOOL favMenuOK = [favMenu containsObject:@"Remove from Favorites"] && [favMenu containsObject:@"Move to Pinned"];
+        NSMenu* fm = [w sidebarMenuForItem:t];
+        for (NSMenuItem* mi in fm.itemArray) [favMenu addObject:mi.title];
+        // Arc 1.177 (shots/arc/16/ctx-favorite-*): "Remove Favorite", and Pinned under Move to ▸.
+        BOOL favMenuOK = [favMenu containsObject:@"Remove Favorite"] && [[fm itemWithTitle:@"Move to"].submenu itemWithTitle:@"Pinned"];
         BOOL toPinned = [w removeItemFromFavorites:t pinned:YES] && [sp.pinned.children containsObject:t] &&
                         sp.favorites.children.count == favBefore;
         [w moveItem:t toParent:sp.unpinned index:0];
