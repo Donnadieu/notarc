@@ -23,6 +23,7 @@ or later. From 0.5.0 on, NotArc updates itself.
   time).
 - Show/Hide Sidebar (Cmd-S) works again after a click in the sidebar.
 - "+ New Tab" and the tab close buttons keep the right colour after switching between light and dark mode.
+- Self-tests: the PDF viewer check opens a PDF the test serves itself instead of a live w3.org page.
 
 ## 0.30.18
 - The Space menu (right-click the Space's name or its icon in the switcher) is Arc's: Change Space Icon…, Rename Space…,
