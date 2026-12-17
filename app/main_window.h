@@ -611,7 +611,12 @@ NSPasteboard* SelfTestPasteboard(void);
 // enabled, tip.
 - (NSDictionary*)navButtonSquareForTest:(NSString*)action hovered:(BOOL)hovered pressed:(BOOL)pressed;
 - (void)navButtonHoldForTest:(NSString*)action;  // shots
-- (BOOL)sidebarRowLiftedForItem:(ArcItem*)item;  // tests  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
+- (BOOL)sidebarRowLiftedForItem:(ArcItem*)item;  // tests
+// Tests (section 21): the row's icon: noIcon, size "14x14", radius, rgb "RRGGBB", alpha.
+- (NSDictionary*)sidebarRowIconForTest:(ArcItem*)item;
+- (NSColor*)noIconAccentForTest;
+- (NSString*)hexForTest:(NSColor*)color;
+- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark;  // rgb, alpha  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
 - (void)hoverSidebarItem:(ArcItem*)item;
 - (NSArray<NSString*>*)spaceBarIcons;   // tests: one per Space, "*" marks the current one
 - (void)clickSpaceBarIcon:(NSUInteger)index;

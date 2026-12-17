@@ -5821,7 +5821,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
       tile.layer.cornerRadius = 6;
       tile.layer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.07].CGColor;
       tile.toolTip = pane.displayTitle;  // Arc: the page's title
-      NSImageView* ic = [NSImageView imageViewWithImage:[self iconImageForItem:pane]];
+      NSImageView* ic = [NSImageView imageViewWithImage:[self rowIconForItem:pane dark:dark pane:YES]];
       ic.imageScaling = NSImageScaleProportionallyUpOrDown;
       [tile addSubview:ic];
       NSTextField* l = [NSTextField labelWithString:pane.displayTitle ?: @""];
@@ -5919,7 +5919,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
                                   : (a.noteID ? @"note.text" : (a.easelID ? @"scribble.variable" : nil));
     if (a.isSplit) symbol = a.splitHorizontal ? @"rectangle.split.1x2" : @"rectangle.split.2x1";
     if (a.crashed) symbol = @"exclamationmark.triangle";
-    image = symbol ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : [self iconImageForItem:a];
+    image = symbol ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : [self rowIconForItem:a dark:dark pane:NO];
     cell.imageView.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.85] : NSColor.secondaryLabelColor;
     if (a.isFolder && !a.liveKind) {
       BOOL open = [ov isItemExpanded:a];
@@ -5970,14 +5970,69 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   return @[ mine, arc ];
 }
 
-- (NSImage*)iconImageForItem:(ArcItem*)item {
+// The site's own icon, or nil when it has none (yet).
+- (NSImage*)siteIconForItem:(ArcItem*)item {
   NSString* url = item.url.length ? item.url : item.pinnedURL;
   if (item.isSplit) url = item.children.firstObject.url;
   if (NSImage* page = NotArcChromePageIcon(url)) return page;  // Arc: History's blue clock, Chromium's own favicon
   ArcSpace* space = [self spaceOwningItem:item] ?: _space;
   __weak MainWindowController* weakSelf = self;
-  NSImage* img = [[FaviconStore shared] iconForURL:url databases:[self faviconDatabasesForSpace:space]
-                                            loaded:^{ [weakSelf queueIconRefresh]; }];
+  return [[FaviconStore shared] iconForURL:url databases:[self faviconDatabasesForSpace:space]
+                                    loaded:^{ [weakSelf queueIconRefresh]; }];
+}
+
+// Arc 1.177 (shots/arc/21/sidebar-rows-*): a sidebar tab whose site has no icon shows a 14 pt rounded square, the
+// Space's accent at 29% in light, white 26% in dark (no globe, no letter).
+static NSImage* NoIconSquare(NSColor* fill) {
+  NSImage* img = [NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO drawingHandler:^BOOL(NSRect r) {
+    [fill setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:r xRadius:3 yRadius:3] fill];
+    return YES;
+  }];
+  img.accessibilityDescription = @"no icon";
+  return img;
+}
+- (NSColor*)noIconAccentForTest {
+  return FolderAccent(_space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil);
+}
+- (NSColor*)noIconFill:(BOOL)dark {
+  return dark ? [NSColor colorWithWhite:1 alpha:0.26] : [[self noIconAccentForTest] colorWithAlphaComponent:0.29];
+}
+// A split's panes with no icon show a grey square instead (light: black 14%, shots/arc/21/sidebar-rows-light.png).
+- (NSColor*)noIconFillForPane:(BOOL)dark {
+  return dark ? [NSColor colorWithWhite:1 alpha:0.26] : [NSColor colorWithWhite:0 alpha:0.14];
+}
+- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark {
+  NSColor* c = [[self noIconFillForPane:dark] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  return @{ @"rgb" : [self hexForTest:c], @"alpha" : @(c.alphaComponent) };
+}
+- (NSImage*)rowIconForItem:(ArcItem*)item dark:(BOOL)dark pane:(BOOL)pane {
+  NSImage* site = [self siteIconForItem:item];
+  if (site) return site;
+  NSImage* sq = NoIconSquare(pane ? [self noIconFillForPane:dark] : [self noIconFill:dark]);
+  [sq setTemplate:NO];
+  return sq;
+}
+- (NSString*)hexForTest:(NSColor*)color {
+  NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  return [NSString stringWithFormat:@"%02X%02X%02X", (int)lround(c.redComponent * 255), (int)lround(c.greenComponent * 255),
+                                    (int)lround(c.blueComponent * 255)];
+}
+- (NSDictionary*)sidebarRowIconForTest:(ArcItem*)item {
+  [_outline reloadItem:item];
+  NSInteger row = [_outline rowForItem:item];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  NSImage* img = cell.imageView.image;
+  if (!img) return @{};
+  BOOL none = [img.accessibilityDescription isEqual:@"no icon"];
+  NSColor* fill = none ? [self noIconFill:IsDark(_outline)] : nil;
+  return @{ @"noIcon" : @(none), @"size" : [NSString stringWithFormat:@"%.0fx%.0f", img.size.width, img.size.height],
+            @"radius" : @(none ? 3 : 0), @"rgb" : fill ? [self hexForTest:fill] : @"",
+            @"alpha" : @(fill ? [fill colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent : 0) };
+}
+
+- (NSImage*)iconImageForItem:(ArcItem*)item {
+  NSImage* img = [self siteIconForItem:item];
   if (img) return img;
   NSImage* globe = [NSImage imageWithSystemSymbolName:@"globe" accessibilityDescription:nil];
   [globe setTemplate:YES];
