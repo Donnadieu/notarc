@@ -479,6 +479,25 @@ static const CGFloat kCommandRowIconX = 13.5, kCommandRowTitleX = 41;
 }
 @end
 
+// Watches the pointer over a control without taking its clicks (the Library button's downloads stack, Arc 1.177).
+@interface PointerWatchView : NSView
+@property(nonatomic, copy) void (^hovered)(BOOL inside);
+@end
+@implementation PointerWatchView
+- (NSView*)hitTest:(NSPoint)p { return nil; }
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                     options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+                                                             NSTrackingInVisibleRect
+                                                       owner:self
+                                                    userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent*)e { if (_hovered) _hovered(YES); }
+- (void)mouseExited:(NSEvent*)e { if (_hovered) _hovered(NO); }
+@end
+
 @interface MainWindowController () <NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate,
                                     NSMenuDelegate, NoteEditorDelegate>
 @end
@@ -3198,6 +3217,11 @@ static char kSpaceIconFillerKey;
   NSPopover* _downloadsTray;
   NSUInteger _downloadsTrayToken;
   NSInteger _downloadFlights;
+  DownloadRingView* _downloadBadge;      // on the Library button: the ring while a file comes in, then its icon
+  PointerWatchView* _libraryWatch;       // the pointer over the Library button raises the downloads stack
+  NSMutableSet<NSNumber*>* _badgeGoing;  // downloads seen in progress
+  DownloadEntry* _badgeDone;             // the last of them to finish, shown for kDownloadBadgeLinger s
+  NSUInteger _badgeToken;
   NSInteger _restartToUpdateClicks;
   BOOL _sidebarPeeking;      // the hidden sidebar shown floating over the page (pointer at the left edge)
   NSView* _edgeStrip;        // 6 pt strip at the window's left edge while the sidebar is hidden
@@ -3828,7 +3852,7 @@ static char kSpaceIconFillerKey;
   _spaceBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 9, _sidebarWidth, 32)];
   NSButton* lib = [NSButton buttonWithImage:ArcLibraryIcon() target:self action:@selector(showLibrary:)];
   lib.bordered = NO;
-  lib.toolTip = @"Library";
+  lib.toolTip = @"View Library";  // Arc 1.177's tip
   lib.contentTintColor = SidebarIconColor();
   lib.frame = NSMakeRect(8, 0, 32, 32);
   _libraryButton = lib;
@@ -3850,6 +3874,14 @@ static char kSpaceIconFillerKey;
   _spaceBar.autoresizingMask = NSViewWidthSizable;
   [_spaceBar addSubview:_spaceIcons];
   [sidebar addSubview:_spaceBar];
+  _libraryWatch = [[PointerWatchView alloc] initWithFrame:NSOffsetRect(lib.frame, 0, NSMinY(_spaceBar.frame))];
+  __weak MainWindowController* weakLib = self;
+  _libraryWatch.hovered = ^(BOOL inside) { [weakLib libraryButtonHovered:inside]; };
+  [sidebar addSubview:_libraryWatch];
+  _downloadBadge = [[DownloadRingView alloc] initWithFrame:NSZeroRect];
+  _downloadBadge.hidden = YES;
+  _downloadBadge.identifier = @"downloadBadge";
+  [sidebar addSubview:_downloadBadge];
   [self rebuildSpaceBar];  // rebuildSpacePicker above ran before the bar existed
 
   PageDropView* pageDrop = [[PageDropView alloc] initWithFrame:NSMakeRect(_sidebarWidth, 0, bounds.size.width - _sidebarWidth,
@@ -18607,14 +18639,18 @@ static BOOL LibraryIsMediaFile(NSString* path) {
       UTType* ft = path.pathExtension.length ? [UTType typeWithFilenameExtension:path.pathExtension] : nil;
       NSImage* icon = path.length && [NSFileManager.defaultManager fileExistsAtPath:path] ? [NSWorkspace.sharedWorkspace iconForFile:path]
                       : ft ? [NSWorkspace.sharedWorkspace iconForContentType:ft] : nil;
-      LibraryEntry* e = [LibraryEntry entry:d.fileName detail:d.state == DownloadInProgress ? d.statusText
-                                                                                         : (d.total > 0 ? LibrarySize(d.total) : d.statusText)
+      // Arc 1.177: a finished file's kind under its name, "14.7/40.0 MB · 25s" while it comes in.
+      NSString* line = d.state == DownloadInProgress ? DownloadProgressLabel(d.received, d.total, d.speed)
+                       : d.state == DownloadComplete ? DownloadKindLabel(d.fileName)
+                                                     : d.statusText;
+      LibraryEntry* e = [LibraryEntry entry:d.fileName detail:media ? (d.total > 0 ? LibrarySize(d.total) : d.statusText) : line
                                        icon:icon
                                        open:^{
                                          if (path.length) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:path]];
                                        }];
       e.searchText = d.url;
-      e.card = !media;  // Arc: downloads are cards with a progress bar
+      e.card = !media;  // Arc: downloads are rows with the file's icon (a ring while it comes in)
+      if (!media) e.date = d.started ?: [NSDate date];
       e.menu = ^NSMenu* { return DownloadContextMenu(d); };  // Arc's download context menu
       if (d.state == DownloadComplete) e.dragPath = path;
       e.progress = d.state == DownloadInProgress ? (d.total > 0 ? (double)d.received / d.total : 0) : -1;
@@ -18687,7 +18723,75 @@ static BOOL LibraryIsMediaFile(NSString* path) {
   [self flyDownloadToLibrary:d];
   [self showDownloadsTray];
 }
+// Arc 1.177 (shots/arc/9/download-progress-*, download-finished-*): while a file comes in, the Library button wears a
+// 20 pt ring badge at its top right (centre 9.5 pt right of, 12.5 pt above the button's); once it's done, the file's own
+// icon stands there for kDownloadBadgeLinger s, then the plain button is back. No row in the tab list.
+static const double kDownloadBadgeLinger = 30;
+- (void)updateDownloadBadge {
+  if (!_downloadBadge) return;
+  if (!_badgeGoing) _badgeGoing = [NSMutableSet set];
+  DownloadEntry* going = nil;
+  for (DownloadEntry* d in DownloadManager.shared.entries) {  // newest first
+    NSNumber* key = @(d.cefId);
+    if (d.state == DownloadInProgress) {
+      if (!going) going = d;
+      [_badgeGoing addObject:key];
+    } else if ([_badgeGoing containsObject:key]) {
+      [_badgeGoing removeObject:key];
+      if (d.state == DownloadComplete) {
+        _badgeDone = d;
+        NSUInteger token = ++_badgeToken;
+        __weak MainWindowController* weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kDownloadBadgeLinger * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          MainWindowController* s = weakSelf;
+          if (!s || s->_badgeToken != token) return;
+          s->_badgeDone = nil;
+          [s updateDownloadBadge];
+        });
+      }
+    }
+  }
+  if (_badgeDone && ![DownloadManager.shared.entries containsObject:_badgeDone]) _badgeDone = nil;
+  NSView* host = _downloadBadge.superview;
+  NSRect bf = [_libraryButton convertRect:_libraryButton.bounds toView:host];
+  _libraryWatch.frame = bf;
+  NSPoint c = NSMakePoint(NSMidX(bf), NSMidY(bf));
+  if (going) {
+    _downloadBadge.fileIcon = nil;
+    _downloadBadge.color = [self libraryAccentColor];
+    _downloadBadge.progress = going.total > 0 ? (double)going.received / going.total : 0;
+    _downloadBadge.frame = NSMakeRect(c.x + 9.5 - 10, c.y + 12.5 - 10, 20, 20);
+  } else if (_badgeDone) {
+    NSString* path = _badgeDone.path;
+    UTType* t = path.pathExtension.length ? [UTType typeWithFilenameExtension:path.pathExtension] : nil;
+    _downloadBadge.fileIcon = path.length && [NSFileManager.defaultManager fileExistsAtPath:path]
+                                  ? [NSWorkspace.sharedWorkspace iconForFile:path]
+                                  : t ? [NSWorkspace.sharedWorkspace iconForContentType:t] : [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
+    // Arc: the document's ink 23x30, centred 10 pt right of and 11.5 pt above the button's centre
+    _downloadBadge.frame = NSMakeRect(c.x + 10 - 16, c.y + 11.5 - 16, 32, 32);
+  }
+  _downloadBadge.hidden = !going && !_badgeDone;
+  _downloadBadge.needsDisplay = YES;
+}
+- (void)libraryButtonHovered:(BOOL)inside {
+  // Arc 1.177: the pointer over the Library button raises the latest downloads above it.
+  if (inside && DownloadManager.shared.entries.count && !_libraryButton.hidden) [self showDownloadsTray];
+}
+- (void)setLibraryButtonHoveredForTest:(BOOL)hovered { [self libraryButtonHovered:hovered]; }
+- (NSString*)libraryBadgeForTest {
+  [self updateDownloadBadge];
+  NSString* tip = [NSString stringWithFormat:@"tip=%@", _libraryButton.toolTip ?: @""];
+  if (_downloadBadge.hidden) return [@"none " stringByAppendingString:tip];
+  NSRect bf = [_libraryButton convertRect:_libraryButton.bounds toView:_downloadBadge.superview];
+  NSRect f = _downloadBadge.frame;
+  double dx = NSMidX(f) - NSMidX(bf), dy = NSMidY(f) - NSMidY(bf);
+  if (_downloadBadge.fileIcon)
+    return [NSString stringWithFormat:@"file linger=%.0f w=%.0f h=%.0f dx=%.1f dy=%.1f %@", kDownloadBadgeLinger, NSWidth(f),
+                                      NSHeight(f), dx, dy, tip];
+  return [NSString stringWithFormat:@"ring progress=%.2f w=%.0f dx=%.1f dy=%.1f %@", _downloadBadge.progress, NSWidth(f), dx, dy, tip];
+}
 - (void)downloadsChanged:(NSNotification*)n {
+  [self updateDownloadBadge];
   if (_libraryShown && ([_library.section isEqual:@"downloads"] || [_library.section isEqual:@"media"] ||
                         [_library.section isEqual:kLibraryHome]))
     [_library reload];
@@ -18767,6 +18871,7 @@ static BOOL LibraryIsMediaFile(NSString* path) {
   CGFloat y = H - pad - 20 - cardH;
   for (LibraryEntry* e in recent) {
     DownloadCardView* card = [[DownloadCardView alloc] initWithFrame:NSMakeRect(pad, y, W - 2 * pad, cardH) solid:YES];
+    card.ringColor = [self libraryAccentColor];
     [card showEntry:e textColor:nil];
     [root addSubview:card];
     y -= cardH + gap;
