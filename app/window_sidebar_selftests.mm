@@ -12,6 +12,11 @@
 static void After(double seconds, dispatch_block_t block) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
+// Runs `then` once `cond` holds, checking every 0.1 s, or after `timeout` seconds either way.
+static void PollUntil(BOOL (^cond)(void), double timeout, dispatch_block_t then) {
+  if (cond() || timeout <= 0) return then();
+  After(0.1, ^{ PollUntil(cond, timeout - 0.1, then); });
+}
 
 // `overlay` is a child of the main window and in front of the shown tab's page window (Chrome-style pages are child
 // windows too, attached again on every tab switch). With plain pages, being a child is enough.
@@ -183,11 +188,27 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
     [w showToast:@"Copied URL" buttons:@[] target:nil duration:1.0];
     After(1.8, ^{
       BOOL autoHide = w.toastText == nil && !([w toastButtonTitled:@"Undo"].window.isVisible);
-      [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:3];
+      // A long toast, and the check waits for the new tab's page window to be attached (up to 8 s): on a busy CI Mac
+      // creating the page stalled the main thread past a 3 s toast's timer, so the toast had gone before the check.
+      [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:12];
       BrowserClient::SetTestResponse("https://toast-switch.example/", "<html><title>Switch</title><body>s</body></html>");
       [w openInNewTab:@"https://toast-switch.example/"];
-      After(1.5, ^{
-      BOOL afterSwitch = AbovePage(w, [w toastButtonTitled:@"Undo"].window);
+      PollUntil(^BOOL {
+        if (!ChromePagesEnabled()) return YES;
+        NSWindow* page = w.chromePageOfShownForTest.pageWindow;
+        return page && page.parentWindow == w.window;
+      }, 8, ^{
+      After(0.3, ^{
+      NSWindow* sw = [w toastButtonTitled:@"Undo"].window;
+      BOOL afterSwitch = AbovePage(w, sw);
+      if (!afterSwitch) {
+        NSWindow* page = w.chromePageOfShownForTest.pageWindow;
+        NSArray* kids = w.window.childWindows;
+        std::printf("SELFTEST-TOASTLOOK-DEBUG afterSwitch toast=%d text=%s parent=%d visible=%d at=%ld page=%d pageAt=%ld kids=%lu\n",
+                    sw != nil, (w.toastText ?: @"-").UTF8String, sw.parentWindow == w.window, sw.isVisible,
+                    sw && [kids containsObject:sw] ? (long)[kids indexOfObject:sw] : -1L, page != nil,
+                    page && [kids containsObject:page] ? (long)[kids indexOfObject:page] : -1L, (unsigned long)kids.count);
+      }
       SetReduceMotionForTest(1);
       [w showToast:@"Copied URL" buttons:@[ @[ @"Undo", @"undoForCheck:" ] ] target:target duration:1.0];
       NSWindow* tw2 = [w toastButtonTitled:@"Undo"].window;
@@ -202,6 +223,7 @@ static void RunToastLookCheck(MainWindowController* w, void (^done)(void)) {
       if (!(abovePage && place && fadeIn && autoHide)) std::printf("SELFTEST-TOASTLOOK-DEBUG %s\n", debug.UTF8String);
       std::fflush(stdout);
       done();
+      });
       });
     });
   });
