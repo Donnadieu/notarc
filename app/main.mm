@@ -137,6 +137,10 @@ static id PageCommandTarget(id found, SEL action, NSWindow* key) {
     [a addButtonWithTitle:@"Quit"];
     [a addButtonWithTitle:@"Cancel"];
     if ([a runModal] != NSAlertFirstButtonReturn) return;
+  } else if (QuitShouldWarn(sender)) {  // Settings > General > Warn before quitting (Arc, on by default)
+    NSModalResponse r = [QuitWarningAlert() runModal];
+    if (r == NSAlertThirdButtonReturn) SettingSetBool(kSettingWarnBeforeQuit, NO);
+    else if (r != NSAlertFirstButtonReturn) return;
   }
   [MainWindowController prepareForQuit];  // other windows come back next launch
   for (NSWindow* w in self.windows) [w performClose:nil];
@@ -8220,7 +8224,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
             writeToFile:[folder stringByAppendingPathComponent:@"icons.png"] atomically:YES];
       }
       {  // #72: Arc's panes, everything that was in Settings is still there, Profiles / Appearance / Advanced work.
-        BOOL panes = [sw.paneIdentifiers isEqualToArray:@[ @"general", @"profiles", @"max", @"links", @"shortcuts", @"icon", @"advanced" ]] &&
+        BOOL panes = [sw.paneIdentifiers isEqualToArray:@[ @"notarc", @"general", @"profiles", @"max", @"links", @"shortcuts", @"icon", @"advanced" ]] &&
                      [sw checkboxForSetting:kSettingMaxEnabled] != nil;
         [sw selectPane:@"advanced"];
         BOOL select = [sw.selectedPane isEqualToString:@"advanced"];
@@ -8288,8 +8292,11 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
               if ([part hasPrefix:[k stringByAppendingString:@"="]]) return [[part substringFromIndex:k.length + 1] intValue];
             return -1;
           };
-          BOOL cards = num(gen, @"cards") >= 6 && num(adv2, @"cards") >= 3 && num(links, @"cards") >= 3;
-          BOOL switches = num(gen, @"switches") >= 8 && num(gen, @"checkboxes") == 0 && num(links, @"checkboxes") == 0;
+          // Section 17 (Arc 1.177): General is Arc's two groups plus NotArc's own two; sound, haptics and
+          // picture-in-picture moved to Advanced as in Arc.
+          BOOL cards = num(gen, @"cards") >= 4 && num(adv2, @"cards") >= 3 && num(links, @"cards") >= 3;
+          BOOL switches = num(gen, @"switches") >= 5 && num(adv2, @"switches") >= 5 && num(gen, @"checkboxes") == 0 &&
+                          num(adv2, @"checkboxes") == 0 && num(links, @"checkboxes") == 0;
           BOOL buttons = num(gen, @"flatButtons") >= 2 && num(adv2, @"flatButtons") >= 3 && num(adv2, @"systemButtons") == 0;
           BOOL iconList = num(icon, @"radios") == (int)AppIconNames().count && num(icon, @"cards") == 1;
           BOOL shortcuts = num(keys, @"cards") == 1 && [sw viewOfPane:@"shortcuts"] != nil;

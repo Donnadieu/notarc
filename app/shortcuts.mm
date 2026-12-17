@@ -1,6 +1,7 @@
 #import "app/shortcuts.h"
 
 #import "app/settings.h"
+#import "app/arc_alert.h"
 
 static NSString* const kOverrides = @"shortcutOverrides";
 static const NSEventModifierFlags kMods = NSEventModifierFlagCommand | NSEventModifierFlagShift |
@@ -20,6 +21,8 @@ NSString* ShortcutPath(NSMenuItem* item) {
 
 NSString* ShortcutDisplay(NSString* key, NSEventModifierFlags mods) {
   if (!key.length) return @"";
+  // A capital letter as the key means Shift (AppKit's way: "Copy URL" is "C" with Command, shown as ⇧⌘C).
+  if (key.length == 1 && ![key isEqualToString:key.lowercaseString]) mods |= NSEventModifierFlagShift;
   NSMutableString* s = [NSMutableString string];
   if (mods & NSEventModifierFlagControl) [s appendString:@"⌃"];
   if (mods & NSEventModifierFlagOption) [s appendString:@"⌥"];
@@ -84,6 +87,28 @@ NSString* SetShortcut(NSMenu* mainMenu, NSString* path, NSString* key, NSEventMo
   Apply(item, want ?: @{@"key" : @"", @"mods" : @0});
   SettingSetObject(kOverrides, overrides);
   return cleared;
+}
+
+void ResetAllShortcuts(NSMenu* mainMenu) {
+  SettingSetObject(kOverrides, @{});
+  Walk(mainMenu, ^(NSMenuItem* i) {
+    if (NSDictionary* d = Builtins()[ShortcutPath(i)]) Apply(i, d);
+  });
+}
+
+NSArray<NSString*>* EssentialShortcutLines(NSMenu* mainMenu) {
+  NSArray* actions = @[ @"newTab:", @"openLocation:", @"closeTab:", @"copyCurrentURL:", @"newLittleWindow:",
+                        @"addVerticalSplit:", @"findInPage:", @"nextSpace:", @"toggleSidebar:", @"reopenLastArchived:" ];
+  NSMutableDictionary* found = [NSMutableDictionary dictionary];
+  Walk(mainMenu, ^(NSMenuItem* i) {
+    NSString* a = NSStringFromSelector(i.action);
+    if ([actions containsObject:a] && !found[a] && i.keyEquivalent.length)
+      found[a] = [NSString stringWithFormat:@"%@  %@", i.title, ShortcutDisplay(i.keyEquivalent, i.keyEquivalentModifierMask & kMods)];
+  });
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSString* a in actions)
+    if (found[a]) [out addObject:found[a]];
+  return out;
 }
 
 #pragma mark Window
@@ -185,6 +210,34 @@ NSString* SetShortcut(NSMenu* mainMenu, NSString* path, NSString* key, NSEventMo
   [c.heightAnchor constraintEqualToConstant:420].active = YES;
   _status.stringValue = @"Double-click a command, then press the new keys. Esc cancels.";
   return c;
+}
+
+- (NSView*)contentForSettingsPaneWithWidth:(CGFloat)width {
+  NSView* c = [self contentForSettingsPane];
+  for (NSLayoutConstraint* k in c.constraints)
+    if (k.firstItem == c && !k.secondItem && k.firstAttribute == NSLayoutAttributeWidth) k.constant = width;
+  NSTableColumn* keys = [_table tableColumnWithIdentifier:@"key"];
+  [_table tableColumnWithIdentifier:@"cmd"].width = MAX(120, width - 32 - keys.width - 12);
+  return c;
+}
+
+- (IBAction)showEssentialShortcuts:(id)sender {
+  ArcAlert* a = [ArcAlert new];
+  a.messageText = @"The Essential Shortcuts";
+  a.informativeText = [EssentialShortcutLines(NSApp.mainMenu) componentsJoinedByString:@"\n"];
+  [a addButtonWithTitle:@"Done"];
+  [a runModal];
+}
+
+- (IBAction)resetAllShortcuts:(id)sender {
+  ArcAlert* a = [ArcAlert new];
+  a.messageText = @"Reset all shortcuts?";
+  a.informativeText = @"Every command goes back to NotArc's own keys. Shortcuts you changed are lost.";
+  [a addButtonWithTitle:@"Reset"].hasDestructiveAction = YES;
+  [a addButtonWithTitle:@"Cancel"];
+  if ([a runModal] != NSAlertFirstButtonReturn) return;
+  ResetAllShortcuts(NSApp.mainMenu);
+  [self reload];
 }
 
 - (void)reload {
