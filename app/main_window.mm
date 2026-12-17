@@ -632,10 +632,37 @@ static const CGFloat kLibraryWidth = 416;  // Arc 1.177: the sidebar's width whi
 // Arc's default blue, the open Library tile's icon on the default theme (shots/arc/3/bottom-library-*).
 static NSColor* LibraryDefaultAccent() { return [NSColor colorWithSRGBRed:36 / 255.0 green:47 / 255.0 blue:1 alpha:1]; }
 
+// Where a symbol's ink sits inside its image, as fractions of the image (its padding differs between macOS builds).
+static NSRect SymbolInkFraction(NSImage* img) {
+  NSSize sz = img.size;
+  NSInteger W = (NSInteger)ceil(sz.width * 8), H = (NSInteger)ceil(sz.height * 8);
+  if (W < 1 || H < 1) return NSMakeRect(0, 0, 1, 1);
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:W pixelsHigh:H
+                                                                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+                                                               colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  [img drawInRect:NSMakeRect(0, 0, W, H)];
+  [NSGraphicsContext restoreGraphicsState];
+  NSInteger x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (NSInteger y = 0; y < H; ++y)
+    for (NSInteger x = 0; x < W; ++x)
+      if ([rep colorAtX:x y:y].alphaComponent > 0.5) x0 = MIN(x0, x), x1 = MAX(x1, x), y0 = MIN(y0, y), y1 = MAX(y1, y);
+  if (x1 < 0) return NSMakeRect(0, 0, 1, 1);
+  // the bitmap's rows run top down
+  return NSMakeRect((CGFloat)x0 / W, (CGFloat)(H - 1 - y1) / H, (CGFloat)(x1 - x0 + 1) / W, (CGFloat)(y1 - y0 + 1) / H);
+}
+// The rect to draw an image in so its ink (at `frac`) lands exactly on `ink`.
+static NSRect RectPlacingInk(NSRect ink, NSRect frac) {
+  CGFloat w = NSWidth(ink) / NSWidth(frac), h = NSHeight(ink) / NSHeight(frac);
+  return NSMakeRect(NSMinX(ink) - NSMinX(frac) * w, NSMinY(ink) - NSMinY(frac) * h, w, h);
+}
 // Arc's Library icon at the bottom left: a filled archive box with a small sparkle at its top right (Omar's Arc
 // screenshot, Dec 8). Drawn from SF Symbols as a template, so it takes the sidebar icon colour.
 static NSImage* ArcLibraryIcon() {
   // Drawn to Arc 1.177's ink: 15 x 16 pt, the box 12 pt wide at the bottom left, the sparkle over its top right.
+  // Placed by each symbol's measured ink, not its image size: the symbols' padding changes between macOS builds
+  // (BOTTOMBAR measured 14 x 14 on macOS 26.6.2 when the images were placed by their frames).
   static NSImage* icon;
   if (icon) return icon;
   NSImage* box = [[NSImage imageWithSystemSymbolName:@"archivebox.fill" accessibilityDescription:nil]
@@ -643,12 +670,15 @@ static NSImage* ArcLibraryIcon() {
   NSImage* spark = [[NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil]
       imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:9 weight:NSFontWeightHeavy]];
   NSSize bs = box.size, ss = spark.size;
-  CGFloat bw = 12, bh = round(bw * bs.height / MAX(1.0, bs.width) * 2) / 2;
-  CGFloat sw = 6, sh = round(sw * ss.height / MAX(1.0, ss.width) * 2) / 2;
-  NSSize size = NSMakeSize(15, MAX(16, bh));
+  NSRect bf = SymbolInkFraction(box), sf = SymbolInkFraction(spark);
+  CGFloat bw = 12, bh = bw * (NSHeight(bf) * bs.height) / MAX(0.01, NSWidth(bf) * bs.width);
+  CGFloat sw = 6, sh = sw * (NSHeight(sf) * ss.height) / MAX(0.01, NSWidth(sf) * ss.width);
+  NSSize size = NSMakeSize(15, 16);
+  NSRect boxRect = RectPlacingInk(NSMakeRect(0, 0, bw, bh), bf);
+  NSRect sparkRect = RectPlacingInk(NSMakeRect(size.width - sw, size.height - sh, sw, sh), sf);
   icon = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect) {
-    [box drawInRect:NSMakeRect(0, 0, bw, bh)];
-    [spark drawInRect:NSMakeRect(size.width - sw, size.height - sh, sw, sh)];
+    [box drawInRect:boxRect];
+    [spark drawInRect:sparkRect];
     return YES;
   }];
   [icon setTemplate:YES];  // (.template is a C++ keyword)
@@ -1920,6 +1950,7 @@ static NSColor* SpaceTitleGlyphColor(void) {
 @property(nonatomic, weak) NSView* title;
 @property(nonatomic, readonly) CALayer* tintLayer;
 @property(nonatomic) CGFloat restX, hoverX;
+@property(nonatomic) BOOL hoverOn;  // the hover look is on (the chevron's alpha lags it while it fades)
 @property(nonatomic, copy) NSMenu* (^menuProvider)(void);
 @end
 @implementation SpaceHeaderView
@@ -1958,6 +1989,7 @@ static NSColor* SpaceTitleGlyphColor(void) {
   if (self.window && [self.window.firstResponder isKindOfClass:NSTextView.class] &&
       [(NSView*)self.window.firstResponder isDescendantOf:self])
     on = NO;  // renaming in place: Arc's own tint and Done, no hover look
+  self.hoverOn = on;
   [self updateLayer];
   [CATransaction begin];
   [CATransaction setAnimationDuration:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : 0.15];
@@ -10833,12 +10865,16 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   h.icon.image = img ?: [NSImage new];
   h.icon.hidden = img == nil;
   h.restX = img ? kSpaceTitleBesideX : kSpaceTitleRestX;
-  if (h.chevron.alphaValue < 0.5) {  // not hovered: the name at its resting place
+  // The name at its resting place, or beside the chevron while hovered. Read the hover state, not the chevron's alpha:
+  // that is still fading in for 0.15 s, and a refresh then (a pin landing) put the name back at rest under the pointer.
+  {
     NSRect f = _spaceHeaderTitle.frame;
-    CGFloat right = NSMaxX(f);
-    f.origin.x = h.restX;
-    f.size.width = right - f.origin.x;
-    _spaceHeaderTitle.frame = f;
+    CGFloat right = NSMaxX(f), x = h.hoverOn ? h.hoverX : h.restX;
+    if (f.origin.x != x) {
+      f.origin.x = x;
+      f.size.width = right - f.origin.x;
+      _spaceHeaderTitle.frame = f;
+    }
   }
 }
 // Tests: the title as read, the Space's emoji first as Arc's row shows it.
