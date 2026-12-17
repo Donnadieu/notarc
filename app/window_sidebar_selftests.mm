@@ -983,7 +983,27 @@ static void RunSpaceTitleCheck(MainWindowController* w, void (^done)(void)) {
 // Fields: shown (at each button's spot, the top window has a visible button there), acts (that button closes, minimises
 // or zooms NotArc's window, not the floating sidebar's), placed (the three sit on the sidebar's top row, left to right,
 // inside the floating sidebar), gone (once it hides, NotArc's own buttons are hidden again, no stray copies on screen).
+static void RunPeekButtonsPass(MainWindowController* w, void (^done)(BOOL shown, BOOL acts, BOOL placed, BOOL gone, NSString* dbg));
+// Two passes: as the window is, then zoomed to fill the screen (its top under the menu bar, its left at the screen's
+// edge: the CI screen's windows sit like that, and the floating sidebar's window must not be pushed down there).
 static void RunPeekButtonsCheck(MainWindowController* w, void (^done)(void)) {
+  NSWindow* win = w.window;
+  NSRect was = win.frame;
+  RunPeekButtonsPass(w, ^(BOOL s1, BOOL a1, BOOL p1, BOOL g1, NSString* d1) {
+    [win setFrame:win.screen.visibleFrame display:NO];
+    After(0.4, ^{
+      RunPeekButtonsPass(w, ^(BOOL s2, BOOL a2, BOOL p2, BOOL g2, NSString* d2) {
+        [win setFrame:was display:NO];
+        BOOL shown = s1 && s2, acts = a1 && a2, placed = p1 && p2, gone = g1 && g2;
+        std::printf("SELFTEST-PEEKBUTTONS shown=%d acts=%d placed=%d gone=%d\n", shown, acts, placed, gone);
+        if (!(shown && acts && placed && gone)) std::printf("SELFTEST-PEEKBUTTONS-DEBUG%s | zoomed:%s\n", d1.UTF8String, d2.UTF8String);
+        std::fflush(stdout);
+        After(0.3, done);
+      });
+    });
+  });
+}
+static void RunPeekButtonsPass(MainWindowController* w, void (^done)(BOOL shown, BOOL acts, BOOL placed, BOOL gone, NSString* dbg)) {
   NSWindow* win = w.window;
   BOOL wasHidden = [w sidebarHidden];
   if (!wasHidden) [w toggleSidebar:nil];
@@ -1025,10 +1045,7 @@ static void RunPeekButtonsCheck(MainWindowController* w, void (^done)(void)) {
         for (NSWindowButton k : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton})
           if (![win standardWindowButton:k].hidden && [w sidebarHidden] && ![w toolbarShown]) gone = NO;
         if (!wasHidden) [w toggleSidebar:nil];
-        std::printf("SELFTEST-PEEKBUTTONS shown=%d acts=%d placed=%d gone=%d\n", shown, acts, placed, gone);
-        if (!(shown && acts && placed && gone)) std::printf("SELFTEST-PEEKBUTTONS-DEBUG%s\n", dbg.UTF8String);
-        std::fflush(stdout);
-        done();
+        done(shown, acts, placed, gone, dbg);
       });
     });
   });
@@ -1170,8 +1187,16 @@ static void RunToolbarLookCheck(MainWindowController* w, void (^done)(void)) {
 // cascade: the new window is the same size, 29 pt right of and 29 pt below the one it came from. pill: with no page
 // shown its address pill reads "Search or Enter URL..." (Arc's placeholder). restored: saved and opened again (next
 // launch), it comes back at that size and place. closed: both extra windows are gone afterwards.
+// The window is first made 800x500 and centred on its screen, so there's room below and right of it to cascade (a window
+// filling the screen, as on the CI Mac, has none).
+static NSRect RoomToCascade(NSWindow* win) {
+  NSRect was = win.frame, vf = (win.screen ?: NSScreen.mainScreen).visibleFrame;
+  [win setFrame:NSMakeRect(round(NSMidX(vf) - 400), round(NSMidY(vf) - 250), 800, 500) display:NO];
+  return was;
+}
 static void RunNewWindowLookCheck(MainWindowController* w, void (^done)(void)) {
   NSUInteger before = [MainWindowController openWindowCount];
+  NSRect was = RoomToCascade(w.window);
   [w newWindow:nil];
   After(0.6, ^{
     MainWindowController* w2 = nil;
@@ -1191,6 +1216,7 @@ static void RunNewWindowLookCheck(MainWindowController* w, void (^done)(void)) {
       [w3.window close];
       After(0.5, ^{
         BOOL closed = [MainWindowController openWindowCount] == before;
+        [w.window setFrame:was display:NO];
         std::printf("SELFTEST-NEWWINDOWLOOK cascade=%d pill=%d restored=%d closed=%d\n", cascade, pill, restored, closed);
         if (!(cascade && pill && restored && closed)) std::printf("SELFTEST-NEWWINDOWLOOK-DEBUG %s\n", dbg.UTF8String);
         std::fflush(stdout);
@@ -1208,6 +1234,7 @@ static void RunNewWindowLookCheck(MainWindowController* w, void (^done)(void)) {
 // wiped: closing it closes the window and forgets that profile.
 static void RunIncognitoLookCheck(MainWindowController* w, void (^done)(void)) {
   NSUInteger before = [MainWindowController openWindowCount], spacesBefore = w.spaces.count;
+  NSRect was = RoomToCascade(w.window);
   [w newIncognitoWindow:nil];
   After(1.0, ^{
     MainWindowController* iw = nil;
@@ -1231,6 +1258,7 @@ static void RunIncognitoLookCheck(MainWindowController* w, void (^done)(void)) {
       [iw.window close];
       After(0.5, ^{
         BOOL wiped = [MainWindowController openWindowCount] == before && [w incognitoWindowCount] == 0 && ![w incognitoContextAliveForTest];
+        [w.window setFrame:was display:NO];
         std::printf("SELFTEST-INCOGNITOLOOK window=%d frame=%d sidebar=%d apart=%d memory=%d wiped=%d\n", window, frame, sidebar,
                     apart, memory, wiped);
         if (!(window && frame && sidebar && apart && memory && wiped))

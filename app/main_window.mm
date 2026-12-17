@@ -2057,6 +2057,16 @@ static NSColor* SpaceTitleGlyphColor(void) {
 @end
 // The close, minimise and zoom buttons shown in the floating sidebar's own window (Chrome-style pages): AppKit's
 // standard buttons, acting on the browser window. As a group they show their glyphs together under the pointer.
+// The floating sidebar's and the edge strip's windows: placed exactly over the browser window, even where their shadow
+// room reaches under the menu bar or off the screen (AppKit would push them down, off their buttons; seen on CI).
+@interface UnconstrainedPanel : NSPanel
+@end
+@implementation UnconstrainedPanel
+- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
+  return frameRect;
+}
+@end
+
 @interface PeekWindowButtons : NSView
 @property(nonatomic) BOOL pointerInside;
 @end
@@ -12643,7 +12653,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     // Chrome-style pages are windows above this one; when the page reaches the left edge (full screen, Arc), the
     // strip gets a sliver of a window of its own above them, or the edge could never be hovered.
     if (!_edgePanel) {
-      _edgePanel = [[NSPanel alloc] initWithContentRect:NSZeroRect
+      _edgePanel = [[UnconstrainedPanel alloc] initWithContentRect:NSZeroRect
                                               styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -12687,7 +12697,7 @@ static NSColor* NewSpaceCreateColor(BOOL dark, BOOL enabled) {
     // (in this window's view it was under the page, so it couldn't be seen or clicked).
     const CGFloat pad = 24;  // room for its shadow
     if (!_peekPanel) {
-      _peekPanel = [[NSPanel alloc] initWithContentRect:NSZeroRect
+      _peekPanel = [[UnconstrainedPanel alloc] initWithContentRect:NSZeroRect
                                               styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
