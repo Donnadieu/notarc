@@ -1364,7 +1364,13 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                 NSString* oldTitle = t.title;
                 t.renamed = NO;
                 t.title = nil;
-                t.liveTitle = @"(3) Max Test Page";
+                // The page's own title becomes "(3) Max Test Page" too, and the check waits for the browser to report
+                // it: setting only liveTitle let a late report of the page's "Max Test Page" (showing the tab re-sends
+                // it) undo it mid-check on a loaded CI runner (PR #291's run 50046584089: titleFallback=0 tidyTitle=0).
+                t.liveTitle = nil;
+                [w runJS:@"document.title='(3) Max Test Page'" inItem:t];
+                WaitUntil(^{ return [t.liveTitle isEqualToString:@"(3) Max Test Page"]; }, 5, ^{
+                if (!t.liveTitle) t.liveTitle = @"(3) Max Test Page";
                 MaxSetTestModel(@"unavailable:off", nil);
                 NSMenuItem* tidyItem = nil;
                 for (NSMenuItem* top in NSApp.mainMenu.itemArray)
@@ -1381,6 +1387,10 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                   BOOL titleFallback = tidyEnabled && !ai0 && [title0 isEqualToString:@"Max Test Page"] && t.renamed &&
                                        [t.displayTitle isEqualToString:@"Max Test Page"] &&
                                        [undo2.undoActionName isEqualToString:@"Tidy Tab Title"];
+                  if (!titleFallback)
+                    std::printf("SELFTEST-MAXPAGE-DEBUG titleFallback enabled=%d ai=%d title=%s renamed=%d shown=%s live=%s undo=%s\n",
+                                tidyEnabled, ai0, title0.UTF8String ?: "-", t.renamed, t.displayTitle.UTF8String ?: "-",
+                                t.liveTitle.UTF8String ?: "-", undo2.undoActionName.UTF8String ?: "-");
                   if (titleFallback) [undo2 undo];
                   titleFallback = titleFallback && !t.renamed && [t.displayTitle isEqualToString:@"(3) Max Test Page"];
                   __block int titleCalls = 0;
@@ -1417,6 +1427,7 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
                     }];
                   }];
                 }];
+                });
               });
             }];
           });
