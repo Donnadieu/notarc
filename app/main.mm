@@ -90,6 +90,44 @@
   CefScopedSendingEvent scoper;
   [super sendEvent:event];
 }
+// A Chrome-style page is a child window of NotArc's window, and a click into it makes it the key window. Its responder
+// chain never reaches the browser window, and as an NSWindow it answers window commands itself: View > Show/Hide Sidebar
+// (Cmd-S) went grey after a click on the page (test Mac, Dec 17), as AppKit's own -toggleSidebar: found no sidebar in
+// it. Commands nothing in the page takes, or that only the page's window takes, go to the browser window it belongs to,
+// as in Arc. The page's own commands (Copy, Select All...) still go to the page.
+static NSWindow* OwningBrowserWindow(NSWindow* key) {
+  for (NSWindow* p = key.parentWindow; p; p = p.parentWindow)
+    if ([p.delegate isKindOfClass:MainWindowController.class]) return p;
+  return nil;
+}
+static id PageCommandTarget(id found, SEL action, NSWindow* key) {
+  NSWindow* owner = OwningBrowserWindow(key);
+  if (!owner || (found && found != key)) return found;
+  if ([owner.delegate respondsToSelector:action]) return owner.delegate;
+  if (found == key && [owner respondsToSelector:action]) return owner;
+  return found;
+}
+// Tests (SELFTEST-PAGEKEYMENU): the target a command finds with `key` as the key window, as AppKit looks it up (the key
+// window's responder chain, the window, its delegate), then as above.
+- (id)targetForAction:(SEL)action keyWindow:(NSWindow*)key {
+  id found = nil;
+  for (NSResponder* r = key.firstResponder; r && !found; r = r.nextResponder)
+    if ([r respondsToSelector:action]) found = r;
+  if (!found && [key respondsToSelector:action]) found = key;
+  if (!found && [key.delegate respondsToSelector:action]) found = key.delegate;
+  return PageCommandTarget(found, action, key);
+}
+- (id)targetForAction:(SEL)action to:(id)target from:(id)sender {
+  id found = [super targetForAction:action to:target from:sender];
+  return target ? found : PageCommandTarget(found, action, self.keyWindow);
+}
+- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
+  if (!target) {
+    id t = [self targetForAction:action to:nil from:sender];
+    if (t) return [super sendAction:action to:t from:sender];
+  }
+  return [super sendAction:action to:target from:sender];
+}
 - (void)terminate:(id)sender {
   NSUInteger active = [DownloadManager shared].inProgressCount;
   if (active && sender) {

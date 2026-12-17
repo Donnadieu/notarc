@@ -366,8 +366,11 @@ static BOOL PressMovesWindow(NSWindow* win, NSPoint p) {
 }
 
 // SELFTEST-WINDOWDRAGAREAS: where a press drags the window, as measured on Arc 1.177 (arcvm/sec2drag.json): the strip above
-// the card and the gaps in the sidebar's top row move it; the address pill, empty sidebar space under the tabs, the
-// bottom bar, the margins right of and below the card and the page don't.
+// the card and the gaps in the sidebar's top row move it; the address pill, the bottom bar, the margins right of and
+// below the card and the page don't. Empty sidebar space under the tabs moves it too: Arc moved its window from four
+// spots there with the pointer resting first (test Mac, Dec 17, one-at/vm/sec0probe-arc.json); sec2drag.json has the
+// same spot (120,650) once moving and once not, the "not" from a press with no hover before it. SELFTEST-WINDOWDRAG
+// (sidebarEmpty) says it moves too. The press is judged the way NotArc's window judges it.
 // Fields: one per spot, 1 when NotArc does what Arc does.
 static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   // In a Space of its own with one tab, so there's empty sidebar space under the rows.
@@ -379,7 +382,7 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   After(2, ^{
   NSWindow* win = w.window;
   NSDictionary<NSString*, NSNumber*>* arc = @{
-    @"topStrip" : @YES, @"sidebarTopGap" : @YES, @"pill" : @NO, @"emptyList" : @NO, @"bottomBarGap" : @NO,
+    @"topStrip" : @YES, @"sidebarTopGap" : @YES, @"pill" : @NO, @"emptyList" : @YES, @"bottomBarGap" : @NO,
     @"rightMargin" : @NO, @"bottomMargin" : @NO, @"page" : @NO
   };
   NSArray* order = @[ @"topStrip", @"sidebarTopGap", @"pill", @"emptyList", @"bottomBarGap", @"rightMargin", @"bottomMargin", @"page" ];
@@ -387,7 +390,10 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
   BOOL all = YES;
   for (NSString* k in order) {
     NSPoint p = [w dragProbePointForTest:k];
-    BOOL moves = PressMovesWindow(win, p);
+    // As NotArc's window decides it (NotArcBrowserWindow -sendEvent:): its own drag areas first, never from the page,
+    // else AppKit's rule.
+    BOOL moves = !NSEqualPoints(p, NSZeroPoint) &&
+                 ([w windowDragsFromPoint:p] || (![w pressIsOnPage:p] && PressMovesWindow(win, p)));
     BOOL ok = !NSEqualPoints(p, NSZeroPoint) && moves == arc[k].boolValue;
     all = all && ok;
     [line appendFormat:@" %@=%d", k, ok];
