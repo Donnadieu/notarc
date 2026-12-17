@@ -874,7 +874,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     if (SelfTestShard() == 2) {  // the second half: no hang check runs here, and filter lists and easel tools follow the
       gCrashTestDone = YES;      // late chain as soon as it's done
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
-      WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runEaselToolsSelfTest]; });
+      // After Arc Max too: the easel checks close their tabs ("Close Tab" on the sidebar's undo stack) while Max's
+      // Tidy Tab Title check reads and undoes that stack (PR #293's run 50080665829: titleFallback=0, undo=Close Tab).
+      WaitUntil(^{ return (BOOL)(gLateTestsDone && gMaxTestDone); }, 120, ^{ [self runEaselToolsSelfTest]; });
     }
     if (self.selfTestReload) {
       // Phase 2 (run by scripts/test-session-restore.sh): report what came back, then quit cleanly.
@@ -7663,7 +7665,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // (it needs the shown tab to itself); the multi-window check waits for gEaselToolsDone.
     if (!SelfTestShard())  // the second half (NOTARC_SELFTEST_SHARD=2) starts it right after its late chain
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 135 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        WaitUntil(^{ return gLateTestsDone; }, 60, ^{ [self runEaselToolsSelfTest]; });
+        WaitUntil(^{ return (BOOL)(gLateTestsDone && gMaxTestDone); }, 60, ^{ [self runEaselToolsSelfTest]; });  // after Max: see the shard 2 start
       });
     // Import Everything from Arc (#150, Nov 10 fixes): Arc's logins (cookies) are copied into each Space's CEF profile
     // with every field kept, a second import brings Arc's newer values, errors come back in plain words, and the
