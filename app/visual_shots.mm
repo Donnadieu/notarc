@@ -417,8 +417,9 @@ static VisualDragInfo* VisualDragOf(ArcItem* item, NSWindow* win, NSPoint loc) {
         SEL r = NSSelectorFromString(@"refreshSuggestions");
         ((void (*)(id, SEL))[c methodForSelector:r])(c, r);
       }
-    } else if ([cmd isEqual:@"library"]) {
-      [c showLibrary:nil];
+    } else if ([cmd isEqual:@"library"]) {  // library [section]: the Library, on a section if named (downloads, media...)
+      if (arg.length) [c showLibrarySection:arg];
+      else [c showLibrary:nil];
     } else if ([cmd isEqual:@"library-open"]) {
       [c openLibraryRowForTest:(NSUInteger)arg.integerValue];
     } else if ([cmd isEqual:@"site-controls"]) {

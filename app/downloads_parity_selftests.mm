@@ -9,6 +9,12 @@
 // Declared here, not in main_window.h, so the test doesn't make every file that includes that header rebuild.
 @interface MainWindowController (DownloadsParity)
 - (NSArray<LibraryEntry*>*)libraryEntries:(NSString*)sectionID;  // a Library section's rows
+- (NSString*)libraryBadgeForTest;                     // the Library button's download badge
+- (void)setLibraryButtonHoveredForTest:(BOOL)hovered;  // the pointer over the Library button
+- (NSString*)downloadsTrayState;
+- (void)closeDownloadsTrayForTest;
+- (LibraryPanelView*)libraryPanelForTest;
+- (void)hideLibrary;
 @end
 
 static void After(double secs, dispatch_block_t b) {
@@ -115,10 +121,144 @@ static void RunDownloadMenuCheck(MainWindowController* w, void (^done)(void)) {
   done();
 }
 
-void RunDownloadsParityChecks(MainWindowController* w, void (^done)(void)) { RunDownloadMenuCheck(w, done); }
+// The numbers in a "key=value key=value" description.
+static double Val(NSString* d, NSString* key) {
+  NSRange r = [d rangeOfString:[key stringByAppendingString:@"="]];
+  return r.location == NSNotFound ? -999 : [[d substringFromIndex:NSMaxRange(r)] doubleValue];
+}
+
+// SELFTEST-DOWNLOADLIST: Arc 1.177's Library > Downloads (shots/arc/9/downloads-list-*). kind: a finished file's line
+// is its kind (PDF, Image, Zip Archive, else Download). progress: one downloading reads "14.7/40.0 MB · 25s".
+// heading: the rows sit under a day heading ("Today"). rows: 56 pt rows with no fill at rest and a tile under the
+// pointer. ring: a file still downloading shows a ring with an arrow in place of its icon, and no bar. more: a "…"
+// button at the end of the hovered row, none at rest.
+static void RunDownloadListCheck(MainWindowController* w, void (^done)(void)) {
+  BOOL kind = [DownloadKindLabel(@"quarterly report.pdf") isEqual:@"PDF"] && [DownloadKindLabel(@"team photo.png") isEqual:@"Image"] &&
+              [DownloadKindLabel(@"big archive.zip") isEqual:@"Zip Archive"] && [DownloadKindLabel(@"notes.txt") isEqual:@"Download"] &&
+              [DownloadKindLabel(@"noext") isEqual:@"Download"];
+  NSString* p1 = DownloadProgressLabel(14700000, 40000000, 1000000);
+  NSString* p2 = DownloadProgressLabel(500, 2000, 0);
+  NSString* p3 = DownloadProgressLabel(2500000, 0, 0);
+  BOOL progress = [p1 isEqual:@"14.7/40.0 MB \u00b7 25s"] && [p2 isEqual:@"0.5/2.0 KB"] && [p3 isEqual:@"2.5 MB"];
+
+  DownloadManager* dm = DownloadManager.shared;
+  NSString* oldFolder = dm.folderOverride;
+  NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NotArcDownloadListTest"];
+  [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  dm.folderOverride = dir;
+  NSString* pdf = [dir stringByAppendingPathComponent:@"list-report.pdf"];
+  NSString* big = [dir stringByAppendingPathComponent:@"list-big.zip"];
+  [@"%PDF-1.4" writeToFile:pdf atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  [dm begin:900011 url:@"https://dl.example/list-report.pdf" path:pdf];
+  [dm update:900011 received:8 total:8 speed:0 path:pdf state:DownloadComplete];
+  [dm begin:900012 url:@"https://dl.example/list-big.zip" path:big];
+  [dm update:900012 received:14700000 total:40000000 speed:1000000 path:big state:DownloadInProgress];
+  NSString *finD = nil, *goD = nil;
+  BOOL dated = YES;
+  for (LibraryEntry* e in [w libraryEntries:@"downloads"]) {
+    if ([e.title isEqual:@"list-report.pdf"]) finD = e.detail, dated = dated && e.date;
+    if ([e.title isEqual:@"list-big.zip"]) goD = e.detail, dated = dated && e.date;
+  }
+  BOOL detail = [finD isEqual:@"PDF"] && [goD isEqual:p1] && dated;
+  [w showLibrarySection:@"downloads"];
+  After(0.6, ^{
+    LibraryPanelView* lib = [w libraryPanelForTest];
+    NSString* rest = [lib downloadRowsForTest:NO];
+    NSString* hover = [lib downloadRowsForTest:YES];
+    NSArray* r = [rest componentsSeparatedByString:@"|"];
+    NSArray* h = [hover componentsSeparatedByString:@"|"];
+    BOOL heading = r.count >= 3 && [r[0] isEqual:@"#Today"];
+    BOOL rows = r.count >= 3 && h.count == r.count;
+    BOOL ring = NO, more = rows;
+    for (NSUInteger i = 1; rows && i < r.count; ++i) {
+      rows = rows && Val(r[i], @"h") == 56 && Val(r[i], @"fill") == 0 && Val(h[i], @"fill") > 0.05;
+      more = more && Val(r[i], @"more") == 0 && Val(h[i], @"more") == 1;
+      if ([r[i] hasPrefix:@"list-big.zip"]) ring = Val(r[i], @"ring") == 1 && Val(r[i], @"bar") == 0 && Val(r[i], @"icon") == 0;
+    }
+    std::printf("SELFTEST-DOWNLOADLIST kind=%d progress=%d detail=%d heading=%d rows=%d ring=%d more=%d\n", kind, progress,
+                detail, heading, rows, ring, more);
+    if (!kind || !progress || !detail || !heading || !rows || !ring || !more)
+      std::printf("SELFTEST-DOWNLOADLIST-DEBUG p=%s,%s,%s fin=%s go=%s rest=%s hover=%s\n", p1.UTF8String, p2.UTF8String,
+                  p3.UTF8String, finD.UTF8String ?: "-", goD.UTF8String ?: "-", rest.UTF8String, hover.UTF8String);
+    std::fflush(stdout);
+    [w hideLibrary];
+    for (DownloadEntry* e in [dm.entries copy])
+      if (e.cefId == 900011 || e.cefId == 900012) [dm hide:e];
+    dm.folderOverride = oldFolder;
+    [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+    done();
+  });
+}
+
+// SELFTEST-DOWNLOADBADGE: Arc 1.177's sidebar while a file downloads (shots/arc/9/download-progress-*,
+// download-finished-*). ring: the Library button wears a 20 pt ring badge, its centre 9.5 pt right of and 12.5 pt above
+// the button's centre, its arc at the file's progress. file: once the file is done, the badge is the file's own icon
+// (a 32 pt icon: the document's ink about 23x30, centred 10 pt right of and 11.5 pt above the button's) for 30 s. none: no badge with no download going. hover: the pointer over the Library
+// button raises the latest downloads above it; the button's tip is "View Library".
+static void RunDownloadBadgeCheck(MainWindowController* w, void (^done)(void)) {
+  DownloadManager* dm = DownloadManager.shared;
+  NSString* oldFolder = dm.folderOverride;
+  NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"NotArcDownloadBadgeTest"];
+  [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  dm.folderOverride = dir;
+  NSString* before = [w libraryBadgeForTest];
+  NSString* big = [dir stringByAppendingPathComponent:@"badge-big.zip"];
+  [dm begin:900021 url:@"https://dl.example/badge-big.zip" path:big];
+  [dm update:900021 received:10000000 total:40000000 speed:1000000 path:big state:DownloadInProgress];
+  [w closeDownloadsTrayForTest];
+  After(0.3, ^{
+    NSString* going = [w libraryBadgeForTest];
+    BOOL ring = [going hasPrefix:@"ring"] && fabs(Val(going, @"progress") - 0.25) < 0.01 && Val(going, @"w") == 20 &&
+                fabs(Val(going, @"dx") - 9.5) < 0.6 && fabs(Val(going, @"dy") - 12.5) < 0.6;
+    [@"PK" writeToFile:big atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [dm update:900021 received:40000000 total:40000000 speed:0 path:big state:DownloadComplete];
+    After(0.3, ^{
+      NSString* fin = [w libraryBadgeForTest];
+      BOOL file = [fin hasPrefix:@"file"] && Val(fin, @"linger") == 30 && Val(fin, @"w") == 32 && Val(fin, @"h") == 32 &&
+                  fabs(Val(fin, @"dx") - 10) < 0.6 && fabs(Val(fin, @"dy") - 11.5) < 0.6;
+      BOOL none = [before hasPrefix:@"none"];
+      [w closeDownloadsTrayForTest];
+      [w setLibraryButtonHoveredForTest:YES];
+      NSString* tray = [w downloadsTrayState];
+      BOOL hover = [tray hasPrefix:@"tray=1"] && [w libraryBadgeForTest] && [[w libraryBadgeForTest] containsString:@"tip=View Library"];
+      [w setLibraryButtonHoveredForTest:NO];
+      [w closeDownloadsTrayForTest];
+      std::printf("SELFTEST-DOWNLOADBADGE ring=%d file=%d none=%d hover=%d\n", ring, file, none, hover);
+      if (!ring || !file || !none || !hover)
+        std::printf("SELFTEST-DOWNLOADBADGE-DEBUG before=%s going=%s fin=%s tray=%s\n", before.UTF8String, going.UTF8String,
+                    fin.UTF8String, tray.UTF8String);
+      std::fflush(stdout);
+      for (DownloadEntry* e in [dm.entries copy])
+        if (e.cefId == 900021) [dm hide:e];
+      dm.folderOverride = oldFolder;
+      [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+      done();
+    });
+  });
+}
+
+void RunDownloadsParityChecks(MainWindowController* w, void (^done)(void)) {
+  RunDownloadMenuCheck(w, ^{
+    RunDownloadListCheck(w, ^{ RunDownloadBadgeCheck(w, done); });
+  });
+}
 
 BOOL RunDownloadsParitySelfTest(MainWindowController* window, NSString* only, void (^done)(void)) {
+  if ([only isEqual:@"downloadlist"]) {
+    After(3, ^{ RunDownloadListCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqual:@"downloadbadge"]) {
+    After(3, ^{ RunDownloadBadgeCheck(window, done); });
+    return YES;
+  }
   if (![@[ @"downloads9", @"downloadmenu" ] containsObject:only ?: @""]) return NO;
+  if ([only isEqual:@"downloads9"]) {
+    After(3, ^{ RunDownloadsParityChecks(window, done); });
+    return YES;
+  }
   After(3, ^{ RunDownloadMenuCheck(window, done); });
   return YES;
 }

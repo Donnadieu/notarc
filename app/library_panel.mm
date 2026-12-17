@@ -2,6 +2,7 @@
 #import "app/library_panel.h"
 
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <initializer_list>
 
 NSString* ArchiveGroupTitle(NSDate* when, NSDate* now, NSCalendar* cal) {
@@ -23,6 +24,80 @@ NSString* ArchiveGroupTitle(NSDate* when, NSDate* now, NSCalendar* cal) {
   f.dateFormat = sameYear ? @"LLLL" : @"LLLL yyyy";
   return [f stringFromDate:when];
 }
+
+NSString* DownloadKindLabel(NSString* fileName) {
+  NSString* ext = fileName.pathExtension.lowercaseString;
+  UTType* t = ext.length ? [UTType typeWithFilenameExtension:ext] : nil;
+  if (!t) return @"Download";
+  if ([t conformsToType:UTTypePDF]) return @"PDF";
+  if ([t conformsToType:UTTypeImage]) return @"Image";
+  if ([t conformsToType:UTTypeZIP]) return @"Zip Archive";
+  return @"Download";  // Arc 1.177: notes.txt reads "Download"
+}
+
+NSString* DownloadProgressLabel(int64_t received, int64_t total, int64_t speed) {
+  int64_t ref = total > 0 ? total : received;
+  double unit = ref >= 1000000000 ? 1e9 : ref >= 1000000 ? 1e6 : 1e3;
+  NSString* name = unit == 1e9 ? @"GB" : unit == 1e6 ? @"MB" : @"KB";
+  if (total <= 0) return [NSString stringWithFormat:@"%.1f %@", received / unit, name];
+  NSString* s = [NSString stringWithFormat:@"%.1f/%.1f %@", received / unit, total / unit, name];
+  if (speed <= 0 || received >= total) return s;
+  long long left = llround((double)(total - received) / speed);
+  NSString* t = left < 60 ? [NSString stringWithFormat:@"%llds", left]
+                          : left < 3600 ? [NSString stringWithFormat:@"%lldm", (left + 30) / 60]
+                                        : [NSString stringWithFormat:@"%lldh", (left + 1800) / 3600];
+  return [NSString stringWithFormat:@"%@ \u00b7 %@", s, t];
+}
+
+@implementation DownloadRingView
+- (NSView*)hitTest:(NSPoint)p { return nil; }
+- (BOOL)isFlipped { return NO; }
+- (void)setProgress:(double)p { _progress = p; self.needsDisplay = YES; }
+- (void)setColor:(NSColor*)c { _color = c; self.needsDisplay = YES; }
+- (void)setFileIcon:(NSImage*)i { _fileIcon = i; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)dirty {
+  NSRect b = self.bounds;
+  if (_fileIcon) {
+    [_fileIcon drawInRect:b fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+    return;
+  }
+  NSColor* c = _color ?: NSColor.controlAccentColor;
+  // Arc 1.177 (shots/arc/9/download-progress-*): a pale disc with a pale track, the arc from 12 o'clock clockwise.
+  NSRect disc = NSInsetRect(b, 1, 1);
+  [NSColor.whiteColor setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+  [[c colorWithAlphaComponent:0.12] setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+  NSPoint mid = NSMakePoint(NSMidX(b), NSMidY(b));
+  CGFloat r = NSWidth(disc) / 2 - 1;
+  NSBezierPath* track = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(disc, 1, 1)];
+  track.lineWidth = 2;
+  [[c colorWithAlphaComponent:0.3] setStroke];
+  [track stroke];
+  double p = MAX(0, MIN(1, _progress));
+  if (p > 0) {
+    NSBezierPath* arc = [NSBezierPath bezierPath];
+    [arc appendBezierPathWithArcWithCenter:mid radius:r startAngle:90 endAngle:90 - 360 * p clockwise:YES];
+    arc.lineWidth = 2;
+    arc.lineCapStyle = NSLineCapStyleRound;
+    [c setStroke];
+    [arc stroke];
+  }
+  NSImageSymbolConfiguration* cfg = [NSImageSymbolConfiguration configurationWithPointSize:NSWidth(b) * 0.42
+                                                                                    weight:NSFontWeightBold];
+  NSImage* arrow = [[NSImage imageWithSystemSymbolName:@"arrow.down" accessibilityDescription:nil] imageWithSymbolConfiguration:cfg];
+  if (arrow) {
+    NSImage* tinted = [NSImage imageWithSize:arrow.size flipped:NO drawingHandler:^BOOL(NSRect r2) {
+      [arrow drawInRect:r2];
+      [c set];
+      NSRectFillUsingOperation(r2, NSCompositingOperationSourceAtop);
+      return YES;
+    }];
+    NSSize s = arrow.size;
+    [tinted drawInRect:NSMakeRect(mid.x - s.width / 2, mid.y - s.height / 2, s.width, s.height)];
+  }
+}
+@end
 
 NSString* const kLibraryHome = @"home";
 
@@ -59,6 +134,8 @@ static BOOL PanelIsDark(NSView* v) {
   NSTextField* _status;
   NSView* _barTrack;
   NSView* _barFill;
+  DownloadRingView* _ring;
+  NSButton* _more;
   double _progress;
   void (^_open)(void);
 }
@@ -81,11 +158,37 @@ static BOOL PanelIsDark(NSView* v) {
   _barFill.wantsLayer = YES;
   _barFill.layer.cornerRadius = 1.5;
   [_barTrack addSubview:_barFill];
-  for (NSView* v in @[ _icon, _name, _status, _barTrack ]) [self addSubview:v];
+  // Arc 1.177: a file still downloading shows the ring in its icon's place, and its row a "…" button under the pointer.
+  _ring = [[DownloadRingView alloc] initWithFrame:NSZeroRect];
+  _ring.hidden = YES;
+  _more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"]
+                             target:self action:@selector(moreClicked:)];
+  _more.bordered = NO;
+  _more.toolTip = @"More";
+  _more.hidden = YES;
+  for (NSView* v in @[ _icon, _ring, _name, _status, _barTrack, _more ]) [self addSubview:v];
+  _barTrack.hidden = YES;
   self.identifier = @"downloadCard";
   return self;
 }
 - (BOOL)hasProgressBar { return !_barTrack.hidden; }
+- (void)moreClicked:(NSButton*)b {
+  NSMenu* m = _menu ? _menu() : nil;
+  if (m) [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(b.bounds) + 2) inView:b];
+}
+- (void)setHovered:(BOOL)h {
+  _hover = h;
+  _more.hidden = !h || !_menu;
+  self.needsLayout = YES;
+  [self applyFill];
+}
+- (void)setHoveredForTest:(BOOL)h { [self setHovered:h]; }
+- (NSString*)lookForTest {
+  NSColor* f = self.layer.backgroundColor ? [NSColor colorWithCGColor:self.layer.backgroundColor] : nil;
+  return [NSString stringWithFormat:@"h=%.0f fill=%.2f ring=%d bar=%d more=%d icon=%d", NSHeight(self.frame),
+                                    f ? f.alphaComponent : 0, !_ring.hidden, !_barTrack.hidden, !_more.hidden,
+                                    !_icon.hidden && _icon.image != nil];
+}
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
   for (NSTrackingArea* t in self.trackingAreas) [self removeTrackingArea:t];
@@ -94,8 +197,8 @@ static BOOL PanelIsDark(NSView* v) {
                                                        owner:self
                                                     userInfo:nil]];
 }
-- (void)mouseEntered:(NSEvent*)e { _hover = YES; [self applyFill]; }
-- (void)mouseExited:(NSEvent*)e { _hover = NO; [self applyFill]; }
+- (void)mouseEntered:(NSEvent*)e { [self setHovered:YES]; }
+- (void)mouseExited:(NSEvent*)e { [self setHovered:NO]; }
 - (void)mouseDown:(NSEvent*)e {
   _dragged = NO;
   _downAt = e.locationInWindow;
@@ -125,8 +228,8 @@ static BOOL PanelIsDark(NSView* v) {
   NSColor* c;
   if (_solid)  // Arc 1.169: DownloadItemBackground white / 0.05, Hovered 0.96 / 0.12
     c = dark ? [NSColor colorWithWhite:_hover ? 0.12 : 0.05 alpha:1] : [NSColor colorWithWhite:_hover ? 0.96 : 1 alpha:1];
-  else
-    c = dark ? [NSColor colorWithWhite:1 alpha:_hover ? 0.14 : 0.07] : [NSColor colorWithWhite:1 alpha:_hover ? 0.75 : 0.45];
+  else  // Arc 1.177's Library list: no fill at rest, a tile under the pointer (178,199,228 on 194,216,250; dark 40,50,81 on 10,30,65)
+    c = !_hover ? NSColor.clearColor : dark ? [NSColor colorWithWhite:1 alpha:0.12] : [NSColor colorWithWhite:0 alpha:0.08];
   self.layer.backgroundColor = c.CGColor;
   _barTrack.layer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:0.12].CGColor;
   _barFill.layer.backgroundColor = NSColor.controlAccentColor.CGColor;
@@ -139,7 +242,11 @@ static BOOL PanelIsDark(NSView* v) {
   _status.stringValue = e.detail ?: @"";
   _status.textColor = [tc colorWithAlphaComponent:0.5];
   _progress = e.progress;
-  _barTrack.hidden = e.progress < 0;
+  _barTrack.hidden = YES;  // Arc: the ring shows the progress, no bar
+  _ring.hidden = e.progress < 0;
+  _icon.hidden = !_ring.hidden;
+  _ring.progress = MAX(0, e.progress);
+  _ring.color = _ringColor;
   _open = [e.open copy];
   _menu = [e.menu copy];
   _dragPath = [e.dragPath copy];
@@ -150,10 +257,14 @@ static BOOL PanelIsDark(NSView* v) {
 - (void)layout {
   [super layout];
   CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
-  _icon.frame = NSMakeRect(10, (H - 28) / 2, 28, 28);
+  // Arc 1.177: the icon centred 21 pt in, the text from 43 pt, the ring 26 pt across.
+  _icon.frame = NSMakeRect(7, (H - 28) / 2, 28, 28);
+  _ring.frame = NSMakeRect(8, (H - 26) / 2, 26, 26);
   BOOL bar = !_barTrack.hidden;
-  _name.frame = NSMakeRect(46, H / 2 + (bar ? 3 : 1), W - 56, 17);
-  _status.frame = NSMakeRect(46, H / 2 - (bar ? 13 : 16), W - 56, 14);
+  CGFloat textW = W - 51 - (_more.hidden ? 0 : 26);
+  _name.frame = NSMakeRect(43, H / 2 + (bar ? 3 : 1), textW, 17);
+  _status.frame = NSMakeRect(43, H / 2 - (bar ? 13 : 16), textW, 14);
+  _more.frame = NSMakeRect(W - 32, (H - 24) / 2, 24, 24);
   _barTrack.frame = NSMakeRect(46, 8, W - 58, 3);
   _barFill.frame = NSMakeRect(0, 0, round((W - 58) * MAX(0.02, MIN(1, _progress))), 3);
 }
@@ -299,6 +410,7 @@ static NSString* TileTitleFor(NSString* section) {
 }
 
 static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
+static const CGFloat kDownloadRowH = 56;  // Arc 1.177: Library > Downloads rows 56 pt apart (shots/arc/9/downloads-list-*)
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if (!(self = [super initWithFrame:frame])) return nil;
@@ -531,9 +643,17 @@ static const CGFloat kHeaderH = 34, kSearchH = 32, kRowH = 41, kHeadingH = 30;
     NSString* q = _search.stringValue.lowercaseString ?: @"";
     NSMutableArray* entries = [NSMutableArray arrayWithArray:self.entriesProvider ? self.entriesProvider(_section) : @[]];
     if ([_section isEqual:@"easels"] && self.entriesProvider) [entries addObjectsFromArray:self.entriesProvider(@"notes")];
+    NSCalendar* cal = NSCalendar.currentCalendar;
+    NSDate* now = [NSDate date];
+    NSString* last = nil;
     for (LibraryEntry* e in entries) {
       NSString* hay = [NSString stringWithFormat:@"%@ %@", e.title ?: @"", e.searchText ?: e.detail ?: @""].lowercaseString;
       if (q.length && ![hay containsString:q]) continue;
+      if (e.date) {  // Arc 1.177's Downloads: the files under day headings, as the Archive ("Today")
+        NSString* g = ArchiveGroupTitle(e.date, now, cal);
+        if (![g isEqualToString:last]) [rows addObject:g];
+        last = g;
+      }
       [rows addObject:e];
       ++count;
     }
@@ -621,6 +741,26 @@ static NSString* RGBAText(NSColor* c) {
     if ([r isKindOfClass:NSString.class]) [out addObject:r];
   return out;
 }
+- (NSString*)downloadRowsForTest:(BOOL)hovered {
+  [self layoutSubtreeIfNeeded];
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSInteger i = 0; i < (NSInteger)_rows.count; ++i) {
+    id r = _rows[(NSUInteger)i];
+    if ([r isKindOfClass:NSString.class]) {
+      [out addObject:[@"#" stringByAppendingString:r]];
+      continue;
+    }
+    if (![r isKindOfClass:LibraryEntry.class] || !((LibraryEntry*)r).card) continue;
+    NSView* box = [_table viewAtColumn:0 row:i makeIfNecessary:YES];
+    DownloadCardView* card = nil;
+    for (NSView* v in box.subviews)
+      if ([v isKindOfClass:DownloadCardView.class]) card = (DownloadCardView*)v;
+    [card setHoveredForTest:hovered];
+    [card layoutSubtreeIfNeeded];
+    [out addObject:[NSString stringWithFormat:@"%@ %@", ((LibraryEntry*)r).title, card ? card.lookForTest : @"-"]];
+  }
+  return [out componentsJoinedByString:@"|"];
+}
 - (NSString*)styleDescription {
   [self layoutSubtreeIfNeeded];
   if (NSHeight(_searchBox.frame) == 0) [self layout];
@@ -699,7 +839,7 @@ static NSString* RGBAText(NSColor* c) {
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)t { return (NSInteger)_rows.count; }
 - (CGFloat)tableView:(NSTableView*)t heightOfRow:(NSInteger)row {
   id r = _rows[(NSUInteger)row];
-  if ([r isKindOfClass:LibraryEntry.class] && ((LibraryEntry*)r).card) return 58;
+  if ([r isKindOfClass:LibraryEntry.class] && ((LibraryEntry*)r).card) return kDownloadRowH;
   return [r isKindOfClass:NSString.class] ? kHeadingH : kRowH;
 }
 - (BOOL)tableView:(NSTableView*)t shouldSelectRow:(NSInteger)row { return ![_rows[(NSUInteger)row] isKindOfClass:NSString.class]; }
@@ -730,9 +870,10 @@ static NSString* RGBAText(NSColor* c) {
     return box;
   }
   if ([r isKindOfClass:LibraryEntry.class] && ((LibraryEntry*)r).card) {  // the card draws its own fill
-    NSView* box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, 58)];
-    DownloadCardView* card = [[DownloadCardView alloc] initWithFrame:NSMakeRect(0, 3, W, 52) solid:NO];
+    NSView* box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, kDownloadRowH)];
+    DownloadCardView* card = [[DownloadCardView alloc] initWithFrame:NSMakeRect(0, 0, W, kDownloadRowH) solid:NO];
     card.autoresizingMask = NSViewWidthSizable;
+    card.ringColor = _accentColor;
     [card showEntry:r textColor:_textColor];
     [box addSubview:card];
     return box;
