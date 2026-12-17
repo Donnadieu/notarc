@@ -874,7 +874,9 @@ static void SelfTestMakeWebData(NSString* path, NSData* key, BOOL typeTokens, NS
     if (SelfTestShard() == 2) {  // the second half: no hang check runs here, and filter lists and easel tools follow the
       gCrashTestDone = YES;      // late chain as soon as it's done
       WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runFilterListsSelfTest]; });
-      WaitUntil(^{ return gLateTestsDone; }, 120, ^{ [self runEaselToolsSelfTest]; });
+      // After Arc Max too: the easel checks close their tabs ("Close Tab" on the sidebar's undo stack) while Max's
+      // Tidy Tab Title check reads and undoes that stack (PR #293's run 50080665829: titleFallback=0, undo=Close Tab).
+      WaitUntil(^{ return (BOOL)(gLateTestsDone && gMaxTestDone); }, 120, ^{ [self runEaselToolsSelfTest]; });
     }
     if (self.selfTestReload) {
       // Phase 2 (run by scripts/test-session-restore.sh): report what came back, then quit cleanly.
@@ -2142,6 +2144,10 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
         double ct0 = pre.count == 2 ? pre[0].doubleValue : -1, dur = pre.count == 2 ? pre[1].doubleValue : 0;
         CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
         [w setMediaCardHoveredForTest:YES];  // the pointer is on the card: the reopen button shows
+        // ...once the card knows its tab has a video: case=space's tab is in another Space and profile, and on a busy CI
+        // Mac that poll came late, so the click found the button still hidden (PR #294's run 50084080576: hit=hidden).
+        WaitUntil(^{ [w pollMediaNow]; [w setMediaCardHoveredForTest:YES];
+                     return (BOOL)[w.miniPlayerState containsString:@"reopen=1"]; }, 6, ^{
         NSString* hit = [w clickMiniPlayerControl:@"reopen"];
         WaitUntil(floating, 6, ^{
           BOOL floated = floating();
@@ -2172,6 +2178,7 @@ static NSString* SelfTestDragInPage(NSView* root, NSPoint from, NSPoint to) {
             [w runJS:@"document.title='Media test page'" inItem:t];
             next();
           });
+        });
         });
       });
     });
@@ -7663,7 +7670,7 @@ static BOOL FavHueIn(float h, float lo, float hi) { return lo <= hi ? (h >= lo &
     // (it needs the shown tab to itself); the multi-window check waits for gEaselToolsDone.
     if (!SelfTestShard())  // the second half (NOTARC_SELFTEST_SHARD=2) starts it right after its late chain
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 135 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        WaitUntil(^{ return gLateTestsDone; }, 60, ^{ [self runEaselToolsSelfTest]; });
+        WaitUntil(^{ return (BOOL)(gLateTestsDone && gMaxTestDone); }, 60, ^{ [self runEaselToolsSelfTest]; });  // after Max: see the shard 2 start
       });
     // Import Everything from Arc (#150, Nov 10 fixes): Arc's logins (cookies) are copied into each Space's CEF profile
     // with every field kept, a second import brings Arc's newer values, errors come back in plain words, and the

@@ -426,6 +426,10 @@ static void RunWindowDragCheck(MainWindowController* w, void (^done)(void)) {
 // Fields: bar (shown while loading), centred, aboveCard (in the top margin, not on the page), size, stop (reload is an
 // X that stops), noRowSpinner, gone (bar hidden after), reloadBack (the arrow back, reloading).
 static void RunLoadingBarCheck(MainWindowController* w, void (^done)(void)) {
+  // Starts once the shown page has really finished loading: the drag check before it switches Space and back, and on a
+  // busy CI Mac that page's own load ended after the faked one and put the bar back (PR #294's run 50084080576:
+  // gone=0 reloadBack=0, the reload button still Stop).
+  WaitUntil(^{ return (BOOL)(w.shownItem && !w.shownItem.loading); }, 10, ^{
   ArcItem* tab = w.shownItem;
   [w setItem:tab loadingForTest:YES];
   After(0.3, ^{
@@ -452,6 +456,7 @@ static void RunLoadingBarCheck(MainWindowController* w, void (^done)(void)) {
       std::fflush(stdout);
       done();
     });
+  });
   });
 }
 
