@@ -719,6 +719,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (void)hideUpdateBannerForTest;
 - (IBAction)restartToUpdate:(id)sender;
 - (NSString*)findBarStyle;                      // tests (V35)
+// Tests (section 18): "size=300x32 radius=8 top=10 right=10 light=FAFBFF dark=131C31 glass=1 arrows=arrow.up,arrow.down
+// line=1 close=1 countRed=0" (arrows=none and countRed=1 while nothing is found).
+- (NSString*)findBarLook;
 - (IBAction)closeFindBar:(id)sender;
 - (NSString*)splitRowStateForItem:(ArcItem*)split;  // tests (V19)
 - (NSString*)loadingIndicatorStateForItem:(ArcItem*)item;  // tests (V9)

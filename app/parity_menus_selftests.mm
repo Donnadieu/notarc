@@ -590,9 +590,9 @@ static void FindSteps(MainWindowController* w, NSTextField* label, NSArray<NSStr
   });
 }
 
-// SELFTEST-FINDKEYS: find in page by Arc's keys. open: Cmd+F opens the bar; count: three matches read "1 of 3";
-// next: Cmd+G steps to "2 of 3", "3 of 3", then wraps to "1 of 3"; previous: Shift+Cmd+G steps back to "3 of 3";
-// none: a word that isn't there reads "No matches"; escape: Esc in the field closes the bar; noCmdE: Use Selection
+// SELFTEST-FINDKEYS: find in page by Arc's keys. open: Cmd+F opens the bar; count: three matches read "1/3" (Arc's
+// words, shots/arc/18/find-typed-*); next: Cmd+G steps to "2/3", "3/3", then wraps to "1/3"; previous: Shift+Cmd+G
+// steps back to "3/3"; none: a word that isn't there reads "NOT FOUND"; escape: Esc in the field closes the bar; noCmdE: Use Selection
 // to Find has no key, as in Arc (Cmd+E isn't Arc's).
 static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://find.example/",
@@ -601,7 +601,7 @@ static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
   ArcItem* t = [w shownItem];
   MenusPollTitle(t, @"find", 16, ^(NSString*) {
   // The title comes in with the page's head, before its body is laid out: on main's run 49848569164 (Dec 16) the first
-  // Cmd+G found nothing ("No matches", then "2 of 3"...). So find only once the page has finished loading.
+  // Cmd+G found nothing ("NOT FOUND", then "2/3"...). So find only once the page has finished loading.
   MenusWaitUntil(^{ return (BOOL)!t.loading; }, 40, ^{
     NSMenuItem* kf = Press(w, @"⌘F");
     NSSearchField* field = nil;
@@ -612,14 +612,37 @@ static void RunFindKeysCheck(MainWindowController* w, void (^done)(void)) {
     label.stringValue = @"";
     NSMutableArray<NSString*>* seen = [NSMutableArray array];
     FindSteps(w, label, @[ @"⌘G", @"⌘G", @"⌘G", @"⌘G", @"⇧⌘G" ], 0, seen, ^{
-      NSArray* want = @[ @"1 of 3", @"2 of 3", @"3 of 3", @"1 of 3", @"3 of 3" ];
+      NSArray* want = @[ @"1/3", @"2/3", @"3/3", @"1/3", @"3/3" ];
+      NSString* lookFound = w.findBarLook;  // a match on screen: count and arrows
       BOOL count = seen.count > 0 && [seen[0] isEqual:want[0]];
       BOOL next = seen.count >= 4 && [[seen subarrayWithRange:NSMakeRange(1, 3)] isEqual:[want subarrayWithRange:NSMakeRange(1, 3)]];
       BOOL previous = seen.count >= 5 && [seen[4] isEqual:want[4]];
       field.stringValue = @"zebra";
       Press(w, @"⌘G");
-      MenusWaitUntil(^{ return (BOOL)[label.stringValue isEqualToString:@"No matches"]; }, 30, ^{
-        BOOL none = [label.stringValue isEqualToString:@"No matches"];
+      MenusWaitUntil(^{ return (BOOL)[label.stringValue isEqualToString:@"NOT FOUND"]; }, 30, ^{
+        BOOL none = [label.stringValue isEqualToString:@"NOT FOUND"];
+        // SELFTEST-FINDBARLOOK (section 18, Arc 1.177 shots/arc/18/find-*): a 300x32 bar with 8 pt corners, 10 pt below
+        // the page card's top and 10 pt in from its right; #FAFBFF in light, #131C31 in dark; magnifier, field, "1/3",
+        // up and down arrows, a thin line and an x. No match: the count and arrows give way to red "NOT FOUND" capitals.
+        NSString* lookNone = w.findBarLook;
+        NSDictionary* (^parse)(NSString*) = ^NSDictionary*(NSString* l) {
+          NSMutableDictionary* d = [NSMutableDictionary dictionary];
+          for (NSString* kv in [l componentsSeparatedByString:@" "]) {
+            NSArray* p = [kv componentsSeparatedByString:@"="];
+            if (p.count == 2) d[p[0]] = p[1];
+          }
+          return d;
+        };
+        NSDictionary* f = parse(lookFound), *n = parse(lookNone);
+        BOOL size = [f[@"size"] isEqual:@"300x32"] && [f[@"radius"] isEqual:@"8"];
+        BOOL place = [f[@"top"] isEqual:@"10"] && [f[@"right"] isEqual:@"10"];
+        BOOL fill = [f[@"light"] isEqual:@"FAFBFF"] && [f[@"dark"] isEqual:@"131C31"];
+        BOOL parts = [f[@"glass"] isEqual:@"1"] && [f[@"arrows"] isEqual:@"arrow.up,arrow.down"] &&
+                     [f[@"line"] isEqual:@"1"] && [f[@"close"] isEqual:@"1"];
+        BOOL notFound = [n[@"arrows"] isEqual:@"none"] && [n[@"countRed"] isEqual:@"1"] && [f[@"countRed"] isEqual:@"0"];
+        std::printf("SELFTEST-FINDBARLOOK size=%d place=%d fill=%d parts=%d notFound=%d\n", size, place, fill, parts, notFound);
+        if (!(size && place && fill && parts && notFound))
+          std::printf("SELFTEST-FINDBARLOOK-DEBUG found=[%s] none=[%s]\n", lookFound.UTF8String, lookNone.UTF8String);
         NSTextView* editor = (NSTextView*)[bar fieldEditor:YES forObject:field];
         [(id<NSControlTextEditingDelegate>)w control:field textView:editor doCommandBySelector:@selector(cancelOperation:)];
         BOOL escape = !bar.isVisible && !MenusFindBar(w, nil, nil);

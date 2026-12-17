@@ -229,6 +229,27 @@ static NSColor* gCommandPillColor;
 }
 @end
 
+// Arc 1.177's find bar (shots/arc/18/find-*): #FAFBFF in light, #131C31 (navy) in dark, 8 pt corners, a soft shadow.
+@interface FindBarCardView : CommandCardView
+@end
+@implementation FindBarCardView
+- (void)updateLayer {
+  BOOL dark = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  self.layer.cornerRadius = 8;
+  self.layer.masksToBounds = YES;
+  self.layer.backgroundColor = (dark ? [NSColor colorWithSRGBRed:19 / 255.0 green:28 / 255.0 blue:49 / 255.0 alpha:1]
+                                     : [NSColor colorWithSRGBRed:250 / 255.0 green:251 / 255.0 blue:1 alpha:1]).CGColor;
+  self.layer.borderWidth = 0;
+}
+@end
+static NSColor* FindBarFill(BOOL dark) {
+  return dark ? [NSColor colorWithSRGBRed:19 / 255.0 green:28 / 255.0 blue:49 / 255.0 alpha:1]
+              : [NSColor colorWithSRGBRed:250 / 255.0 green:251 / 255.0 blue:1 alpha:1];
+}
+// FindInPageError (#c93333 in Display P3; reads #DB1929 on screen).
+static NSColor* FindBarErrorColor(void) { return [NSColor colorWithDisplayP3Red:0xc9 / 255.0 green:0x33 / 255.0 blue:0x33 / 255.0 alpha:1]; }
+
 // Omar, Nov 11 (V71): Arc's command bar card itself (the big new-tab bar and the pill's dropdown) is see-through: a
 // blur of what's behind under a neutral tint (dark ~#1A181B at 80%, light near-white at 92%), measured from Omar's
 // Arc 1.169 screenshot and Arc's own new-tab video, so the Space's colour shows through; 10 pt corners, a brighter
@@ -8282,27 +8303,31 @@ static NSString* AdBlockSiteKey(NSString* host) {
 - (IBAction)actualSize:(id)sender { [self stepZoom:0]; }
 - (double)currentZoomLevel { auto b = [self currentBrowser]; return b ? b->GetHost()->GetZoomLevel() : 0; }
 
-// Arc's find bar: a small rounded floating bar at the page card's top-right: field, match count, up / down
-// arrows and a close button.
+// Arc's find bar (Arc 1.177, shots/arc/18/find-*): a 300x32 floating bar 10 pt below the page card's top and 10 pt in
+// from its right: magnifier, field, the count ("1/2") with up and down arrows, a thin line and an x. With no match the
+// count and arrows give way to red "NOT FOUND" capitals.
+static const CGFloat kFindBarWidth = 300, kFindBarHeight = 32, kFindBarInset = 10;
 - (IBAction)findInPage:(id)sender {
   if (!_findBar) {
-    _findBar = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 360, 40)
+    const CGFloat W = kFindBarWidth, H = kFindBarHeight;
+    _findBar = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, W, H)
                                           styleMask:NSWindowStyleMaskBorderless
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _findBar.backgroundColor = NSColor.clearColor;
     _findBar.opaque = NO;
     _findBar.hasShadow = YES;
-    NSView* card = [[CommandCardView alloc] initWithFrame:NSMakeRect(0, 0, 360, 40)];
+    NSView* card = [[FindBarCardView alloc] initWithFrame:NSMakeRect(0, 0, W, H)];
     card.wantsLayer = YES;
     card.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_findBar.contentView addSubview:card];
     NSImageView* glass = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil]];
-    glass.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+    glass.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightRegular];
     glass.contentTintColor = NSColor.secondaryLabelColor;
-    glass.frame = NSMakeRect(12, 12, 16, 16);
+    glass.frame = NSMakeRect(10, 8, 16, 16);
+    glass.identifier = @"findGlass";
     [_findBar.contentView addSubview:glass];
-    _findField = [[NSSearchField alloc] initWithFrame:NSMakeRect(32, 10, 188, 20)];
+    _findField = [[NSSearchField alloc] initWithFrame:NSMakeRect(32, 6, 112, 20)];
     _findField.placeholderString = @"Find in page";
     _findField.delegate = (id<NSSearchFieldDelegate>)self;
     _findField.sendsSearchStringImmediately = YES;
@@ -8314,28 +8339,45 @@ static NSString* AdBlockSiteKey(NSString* host) {
     ((NSSearchFieldCell*)_findField.cell).cancelButtonCell = nil;
     [_findBar.contentView addSubview:_findField];
     _findLabel = [NSTextField labelWithString:@""];
-    _findLabel.frame = NSMakeRect(222, 12, 66, 16);
+    _findLabel.frame = NSMakeRect(148, 8, 60, 16);  // Arc: the count ends 92 pt from the bar's right
     _findLabel.alignment = NSTextAlignmentRight;
     _findLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
-    _findLabel.textColor = NSColor.secondaryLabelColor;
+    _findLabel.textColor = NSColor.labelColor;
     [_findBar.contentView addSubview:_findLabel];
-    CGFloat x = 292;
-    for (NSArray* d in @[ @[ @"chevron.up", @"findPrevious:", @"Previous" ], @[ @"chevron.down", @"findNext:", @"Next" ],
-                          @[ @"xmark", @"closeFindBar:", @"Close" ] ]) {
+    CGFloat x = 215;  // Arc: arrows centred 74 and 48 pt from the right
+    for (NSArray* d in @[ @[ @"arrow.up", @"findPrevious:", @"Previous" ], @[ @"arrow.down", @"findNext:", @"Next" ] ]) {
       NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:d[0] accessibilityDescription:d[2]]
                                        target:self action:NSSelectorFromString(d[1])];
       b.bordered = NO;
       b.toolTip = d[2];
-      b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightSemibold];
-      b.contentTintColor = NSColor.secondaryLabelColor;
-      b.frame = NSMakeRect(x, 8, 22, 24);
+      b.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+      b.contentTintColor = NSColor.labelColor;
+      b.frame = NSMakeRect(x, 4, 22, 24);
       b.tag = 91;
+      b.identifier = d[0];
       [_findBar.contentView addSubview:b];
-      x += 22;
+      x += 26;
     }
+    NSBox* line = [[NSBox alloc] initWithFrame:NSMakeRect(W - 30, 8, 1, 16)];  // FindInPageSeparator
+    line.boxType = NSBoxCustom;
+    line.borderWidth = 0;
+    line.fillColor = [NSColor colorWithWhite:0.5 alpha:0.25];
+    line.identifier = @"findLine";
+    [_findBar.contentView addSubview:line];
+    NSButton* close = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close"]
+                                         target:self action:@selector(closeFindBar:)];
+    close.bordered = NO;
+    close.toolTip = @"Close";
+    close.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+    close.contentTintColor = NSColor.labelColor;
+    close.frame = NSMakeRect(W - 28, 4, 24, 24);
+    close.tag = 91;
+    close.identifier = @"findClose";
+    [_findBar.contentView addSubview:close];
   }
   NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
-  [_findBar setFrameOrigin:NSMakePoint(NSMaxX(card) - 360 - 10, NSMaxY(card) - 40 - 10)];
+  [_findBar setFrameOrigin:NSMakePoint(NSMaxX(card) - kFindBarWidth - kFindBarInset,
+                                        NSMaxY(card) - kFindBarHeight - kFindBarInset)];
   [self.window addChildWindow:_findBar ordered:NSWindowAbove];
   [_findBar makeKeyAndOrderFront:nil];
   if (_findSeed.length) {  // Use Selection to Find
@@ -8350,9 +8392,43 @@ static NSString* AdBlockSiteKey(NSString* host) {
   for (NSView* v in _findBar.contentView.subviews)
     if (v.tag == 91) ++buttons;
   NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
-  BOOL corner = fabs(NSMaxX(_findBar.frame) - (NSMaxX(card) - 10)) <= 1 && fabs(NSMaxY(_findBar.frame) - (NSMaxY(card) - 10)) <= 1;
+  BOOL corner = fabs(NSMaxX(_findBar.frame) - (NSMaxX(card) - kFindBarInset)) <= 1 &&
+                fabs(NSMaxY(_findBar.frame) - (NSMaxY(card) - kFindBarInset)) <= 1;
   return [NSString stringWithFormat:@"buttons=%lu card=%d corner=%d", (unsigned long)buttons,
                                     [_findBar.contentView.subviews.firstObject isKindOfClass:CommandCardView.class], corner];
+}
+
+- (NSString*)findBarLook {
+  if (!_findBar) return @"";
+  NSRect card = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
+  NSView* c = _findBar.contentView;
+  FindBarCardView* face = nil;
+  BOOL glass = NO, line = NO, close = NO;
+  NSMutableArray* arrows = [NSMutableArray array];
+  for (NSView* v in c.subviews) {
+    if ([v isKindOfClass:FindBarCardView.class]) face = (FindBarCardView*)v;
+    if ([v.identifier isEqual:@"findGlass"]) glass = !v.hidden;
+    if ([v.identifier isEqual:@"findLine"]) line = !v.hidden;
+    if ([v.identifier isEqual:@"findClose"]) close = !v.hidden && ((NSButton*)v).action == @selector(closeFindBar:);
+    if ([v.identifier hasPrefix:@"arrow."] && !v.hidden) [arrows addObject:v.identifier];
+  }
+  auto hex = ^NSString*(NSColor* col) {
+    NSColor* s = [col colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return [NSString stringWithFormat:@"%02X%02X%02X", (int)lround(s.redComponent * 255), (int)lround(s.greenComponent * 255),
+                                      (int)lround(s.blueComponent * 255)];
+  };
+  [face updateLayer];
+  NSColor* shown = [NSColor colorWithCGColor:face.layer.backgroundColor];
+  BOOL dark = [face.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] ==
+              NSAppearanceNameDarkAqua;
+  BOOL drawn = [hex(shown) isEqual:hex(FindBarFill(dark))];
+  BOOL red = [_findLabel.textColor isEqual:FindBarErrorColor()] && [_findLabel.stringValue isEqual:@"NOT FOUND"];
+  return [NSString stringWithFormat:@"size=%.0fx%.0f radius=%.0f top=%.0f right=%.0f light=%@ dark=%@ glass=%d arrows=%@ "
+                                    @"line=%d close=%d countRed=%d",
+                                    NSWidth(_findBar.frame), NSHeight(_findBar.frame), face.layer.cornerRadius,
+                                    NSMaxY(card) - NSMaxY(_findBar.frame), NSMaxX(card) - NSMaxX(_findBar.frame),
+                                    drawn ? hex(FindBarFill(NO)) : @"?", drawn ? hex(FindBarFill(YES)) : @"?", glass,
+                                    arrows.count ? [arrows componentsJoinedByString:@","] : @"none", line, close, red];
 }
 
 - (void)hideFindBar {
@@ -8367,7 +8443,7 @@ static NSString* AdBlockSiteKey(NSString* host) {
   if (!b) return;
   if (!text.length) {
     b->GetHost()->StopFinding(true);
-    _findLabel.stringValue = @"";
+    [self showFindCount:@"" found:YES];
     return;
   }
   b->GetHost()->Find(text.UTF8String, forward, false, true);
@@ -8378,7 +8454,21 @@ static NSString* AdBlockSiteKey(NSString* host) {
 
 - (void)findResult:(int)count active:(int)active {
   _lastFindCount = count;
-  _findLabel.stringValue = count ? [NSString stringWithFormat:@"%d of %d", active, count] : @"No matches";
+  [self showFindCount:count ? [NSString stringWithFormat:@"%d/%d", active, count] : @"NOT FOUND" found:count > 0];
+}
+
+// Arc: "1/2" beside the arrows; with no match, red "NOT FOUND" capitals where the count and arrows were.
+- (void)showFindCount:(NSString*)text found:(BOOL)found {
+  _findLabel.stringValue = text;
+  _findLabel.textColor = found ? NSColor.labelColor : FindBarErrorColor();
+  _findLabel.font = found ? [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium]
+                          : [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+  NSRect f = _findLabel.frame;
+  f.size.width = found ? 60 : 110;
+  f.origin.x = found ? 148 : kFindBarWidth - 36 - 110;
+  _findLabel.frame = f;
+  for (NSView* v in _findBar.contentView.subviews)
+    if ([v.identifier hasPrefix:@"arrow."]) v.hidden = !found;
 }
 
 - (int)lastFindCount { return _lastFindCount; }
