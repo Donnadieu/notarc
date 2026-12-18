@@ -130,6 +130,8 @@ set(APP_SRCS
   app/extensions.mm
   app/extension_fixtures.h
   app/extension_fixtures.mm
+  app/space_extensions.h
+  app/space_extensions.mm
   app/chrome_page.h
   app/chrome_page.mm
   app/extension_popup.h

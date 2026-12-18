@@ -62,6 +62,7 @@
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
 #import "app/extension_fixtures.h"
+#import "app/space_extensions.h"
 #import "app/restore_data.h"
 #import "app/archive_store.h"
 #import "app/arc_cookies.h"
@@ -8907,10 +8908,9 @@ int main(int argc, char* argv[]) {
       args.push_back(noMacOcclusion);
       break;
     }
-  // Chrome-style pages (#66) load the extensions copied from Arc. Chromium keeps only the last --disable-features,
-  // so every disabled feature is folded into one switch here: Journeys always (Arc turns Chromium's history clusters
-  // off, so its history page has no "By group" tab), the extension switch when extensions load, the self-test's
-  // occlusion switch in test runs.
+  // Chrome-style pages (#66) get Arc's extensions installed once per Space (app/space_extensions.h), not by
+  // --load-extension (a fresh install at each start); only the test fixture loads that way. Chromium keeps one
+  // --disable-features: Journeys (Arc has no history clusters), the extension switch, occlusion in test runs.
   static std::string loadExt, features;
   {
     BOOL testRun = NO;
@@ -8921,12 +8921,14 @@ int main(int argc, char* argv[]) {
     // Chrome-style page of its own, so it's checked with either setting.
     if (testRun) gTestExtensionID = InstallSelfTestExtension(extDir);
     if (testRun && RelaunchTestMode()) InstallRelaunchProbeExtension(extDir);
-    NSArray<NSString*>* paths = ChromePagesEnabled() || testRun ? ExtensionLoadPaths(extDir, disabled) : @[];
-    if (paths.count) {
-      loadExt = std::string("--load-extension=") + [paths componentsJoinedByString:@","].UTF8String;
-      args.push_back(loadExt.data());
-    }
-    features = std::string("--disable-features=Journeys") + (paths.count ? ",DisableLoadExtensionCommandLineSwitch" : "") +
+    NSMutableArray<NSString*>* folders =
+        [(ChromePagesEnabled() || testRun ? ExtensionLoadPaths(extDir, [NSSet set]) : @[]) mutableCopy];
+    NSString* fixture = gTestExtensionID ? [extDir stringByAppendingPathComponent:gTestExtensionID] : nil;
+    if (fixture) [folders removeObject:fixture];
+    SetSpaceExtensions(extDir, folders, disabled);
+    if (fixture) loadExt = std::string("--load-extension=") + fixture.UTF8String;
+    if (fixture) args.push_back(loadExt.data());
+    features = std::string("--disable-features=Journeys") + (fixture ? ",DisableLoadExtensionCommandLineSwitch" : "") +
                (testRun ? ",MacWebContentsOcclusion" : "");
     for (auto& a : args) if (a == noMacOcclusion) a = features.data();
     if (!testRun) args.push_back(features.data());

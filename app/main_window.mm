@@ -35,6 +35,7 @@
 #import "app/easel.h"
 #import "app/note_editor.h"
 #import "app/easel_clip.h"
+#import "app/space_extensions.h"
 #import "app/live_folder.h"
 #import "app/favicons.h"
 #import "app/favicon_colors.h"
@@ -85,18 +86,6 @@ namespace {
 // Mac Dec 17, shots/arc/2/window-frame-dark.png; 1.169 had 9 on the right and bottom).
 constexpr CGFloat kCardInsetTop = 10, kCardInsetSide = 10, kCardInsetBottom = 10, kCardRadius = 8;
 
-// Chrome-style request contexts initialise asynchronously; browsers created before that fail.
-class SpaceContextHandler : public CefRequestContextHandler {
- public:
-  explicit SpaceContextHandler(std::function<void()> on_ready) : on_ready_(std::move(on_ready)) {}
-  void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
-    if (on_ready_) on_ready_();
-  }
-
- private:
-  std::function<void()> on_ready_;
-  IMPLEMENT_REFCOUNTING(SpaceContextHandler);
-};
 // Counts down outstanding SetCookie calls and runs `done` on the UI thread after the last one.
 class CookieImportCallback : public CefSetCookieCallback {
  public:
@@ -4522,6 +4511,7 @@ static void ApplyWebAppearance(CefRefPtr<CefRequestContext> ctx) {
 - (void)contextReady:(NSString*)profile {
   CefRefPtr<CefRequestContext> ctx = _contexts[profile.UTF8String];
   ApplyWebAppearance(ctx);
+  SyncSpaceExtensions(ctx);  // installed once, never again at each start (Omar, Dec 18 2026)
   NSString* marker = [[NSString stringWithUTF8String:ctx->GetCachePath().ToString().c_str()]
       stringByAppendingPathComponent:@"ArcCookiesImported"];
   if (!self.selfTestProfiles && ![[NSFileManager defaultManager] fileExistsAtPath:marker]) {
@@ -5339,6 +5329,7 @@ static NSString* OriginKey(NSString* origin);
   [_peek.window close];
   if (_client) _client->set_quit_when_empty(true);
   EaselCloseClipRenderers();
+  CloseSpaceExtensionSyncs();
   if (_browsers.empty()) {
     [self.window close];
     return;
