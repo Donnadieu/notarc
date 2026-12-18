@@ -1445,6 +1445,42 @@ static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
   After(0.3, ^{ RunHoverPressCheck(w, done); });
 }
 
+// SELFTEST-NOICON (section 21, Arc 1.177 shots/arc/21/sidebar-rows-*): a tab whose site has no icon shows a 14 pt
+// rounded square (radius 3), no globe and no letter: the Space's accent at 29% in light, white 26% in dark. A split's
+// panes with no icon show a grey one (black 14% in light). A tab with an icon keeps it.
+static void RunNoIconCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  BrowserClient::SetTestResponse("https://noicon.example/", "<html><head><title>No icon</title></head><body>x</body></html>");
+  [w openInNewTab:@"https://noicon.example/a"];
+  After(0.8, ^{
+    ArcItem* t = w.shownItem;
+    BOOL light = NO, dark = NO;
+    NSMutableString* dbg = [NSMutableString string];
+    for (NSString* mode in @[ @"light", @"dark" ]) {
+      [w setColorScheme:mode forSpace:sp];
+      NSDictionary* d = [w sidebarRowIconForTest:t];
+      [dbg appendFormat:@" %@=%@", mode, d];
+      BOOL shape = [d[@"noIcon"] boolValue] && [d[@"size"] isEqual:@"14x14"] && [d[@"radius"] doubleValue] == 3;
+      if ([mode isEqual:@"light"]) {
+        NSColor* accent = [w noIconAccentForTest];
+        light = shape && fabs([d[@"alpha"] doubleValue] - 0.29) < 0.01 && [d[@"rgb"] isEqual:[w hexForTest:accent]];
+      } else {
+        dark = shape && fabs([d[@"alpha"] doubleValue] - 0.26) < 0.01 && [d[@"rgb"] isEqual:@"FFFFFF"];
+      }
+    }
+    [w setColorScheme:scheme forSpace:sp];
+    [w closeCurrentTab];
+    BrowserClient::SetTestResponse("https://noicon.example/", "");
+    NSDictionary* pane = [w splitPaneNoIconForTest:NO];
+    BOOL split = [pane[@"rgb"] isEqual:@"000000"] && fabs([pane[@"alpha"] doubleValue] - 0.14) < 0.01;
+    std::printf("SELFTEST-NOICON light=%d dark=%d split=%d\n", light, dark, split);
+    if (!(light && dark && split)) std::printf("SELFTEST-NOICON-DEBUG%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
+    std::fflush(stdout);
+    done();
+  });
+}
+
 static void RunHoverPressCheck(MainWindowController* w, void (^done)(void)) {
   ArcSpace* sp = w.currentSpace;
   NSString* scheme = sp.colorScheme;
@@ -1500,7 +1536,7 @@ static void RunHoverPressCheck(MainWindowController* w, void (^done)(void)) {
     if (!(rowPress && navHover && navPress && tips))
       std::printf("SELFTEST-HOVERPRESS-DEBUG%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
     std::fflush(stdout);
-    done();
+    RunNoIconCheck(w, done);
   });
 }
 
@@ -1531,6 +1567,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"sidebarscroll"]) {
     After(3, ^{ RunSidebarScrollCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"noicon"]) {
+    After(3, ^{ RunNoIconCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"hoverpress"]) {
