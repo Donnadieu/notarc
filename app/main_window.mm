@@ -3574,6 +3574,7 @@ static char kSpaceIconFillerKey;
   NSString* _lastSpaceSlide;   // tests: "left" / "right" / "none"
   NSString* _lastSidebarMotion;  // tests (V66)
   double _lastSidebarMotionSecs;  // tests (section 20)
+  NSString* _lastBubbleHide;      // tests: what last hid a shown status bubble (switch, resize)
   NSUInteger _liftedDrags;
   __weak ArcSpace* _rowAnimationSpace;  // V65: the Space the sidebar rows were last drawn for
   NSMutableArray<Boost*>* _boosts;
@@ -5240,6 +5241,7 @@ static NSString* const kPiPExitJS =
   _shown.lastActiveAt = [NSDate date];  // the tab we leave was active until now
   BOOL switched = item != _shown;
   _shown = item;
+  if (switched && _statusBubble.shown) _lastBubbleHide = @"switch";  // tests
   if (switched) [_statusBubble hideNow];  // the old page's link address doesn't stay over the new page
   ArcSpace* owner = [self spaceOwningItem:item];
   // The Space's last-shown tab (restored at launch) follows the main window only; other windows keep their own.
@@ -10374,6 +10376,7 @@ static NSData* PortraitPNG(NSData* png, NSColor* bg) {
   if (_cardEdge && !NSEqualRects(_cardEdge.frame, _content.frame)) _cardEdge.frame = _content.frame;
   if (_loadingBarView.superview) [self updateLoadingGlow];
   if (_splitItems.count > 1) [self layoutPanes];
+  if (_statusBubble.shown) _lastBubbleHide = @"resize";  // tests
   [_statusBubble hideNow];
   if (_toastWindow) {  // the toast stays centred on the card
     NSRect c = [self.window convertRectToScreen:[_content convertRect:_content.bounds toView:nil]];
@@ -14248,6 +14251,7 @@ static NSString* HexOfCGColor(CGColorRef c) {
   [_statusBubble showURL:text inCard:card parent:self.window];
 }
 - (int)shownBrowserIdForTest { return _shown.browserId; }
+- (NSString*)lastStatusBubbleHideForTest { return _lastBubbleHide ?: @"none"; }
 static NSString* gTitleBarActionForTest;  // nil: macOS's own setting
 static NSUInteger gTitleBarDoubleClicks;
 + (void)setTitleBarDoubleClickActionForTest:(NSString*)action { gTitleBarActionForTest = [action copy]; }

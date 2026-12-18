@@ -49,7 +49,18 @@ static void RunStatusBubbleCheck(MainWindowController* w, void (^done)(void)) {
   BrowserClient::SetTestResponse("https://bubble-a.example/",
                                  "<html><head><title>Bubble A</title></head><body><a href='/x'>link</a></body></html>");
   [w openInNewTab:@"https://bubble-a.example/"];
-  After(3, ^{
+  ArcItem* tab = w.shownItem;
+  // It's the first check in its part: on a busy CI runner the window can still be resized (or the launch's tab
+  // shown) in the first seconds, and either hides the bubble by design. Start once the window's frame has held still
+  // for 1 s with this tab shown (CI Dec 18: hidden within 0.4 s, "kids=1 at=-1").
+  __block NSRect lastFrame = w.window.frame;
+  __block double still = 0;
+  PollUntil(^BOOL {
+    NSRect f = w.window.frame;
+    still = NSEqualRects(f, lastFrame) && w.shownItem == tab ? still + 0.1 : 0;
+    lastFrame = f;
+    return still >= 1.0;
+  }, 12, ^{
     int bid = [w shownBrowserIdForTest];
     StatusBubble* bubble = [w statusBubbleForTest];
     [w browser:bid statusText:@"https://news.example/story?id=7"];
@@ -64,6 +75,7 @@ static void RunStatusBubbleCheck(MainWindowController* w, void (^done)(void)) {
       NSUInteger at = [kids indexOfObject:bubble.window];
       BOOL above = shown && AbovePage(w, bubble.window);
       NSString* firstText = bubble.text ?: @"-";
+      NSString* hiddenBy = [w lastStatusBubbleHideForTest];
       [w browser:bid statusText:@"http://plain.example/"];
       BOOL plainHttp = [bubble.text isEqualToString:@"plain.example"] &&
                        [StatusBubbleText(@"http://plain.example/a/") isEqualToString:@"plain.example/a/"];
@@ -82,9 +94,9 @@ static void RunStatusBubbleCheck(MainWindowController* w, void (^done)(void)) {
                         "notBackground=%d hides=%d switchHides=%d\n",
                         ChromePagesEnabled(), shown, text, plainHttp, bottomLeft, above, notBackground, hides, switchHides);
             if (!(shown && text && bottomLeft && above))
-              std::printf("SELFTEST-STATUSBUBBLE-DEBUG text=%s frame=%s card=%s kids=%lu at=%ld\n", firstText.UTF8String,
-                          NSStringFromRect(f).UTF8String, NSStringFromRect(card).UTF8String,
-                          (unsigned long)kids.count, at == NSNotFound ? -1L : (long)at);
+              std::printf("SELFTEST-STATUSBUBBLE-DEBUG text=%s frame=%s card=%s kids=%lu at=%ld hiddenBy=%s\n",
+                          firstText.UTF8String, NSStringFromRect(f).UTF8String, NSStringFromRect(card).UTF8String,
+                          (unsigned long)kids.count, at == NSNotFound ? -1L : (long)at, hiddenBy.UTF8String);
             std::fflush(stdout);
             BrowserClient::SetTestResponse("https://bubble-a.example/", "");
             done();
