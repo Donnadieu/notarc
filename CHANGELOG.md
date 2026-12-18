@@ -3,6 +3,14 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.23
+- A Space with no colour of its own looks like Arc's in light mode too: a pale lavender sidebar with navy tab titles
+  (dark mode keeps Arc's indigo with lavender titles).
+- A tab whose site has no icon shows a small rounded square in the Space's colour, as in Arc, instead of a globe; in a
+  split, a grey one.
+- Pressing a tab row shows the selected look right away, and the sidebar's top buttons darken while held, as in Arc.
+- Self-tests: STATUSBUBBLE waits for the window to settle before it starts (a CI race). No check was loosened.
+
 ## 0.30.22
 - Settings look like Arc's: its eight tabs across the top, with NotArc's own options in their places, the shortcuts list
   with Reset, and "Warn before quitting".
