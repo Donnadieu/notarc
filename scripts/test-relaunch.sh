@@ -5,6 +5,9 @@
 #   1. a first run opens 4 tabs (one pinned, the second shown last) and a tab in another Space, then quits (Cmd+Q's path);
 #   2. a normal start counts the windows on screen and checks the tabs, the shown tab, the pin and the Space;
 #   3. a start killed with SIGKILL (a crash), then a start that reopens every open tab (crash restore) and checks again.
+# Each run also loads an install probe, an extension that opens a tab when Chromium says it was just installed (as the
+# Claude extension opens its sign-in page): its tab shows once per Space on the very first run, never on a later start
+# or Space switch (Omar, Dec 18 2026: a Claude sign-in page opened every time he opened NotArc or switched Spaces).
 # Uses only test files in the throwaway homes; never touches your real NotArc. About 45 s.
 #
 #   scripts/test-relaunch.sh [path/to/NotArc.app]
@@ -56,10 +59,13 @@ check() {  # <log> <crashed 0|1> <label>
   local saved; saved=$(grep -h '^SELFTEST-RELAUNCH-SAVED ' "${1%-*}-save.log")
   local ok=1
   for want in "crashedLastTime=$2" "windows=1 " "extraWindows=0 " "tabs=4 " "shown=https://relaunch.notarc.test/2 " \
-              "pinned=1 " "otherSpace=1 " "focused=1 "; do
+              "pinned=1 " "otherSpace=1 " "focused=1 " "extensionTabs=0"; do
     echo "$line" | grep -qF -- "$want" || { ok=0; echo "  missing: $want"; }
   done
   echo "$saved" | grep -qF "tabs=4 " || { ok=0; echo "  first run didn't save 4 tabs: ${saved:-no line}"; }
+  # Extension tabs show only with Chrome-style pages (own pages load no extensions outside test runs).
+  case "$1" in *pages1-*) echo "$saved" | grep -qF "probeTabs=2" ||
+    { ok=0; echo "  the install probe didn't open its tab once per Space on the first run: ${saved:-no line}"; } ;; esac
   if grep -h '^SELFTEST-REALPROFILE ' "$1" | grep -q 'isolatedHome=0\|Untouched=0'; then ok=0; echo "  REAL PROFILE TOUCHED"; fi
   if [ "$ok" = 1 ]; then echo "RELAUNCH-OK $3: $line"; else
     echo "RELAUNCH-FAILED $3: ${line:-no SELFTEST-RELAUNCH line}"

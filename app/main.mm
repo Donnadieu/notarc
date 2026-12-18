@@ -61,6 +61,7 @@
 #import "app/updater.h"
 #import "app/downloads.h"
 #import "app/sidebar_store.h"
+#import "app/extension_fixtures.h"
 #import "app/restore_data.h"
 #import "app/archive_store.h"
 #import "app/arc_cookies.h"
@@ -222,32 +223,6 @@ static BOOL gLiveFoldersDone = NO;  // self-test: the GitHub and YouTube Live Fo
 static BOOL gMaxTestDone = NO;    // self-test: the Arc Max checks (#58, #59) printed
 // Self-test fixture extension (#66): popup and options pages with known titles, no scripts.
 static NSString* gTestExtensionID;  // installed and loaded at launch in every test run
-static NSData* TestExtensionIconPNG(void) {  // a 16 px blue square: the fixture's own toolbar icon (V69)
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:16 pixelsHigh:16 bitsPerSample:8
-                                                             samplesPerPixel:4 hasAlpha:YES isPlanar:NO
-                                                              colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-  for (int y = 0; y < 16; ++y)
-    for (int x = 0; x < 16; ++x) [rep setColor:[NSColor colorWithDeviceRed:0.2 green:0.4 blue:0.9 alpha:1] atX:x y:y];
-  return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-}
-static NSDictionary<NSString*, NSData*>* TestExtensionFiles(NSString* name, int manifestVersion) {
-  NSString* manifest = [NSString stringWithFormat:@"{\"manifest_version\":%d,\"name\":\"%@\",\"version\":\"1.2\",\"icons\":{\"16\":\"icon.png\"},"
-                                                  @"\"action\":{\"default_popup\":\"popup.html\"},\"options_page\":\"options.html\"}",
-                                                  manifestVersion, name];
-  return @{
-    @"manifest.json" : [manifest dataUsingEncoding:NSUTF8StringEncoding],
-    @"icon.png" : TestExtensionIconPNG(),
-    @"popup.html" : [@"<!doctype html><title>NotArc Extension Popup</title><div style=\"width:240px;height:120px\">popup</div>"
-                      dataUsingEncoding:NSUTF8StringEncoding],
-    @"options.html" : [@"<!doctype html><title>NotArc Extension Options</title><p>options</p>" dataUsingEncoding:NSUTF8StringEncoding],
-  };
-}
-static void InstallSelfTestExtension(NSString* dir) {
-  [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
-  NSString* extID = nil;
-  NSData* crx = BuildTestCRX(TestExtensionFiles(@"NotArc Test Extension", 3), &extID);
-  if (crx && InstallExtensionCRX(crx, extID, dir, nil)) gTestExtensionID = extID;
-}
 static BOOL gAdBlockTestDone = NO;  // self-test: the filter-list page check (#53) printed
 static BOOL gEaselToolsDone = NO;  // self-test: the easel tools check printed (#49)
 static BOOL gLateTestsDone = NO;  // self-test: the last chained page checks (call, capture, PiP) printed  // self-test: the hang check finished (later page tests wait for it)
@@ -1778,22 +1753,42 @@ static NSArray<NSWindow*>* OnScreenTopLevelWindows(void) {
     [w togglePin:nil];
   }
   if (find(2)) [w showItem:find(2)];  // the last active tab is not the newest one
+  // The install probe's tab, once in each Space's profile (both Spaces started): its very first install, then closed.
+  BOOL crash = [NSProcessInfo.processInfo.environment[@"NOTARC_RELAUNCH_CRASH"] isEqualToString:@"1"];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    [w saveSidebarNow];
-    NSUInteger tabs = 0;
-    for (int n = 1; n <= 4; ++n) tabs += find(n) != nil;
-    std::printf("SELFTEST-RELAUNCH-SAVED tabs=%lu live=%lu shown=%s otherSpace=%d windows=%lu\n", (unsigned long)tabs,
-                (unsigned long)w.liveTabCount, w.shownItem.url.UTF8String ?: "-", other != nil,
-                (unsigned long)OnScreenTopLevelWindows().count);
-    std::fflush(stdout);
-    // NOTARC_RELAUNCH_CRASH=1: stay open; scripts/test-relaunch.sh kills it (SIGKILL) like a crash or a force quit.
-    if (![NSProcessInfo.processInfo.environment[@"NOTARC_RELAUNCH_CRASH"] isEqualToString:@"1"]) [NSApp terminate:nil];
+    WaitUntil(
+        ^BOOL { return InstallProbeWindows().count >= 2; }, crash ? 0 : 8,
+        ^{
+          NSUInteger probeTabs = InstallProbeWindows().count;
+          for (NSWindow* x in InstallProbeWindows()) [x performClose:nil];
+          [w saveSidebarNow];
+          NSUInteger tabs = 0;
+          for (int n = 1; n <= 4; ++n) tabs += find(n) != nil;
+          std::printf("SELFTEST-RELAUNCH-SAVED tabs=%lu live=%lu shown=%s otherSpace=%d windows=%lu probeTabs=%lu\n",
+                      (unsigned long)tabs, (unsigned long)w.liveTabCount, w.shownItem.url.UTF8String ?: "-",
+                      other != nil, (unsigned long)OnScreenTopLevelWindows().count, (unsigned long)probeTabs);
+          std::fflush(stdout);
+          // NOTARC_RELAUNCH_CRASH=1: stay open; scripts/test-relaunch.sh kills it (SIGKILL) like a crash or a force quit.
+          if (!crash)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(),
+                           ^{ [NSApp terminate:nil]; });
+        });
   });
 }
 
 // Second run (a normal launch, or after a crash): one window, the 4 tabs in its sidebar, the last active one shown,
 // the pinned one still pinned, the other Space's tab still there and the same Space in front.
 - (void)runRelaunchReportSelfTest:(BOOL)crashed {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                 ^{  // start the other Space
+                   ArcSpace* front = self.window.currentSpace;
+                   for (ArcSpace* s in self.window.spaces)
+                     if (s != front) {
+                       [self.window switchToSpace:s];
+                       break;
+                     }
+                   [self.window switchToSpace:front];
+                 });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     MainWindowController* w = self.window;
     ArcSpace* home = nil;
@@ -1814,10 +1809,12 @@ static NSArray<NSWindow*>* OnScreenTopLevelWindows(void) {
     NSUInteger extra = 0;
     for (NSWindow* x in wins)
       if (x != w.window) ++extra;
-    std::printf("SELFTEST-RELAUNCH crashedLastTime=%d windows=%lu extraWindows=%lu tabs=%lu shown=%s pinned=%d otherSpace=%d "
-                "focused=%d live=%lu\n",
-                crashed, (unsigned long)wins.count, (unsigned long)extra, (unsigned long)tabs, w.shownItem.url.UTF8String ?: "-",
-                pinned, otherSpace, home != nil && w.currentSpace == home, (unsigned long)w.liveTabCount);
+    std::printf(
+        "SELFTEST-RELAUNCH crashedLastTime=%d windows=%lu extraWindows=%lu tabs=%lu shown=%s pinned=%d otherSpace=%d "
+        "focused=%d live=%lu extensionTabs=%lu\n",
+        crashed, (unsigned long)wins.count, (unsigned long)extra, (unsigned long)tabs,
+        w.shownItem.url.UTF8String ?: "-", pinned, otherSpace, home != nil && w.currentSpace == home,
+        (unsigned long)w.liveTabCount, (unsigned long)InstallProbeWindows().count);
     for (NSWindow* x in NSApp.windows)
       std::printf("SELFTEST-RELAUNCH-DEBUG window=%s visible=%d parent=%d level=%ld main=%d frame=%s title=%s\n",
                   NSStringFromClass(x.class).UTF8String, x.isVisible, x.parentWindow != nil, (long)x.level, x == w.window,
@@ -8922,7 +8919,8 @@ int main(int argc, char* argv[]) {
     NSSet* disabled = [NSSet setWithArray:testRun ? @[] : ([NSUserDefaults.standardUserDefaults arrayForKey:kDisabledExtensionsKey] ?: @[])];
     // Test runs always load the fixture extension (through the real CRX install path): its popup bubble is a
     // Chrome-style page of its own, so it's checked with either setting.
-    if (testRun) InstallSelfTestExtension(extDir);
+    if (testRun) gTestExtensionID = InstallSelfTestExtension(extDir);
+    if (testRun && RelaunchTestMode()) InstallRelaunchProbeExtension(extDir);
     NSArray<NSString*>* paths = ChromePagesEnabled() || testRun ? ExtensionLoadPaths(extDir, disabled) : @[];
     if (paths.count) {
       loadExt = std::string("--load-extension=") + [paths componentsJoinedByString:@","].UTF8String;
