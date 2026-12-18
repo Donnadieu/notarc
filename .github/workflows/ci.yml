@@ -33,8 +33,27 @@ env:
   CEF_NAME: cef_binary_156.0.7+g47dbc1d+chromium-156.0.8078.17_macosarm64_minimal
   CEF_SHA1: 038a6ce70a814181f6a507d40155c81e80b328e3
 jobs:
+  # The fast guardrails (make check, AGENTS.md): formatting of changed lines only, NotArc's lint rules and their
+  # canaries, and the baseline that may only shrink. Runs first on Linux in about 20 s, so a lint failure never takes
+  # one of the few macOS runners. The required `selftest` check fails when this does.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: clang-format, pinned (scripts/lint/check-format.py's PINNED)
+        run: pipx install clang-format==23.1.5 >/dev/null && clang-format --version
+      - name: make check
+        env:
+          # The lines this pull request changed (a push to main: the lines that push changed).
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
+        run: make check BASE="$BASE"
   half:
     name: selftest (${{ matrix.name }})
+    needs: lint
     runs-on: macos-26
     timeout-minutes: 20
     strategy:
@@ -168,11 +187,15 @@ jobs:
             fi
           fi
   selftest:
-    needs: half
+    needs: [lint, half]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: The guardrails passed (lint)
+        env:
+          LINT: ${{ needs.lint.result }}
+        run: '[ "$LINT" = "success" ] || { echo "::error::lint: $LINT (see the lint job: make check)"; exit 1; }'
       - uses: actions/download-artifact@v4
         with:
           pattern: selftest-logs-*
