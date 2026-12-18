@@ -1418,6 +1418,44 @@ static void RunSidebarScrollCheck(MainWindowController* w, void (^done)(void)) {
 // "Go forward ⌘]", "Reload this page ⌘R".
 static void RunHoverPressCheck(MainWindowController* w, void (^done)(void));
 
+// SELFTEST-DEFAULTTHEME (section 21, Arc 1.177 over a plain grey desktop, shots/arc/21/nocolour-grey-desk-*): a Space
+// with no colour of its own still has Arc's tint. light: a lavender gradient (#C9C5F2 to #DCCFE8 at 39%, so it renders
+// near Arc's #D1CFE7 / #DBD4E3 and SEETHROUGH's 60% still shows) and tab titles in navy #090C4F; dark: the indigo
+// #120C39 to #140D40 and lavender #DAD9FE titles; themed: a Space's own colour turns it off.
+static void RunDefaultThemeCheck(MainWindowController* w, void (^done)(void)) {
+  ArcSpace* sp = w.currentSpace;
+  NSString* scheme = sp.colorScheme;
+  NSArray* colors = sp.themeColors;
+  double intensity = sp.themeIntensity;
+  [w setTheme:nil intensity:0 forSpace:sp];
+  [w openInNewTab:@"about:blank#dt"];
+  After(0.4, ^{
+    ArcItem* t = w.shownItem;
+    [w setColorScheme:@"light" forSpace:sp];
+    NSDictionary* L = [w defaultThemeForTest:t];
+    [w setColorScheme:@"dark" forSpace:sp];
+    NSDictionary* D = [w defaultThemeForTest:t];
+    [w setColorScheme:@"light" forSpace:sp];
+    [w setTheme:@[ @"#FF8800" ] intensity:0.5 forSpace:sp];
+    NSDictionary* T = [w defaultThemeForTest:t];
+    [w setTheme:colors intensity:intensity forSpace:sp];
+    [w setColorScheme:scheme forSpace:sp];
+    [w closeCurrentTab];
+    BOOL light = [L[@"shown"] boolValue] && [L[@"top"] isEqual:@"C9C5F2"] && [L[@"bottom"] isEqual:@"DCCFE8"] &&
+                 fabs([L[@"cover"] doubleValue] - 0.39) < 0.005 &&
+                 [L[@"text"] isEqual:@"090C4F"];
+    BOOL dark = [D[@"shown"] boolValue] && [D[@"top"] isEqual:@"120C39"] && [D[@"bottom"] isEqual:@"140D40"] &&
+                [D[@"text"] isEqual:@"DAD9FE"];
+    BOOL themed = ![T[@"default"] boolValue] && ![T[@"text"] isEqual:@"090C4F"];
+    std::printf("SELFTEST-DEFAULTTHEME light=%d dark=%d themed=%d\n", light, dark, themed);
+    if (!(light && dark && themed))
+      std::printf("SELFTEST-DEFAULTTHEME-DEBUG L=%s D=%s T=%s\n", L.description.UTF8String, D.description.UTF8String,
+                  T.description.UTF8String);
+    std::fflush(stdout);
+    done();
+  });
+}
+
 // Arc 1.177 (shots/arc/3/space-dots-*): hovering a Space's dot shows a 32 pt rounded square (radius 6) behind it, black
 // 10% in light, white 8% in dark, gone when the pointer leaves; its tip is "<Space> ⌃<n>".
 static void RunSpaceDotHoverCheck(MainWindowController* w, void (^done)(void)) {
@@ -1536,7 +1574,7 @@ static void RunHoverPressCheck(MainWindowController* w, void (^done)(void)) {
     if (!(rowPress && navHover && navPress && tips))
       std::printf("SELFTEST-HOVERPRESS-DEBUG%s\n", [dbg stringByReplacingOccurrencesOfString:@"\n" withString:@" "].UTF8String);
     std::fflush(stdout);
-    RunNoIconCheck(w, done);
+    RunNoIconCheck(w, ^{ RunDefaultThemeCheck(w, done); });
   });
 }
 
@@ -1567,6 +1605,10 @@ BOOL RunWindowSidebarSelfTest(MainWindowController* window, NSString* only, void
   }
   if ([only isEqualToString:@"sidebarscroll"]) {
     After(3, ^{ RunSidebarScrollCheck(window, done); });
+    return YES;
+  }
+  if ([only isEqualToString:@"defaulttheme"]) {
+    After(3, ^{ RunDefaultThemeCheck(window, done); });
     return YES;
   }
   if ([only isEqualToString:@"noicon"]) {

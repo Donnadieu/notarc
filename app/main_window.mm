@@ -175,6 +175,9 @@ static const NSSize kWindowMinSize = {470, 382};  // Arc 1.177's smallest main w
 // the screen and Omar saw none (Dec 8). Now half the FullScreenUI blur (it hides ~50%) shows under the default dark
 // Space colour (~25% of the desktop), and at least 38% under a full-strength theme (SELFTEST-SEETHROUGH).
 static const float kDefaultThemeCover = 0.5f, kMaxThemeCover = 0.62f;
+// The light default lavender covers 39%, so 61% of the blur still shows (SELFTEST-SEETHROUGH frameLight); its colours
+// are deeper than Arc's on-screen #D1CFE7 / #DBD4E3 so that, over the light blur, it renders close to them.
+static const float kDefaultLightThemeCover = 0.39f;
 // Arc 1.177: 18 pt medium input (measured from shots/arc/7/bar-*: "Search or Enter URL..." is 177 px wide at 1x).
 static const CGFloat kCommandFieldSize = 18;
 // Arc's (i) footer under the list: "We talk to your search engine..." with Search Settings… and Dismiss.
@@ -651,6 +654,9 @@ constexpr CGFloat kRowPitch = 41, kPinnedHeaderHeight = 6,
                   kNewTabHeaderHeight = 60;  // Arc 1.177: the Pinned/Today line 29.5 pt above the New Tab text's middle
 // Arc's default (unthemed) dark Space: deep indigo, slightly lighter at the bottom; text is lavender, not white.
 static NSColor* ArcDefaultTabText() { return [NSColor colorWithSRGBRed:0xda / 255.0 green:0xd9 / 255.0 blue:0xfe / 255.0 alpha:1]; }
+// Arc 1.177's unthemed light Space (shots/arc/21/nocolour-grey-desk-light.png): tab titles in deep navy, not black.
+static NSColor* ArcDefaultLightTabText() { return [NSColor colorWithSRGBRed:0x09 / 255.0 green:0x0c / 255.0 blue:0x4f / 255.0 alpha:1]; }
+static NSColor* DefaultThemeTabText(BOOL dark) { return dark ? ArcDefaultTabText() : ArcDefaultLightTabText(); }
 // Sidebar row ink: black in light, white in dark, at `alpha`, resolved when drawn, so a row made in one mode is right
 // in the other ("+ New Tab" stayed white on a light sidebar after a switch from dark, test Mac Dec 17).
 static NSColor* SidebarInk(CGFloat alpha) {
@@ -4225,8 +4231,11 @@ static char kSpaceIconFillerKey;
   [self layoutSidebar];
 }
 
-// Arc's default theme when a Space has no colour of its own: deep indigo in dark mode (top #120C39 to #140D40).
-- (BOOL)usingDefaultTheme { return _space.themeColors.count == 0 && IsDark(self.window.contentView); }
+// Arc's default theme when a Space has no colour of its own: deep indigo in dark mode (top #120C39 to #140D40), a pale
+// lavender in light mode (on screen #D1CFE7 to #DBD4E3 over a plain grey desktop: Arc's own tint, not the desktop's).
+- (BOOL)usingDefaultTheme {
+  return _space.themeColors.count == 0 && !_incognito;
+}
 
 // Arc lines the window buttons up with the sidebar icons (centres 19.5 / 42.5 / 66, 23.5 pt down).
 - (void)positionWindowButtons {
@@ -5709,7 +5718,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   }
   BOOL newTab = a == _space.unpinned;
   BOOL dark = IsDark(ov);
-  BOOL indigo = [self usingDefaultTheme];
+  BOOL indigo = [self usingDefaultTheme];  // Arc's default theme: its own text colours (lavender dark, navy light)
   // Arc: tab titles 14 pt medium (lavender on the default dark theme); the "+ New Tab" row is dimmer.
   cell.textField.stringValue = newTab ? @"New Tab" : (a.isSection ? @"" : title);
   cell.textField.editable = a.isFolder;
@@ -5718,7 +5727,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
   // Arc 1.177: tab titles and "New Tab" 14 pt regular (rendered and diffed against shots/arc/3/tab-row-*).
   cell.textField.font = [NSFont systemFontOfSize:14 weight:a.isFolder && !newTab ? NSFontWeightSemibold : NSFontWeightRegular];
   cell.textField.textColor = newTab ? SidebarInk(0.5)  // Arc: ~50%
-                                    : (indigo ? ArcDefaultTabText() : NSColor.labelColor);
+                                    : (indigo ? DefaultThemeTabText(dark) : NSColor.labelColor);
   // Cells fill the row; the header row's "+ New Tab" sits in its bottom 41 pt.
   // Arc: a pinned tab that left its pinned URL shows a slash between its icon and its title; its icon goes back
   // there ("Back to Pinned URL").
@@ -5794,7 +5803,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     speaker.image = [NSImage imageWithSystemSymbolName:speaker.identifier
                               accessibilityDescription:a.audioMuted ? @"Unmute Tab" : @"Mute Tab"];
     speaker.toolTip = a.audioMuted ? @"Unmute Tab" : @"Mute Tab";
-    speaker.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
+    speaker.contentTintColor = indigo ? [DefaultThemeTabText(dark) colorWithAlphaComponent:0.7] : NSColor.secondaryLabelColor;
   }
   if ([cell.superview isKindOfClass:SidebarRowView.class]) [(SidebarRowView*)cell.superview syncCloseButton];
   // Arc 1.177's split row: a tile per pane in the row's pill (SplitTilesView), none dimmed.
@@ -5812,7 +5821,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     for (NSView* v in [segs.subviews copy]) [v removeFromSuperview];
     NSUInteger n = a.children.count;
     segs.count = n;
-    NSColor* text = indigo ? ArcDefaultTabText() : NSColor.labelColor;
+    NSColor* text = indigo ? DefaultThemeTabText(dark) : NSColor.labelColor;
     for (NSUInteger k = 0; k < n; ++k) {
       ArcItem* pane = a.children[k];
       NSView* tile = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -5920,7 +5929,7 @@ static NSString* PinnedURLKey(NSString* u) {  // compare pinned URLs without the
     if (a.isSplit) symbol = a.splitHorizontal ? @"rectangle.split.1x2" : @"rectangle.split.2x1";
     if (a.crashed) symbol = @"exclamationmark.triangle";
     image = symbol ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : [self rowIconForItem:a dark:dark pane:NO];
-    cell.imageView.contentTintColor = indigo ? [ArcDefaultTabText() colorWithAlphaComponent:0.85] : NSColor.secondaryLabelColor;
+    cell.imageView.contentTintColor = indigo ? [DefaultThemeTabText(dark) colorWithAlphaComponent:0.85] : NSColor.secondaryLabelColor;
     if (a.isFolder && !a.liveKind) {
       BOOL open = [ov isItemExpanded:a];
       NSColor* accent = FolderAccent(_space.themeColors.count ? ColorFromHex(_space.themeColors.firstObject) : nil);
@@ -6017,6 +6026,21 @@ static NSImage* NoIconSquare(NSColor* fill) {
   NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   return [NSString stringWithFormat:@"%02X%02X%02X", (int)lround(c.redComponent * 255), (int)lround(c.greenComponent * 255),
                                     (int)lround(c.blueComponent * 255)];
+}
+- (NSDictionary*)defaultThemeForTest:(ArcItem*)tab {
+  [self applyTheme];
+  NSArray* cg = _themeGradient.colors;
+  auto hex = ^NSString*(id c) { return c ? [self hexForTest:[NSColor colorWithCGColor:(__bridge CGColorRef)c]] : @""; };
+  [_outline reloadItem:tab];
+  NSInteger row = [_outline rowForItem:tab];
+  NSTableCellView* cell = row >= 0 ? [_outline viewAtColumn:0 row:row makeIfNecessary:YES] : nil;
+  __block NSColor* text = nil;
+  [_outline.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    text = [cell.textField.textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  }];
+  return @{ @"shown" : @(!_themeView.hidden), @"default" : @([self usingDefaultTheme]), @"cover" : @(_themeGradient.opacity),
+            @"top" : _themeView.hidden ? @"" : hex(cg.firstObject), @"bottom" : _themeView.hidden ? @"" : hex(cg.lastObject),
+            @"text" : text ? [self hexForTest:text] : @"" };
 }
 - (NSDictionary*)sidebarRowIconForTest:(ArcItem*)item {
   [_outline reloadItem:item];
@@ -12112,9 +12136,9 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
     [cg addObject:(id)ColorFromHex(@"#0D0F13").CGColor];
   }
   BOOL fallback = cg.count == 0 && [self usingDefaultTheme];
-  if (fallback) {  // Arc's default dark Space
-    [cg addObject:(id)ColorFromHex(@"#120C39").CGColor];
-    [cg addObject:(id)ColorFromHex(@"#140D40").CGColor];
+  if (fallback) {  // Arc's default Space: indigo in dark, lavender in light
+    [cg addObject:(id)ColorFromHex(darkScheme ? @"#120C39" : @"#C9C5F2").CGColor];
+    [cg addObject:(id)ColorFromHex(darkScheme ? @"#140D40" : @"#DCCFE8").CGColor];
   }
   [self applyCardFill];
   _themeView.hidden = cg.count == 0;
@@ -12126,7 +12150,7 @@ static NSColor* RenderRootPixel(NSView* root, NSColor* behind, NSPoint p) {
   [CATransaction setDisableActions:YES];
   _themeGradient.colors = cg;
   // Never fully opaque: like Arc, some of the blurred desktop always shows through the frame (kMaxThemeCover).
-  _themeGradient.opacity = _incognito ? 1 : fallback ? kDefaultThemeCover : (float)MAX(0.1, MIN(kMaxThemeCover, _space.themeIntensity ?: 0.5));
+  _themeGradient.opacity = _incognito ? 1 : fallback ? (darkScheme ? kDefaultThemeCover : kDefaultLightThemeCover) : (float)MAX(0.1, MIN(kMaxThemeCover, _space.themeIntensity ?: 0.5));
   _themeGrain.opacity = fallback || _incognito ? 0 : (float)(MAX(0.0, MIN(1.0, _space.themeGrain)) * kMaxGrainOpacity);
   [CATransaction commit];
 }

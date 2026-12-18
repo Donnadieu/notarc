@@ -616,7 +616,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSDictionary*)sidebarRowIconForTest:(ArcItem*)item;
 - (NSColor*)noIconAccentForTest;
 - (NSString*)hexForTest:(NSColor*)color;
-- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark;  // rgb, alpha  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
+- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark;  // rgb, alpha
+// Tests (section 21): the frame tint for the current Space: shown, default, top, bottom (hex), and the tab's text hex.
+- (NSDictionary*)defaultThemeForTest:(ArcItem*)tab;  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
 - (void)hoverSidebarItem:(ArcItem*)item;
 - (NSArray<NSString*>*)spaceBarIcons;   // tests: one per Space, "*" marks the current one
 - (void)clickSpaceBarIcon:(NSUInteger)index;
