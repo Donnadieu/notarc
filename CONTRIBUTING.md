@@ -106,6 +106,9 @@ Every missing or partial Arc feature has an issue labelled `parity`, linked to i
 
 ## Pull requests
 
+- Run `make hooks` once per clone; then every commit runs the guardrails (`make check`): the formatting of the lines
+  you changed (`.clang-format`, never whole files; `make format` fixes them) and NotArc's lint rules in
+  `scripts/lint/notarc-lint.py`, each with a WHY and a FIX. [AGENTS.md](AGENTS.md) has the commands and the rules.
 - Branch from `main`; pull requests are squash-merged.
 - Describe what changed, how it matches Arc, and how you tested it.
 - Update `docs/feature-parity.md` if your change completes or advances an item, and add a line to `CHANGELOG.md`

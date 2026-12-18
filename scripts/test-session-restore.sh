@@ -17,8 +17,10 @@ NOTARC_SELFTEST_SHARD="${NOTARC_RESTORE_SHARD-2}" perl -e 'alarm 280; exec @ARGV
 "$APP" --selftest-reload > "$LOG/crash.log" 2>&1 &
 PID=$!
 sleep 6
-kill -9 $PID 2>/dev/null; wait $PID 2>/dev/null
-pkill -9 -f "NotArc Helper.*SelfTest" 2>/dev/null
+# Only this run's own processes (its helpers are its children), never by name: that could hit your own NotArc or
+# another test run.
+KIDS=$(pgrep -P $PID)
+kill -9 $PID $KIDS 2>/dev/null; wait $PID 2>/dev/null
 sleep 2
 perl -e 'alarm 90; exec @ARGV' "$APP" --selftest-reload > "$LOG/restore.log" 2>&1
 if grep -h '^SELFTEST-REALPROFILE ' "$LOG"/*.log | grep -q 'isolatedHome=0\|Untouched=0'; then

@@ -1,0 +1,15 @@
+# NotArc is Objective-C++ on top of CEF (Chromium), so the style starts from Chromium's: 2-space indent, `Type* name`.
+# The column limit is 120, as the code was already written. ReflowComments is off: comments are wrapped by hand.
+#
+# Only new and changed lines must follow it (scripts/lint/check-format.py, run by `make check`, the pre-commit hook and
+# CI). Never run clang-format over whole files in app/: that reformats about 12,000 old lines and buries real changes.
+# `scripts/lint/check-format.py --fix` formats just the lines you changed.
+BasedOnStyle: Chromium
+ColumnLimit: 120
+SortIncludes: false
+ReflowComments: false
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortBlocksOnASingleLine: Always
+AllowShortLoopsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
