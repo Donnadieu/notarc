@@ -3,6 +3,15 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.24
+- Reopening NotArc after a crash, a force quit or a shutdown brings back one window with your tabs in its sidebar.
+  With Chrome-style pages on, every open tab used to come back as a window of its own too.
+- For contributors and coding agents: AGENTS.md and CLAUDE.md, a formatter for the lines you change (`make format`),
+  NotArc's own lint rules (file length, Keychain scope, no broad process kills, silent tests), a pre-commit hook
+  (`make hooks`) and `make check`, run first in CI.
+- Tests: a relaunch check (quit or crash with tabs open, start again, one window) runs in CI. The session-restore
+  check now stops only its own processes.
+
 ## 0.30.23
 - A Space with no colour of its own looks like Arc's in light mode too: a pale lavender sidebar with navy tab titles
   (dark mode keeps Arc's indigo with lavender titles).
