@@ -535,6 +535,7 @@ NSPasteboard* SelfTestPasteboard(void);
 // The status bubble (the hovered link's address at the card's bottom-left): CEF's status text for a browser.
 - (void)browser:(int)browserId statusText:(NSString*)text;
 - (int)shownBrowserIdForTest;
+- (NSString*)lastStatusBubbleHideForTest;  // switch, resize or none
 // Double-clicks in the sidebar, as in Arc: on the empty top strip (Arc's WindowDraggableView) macOS's own setting
 // "Double-click a window's title bar to" (AppleActionOnDoubleClick: Maximize/zoom, Minimize, None); on empty sidebar
 // space below the rows, a new tab (Arc's sidebarDoubleClick). Tests force the setting (nil = macOS's) and read what
@@ -616,7 +617,9 @@ NSPasteboard* SelfTestPasteboard(void);
 - (NSDictionary*)sidebarRowIconForTest:(ArcItem*)item;
 - (NSColor*)noIconAccentForTest;
 - (NSString*)hexForTest:(NSColor*)color;
-- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark;  // rgb, alpha  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
+- (NSDictionary*)splitPaneNoIconForTest:(BOOL)dark;  // rgb, alpha
+// Tests (section 21): the frame tint for the current Space: shown, default, top, bottom (hex), and the tab's text hex.
+- (NSDictionary*)defaultThemeForTest:(ArcItem*)tab;  // tests: "h=36 r=8 sel=1 hover=0 alpha=0.20"
 - (void)hoverSidebarItem:(ArcItem*)item;
 - (NSArray<NSString*>*)spaceBarIcons;   // tests: one per Space, "*" marks the current one
 - (void)clickSpaceBarIcon:(NSUInteger)index;
