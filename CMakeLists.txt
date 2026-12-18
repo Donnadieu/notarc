@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NotArc VERSION 0.30.24 LANGUAGES C CXX OBJC OBJCXX)
+project(NotArc VERSION 0.30.25 LANGUAGES C CXX OBJC OBJCXX)
 set(VERSION_SHORT ${PROJECT_VERSION})
 
 # CEF binary distribution. Upgrading Chromium = point this at a newer CEF build.
@@ -128,6 +128,10 @@ set(APP_SRCS
   app/arc_extensions.mm
   app/extensions.h
   app/extensions.mm
+  app/extension_fixtures.h
+  app/extension_fixtures.mm
+  app/space_extensions.h
+  app/space_extensions.mm
   app/chrome_page.h
   app/chrome_page.mm
   app/extension_popup.h

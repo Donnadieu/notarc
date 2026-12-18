@@ -3,6 +3,14 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.25
+- Extensions no longer open their sign-in or welcome page every time you open NotArc or switch Spaces. NotArc used to
+  hand Chromium its extensions fresh at each start, so each one thought it had just been installed (the Claude
+  extension then opened its claude.ai sign-in page). Each Space's extensions are now installed once and kept, with
+  their sign-ins, as in Arc. The first start after this update moves them over and closes the pages that move opens.
+- Tests: the relaunch check loads an extension that opens a tab when installed, and fails if that tab comes back on a
+  later start or Space switch.
+
 ## 0.30.24
 - Reopening NotArc after a crash, a force quit or a shutdown brings back one window with your tabs in its sidebar.
   With Chrome-style pages on, every open tab used to come back as a window of its own too.
