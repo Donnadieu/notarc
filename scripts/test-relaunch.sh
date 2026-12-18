@@ -16,6 +16,9 @@ BIN="$APP/Contents/MacOS/NotArc"
 LOG="${NOTARC_RELAUNCH_LOGDIR:-$(mktemp -d -t notarc-relaunch)}"
 mkdir -p "$LOG"
 export NOTARC_SELFTEST_ONLY=relaunch
+# Silent and off the real camera and mic: every test run gets --mute-audio and --use-fake-device-for-media-stream from
+# NotArc itself; this check asks for no media, so Chromium may answer any request too (--use-fake-ui-for-media-stream).
+export NOTARC_FAKE_MEDIA_UI=1
 START=$(date +%s)
 
 run() {  # <home> <log> <args...>: one run with a hard stop
