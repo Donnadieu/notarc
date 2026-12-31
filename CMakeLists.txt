@@ -29,6 +29,8 @@ set(APP_SRCS
   app/history_parity_selftests.mm
   app/cmdbar_parity_selftests.h
   app/cmdbar_parity_selftests.mm
+  app/sidebar_drag_selftests.h
+  app/sidebar_drag_selftests.mm
   app/split_parity_selftests.h
   app/split_parity_selftests.mm
   app/downloads_parity_selftests.h
