@@ -3,6 +3,13 @@
 All NotArc releases are on [GitHub Releases](https://github.com/Donnadieu/notarc/releases). Apple Silicon, macOS 13
 or later. From 0.5.0 on, NotArc updates itself.
 
+## 0.30.26
+- NotArc no longer closes when you finish dragging a tab, a folder or a pinned tab in the sidebar. Since 0.30.18 the
+  end of every drag in the tab list, dropped or cancelled, hit a method the list doesn't have and macOS closed
+  NotArc.
+- Tests: a new check (SIDEBARDRAGEND) ends sidebar drags the way macOS does (a drop onto a folder, a reorder, a drag
+  out of the window and a cancelled drag) and fails if any of them throws.
+
 ## 0.30.25
 - Extensions no longer open their sign-in or welcome page every time you open NotArc or switch Spaces. NotArc used to
   hand Chromium its extensions fresh at each start, so each one thought it had just been installed (the Claude

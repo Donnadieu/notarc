@@ -11,6 +11,7 @@
 #import "app/cmdbar_parity_selftests.h"
 #import "app/downloads_parity_selftests.h"
 #import "app/history_parity_selftests.h"
+#import "app/sidebar_drag_selftests.h"
 #import "app/split_parity_selftests.h"
 #import "app/main_window.h"
 #import "app/settings.h"
@@ -1145,6 +1146,8 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
   if (RunCommandBarParitySelfTest(window, only, done)) return YES;  // Command bar (section 7): app/cmdbar_parity_selftests.mm
   if (RunSplitParitySelfTest(window, only, done)) return YES;  // Split view (section 10): app/split_parity_selftests.mm
   if (RunDownloadsParitySelfTest(window, only, done)) return YES;  // Downloads (section 9): app/downloads_parity_selftests.mm
+  if (RunSidebarDragSelfTest(window, only, done))
+    return YES;  // the end of a tab list drag: app/sidebar_drag_selftests.mm
   // The parity part of the suite, Chrome-style pages on. scripts/selftest.sh runs it as four runs, parity1 to parity4,
   // two side by side on each of two CI Macs. Each run stops at 120 s on CI. As three runs side by side on one Mac they
   // took 55 to 74 s on a quick CI Mac and 108 to over 120 s on a slow one (main's run 49877573551, attempt 2: parity1
@@ -1168,8 +1171,9 @@ BOOL RunParitySelfTest(MainWindowController* window, NSString* only, void (^done
     void (^runThird)(void (^)(void)) = ^(void (^then)(void)) {
       RunMenusParityChecks(window, ^{ RunSplitParityChecks(window, then); });
     };
-    // Fourth: the tab and Space checks (app/tabs_parity_selftests.mm, about 50 s).
-    void (^runFourth)(void (^)(void)) = ^(void (^then)(void)) { RunTabsParityChecks(window, then); };
+    // Fourth: the tab and Space checks (app/tabs_parity_selftests.mm, about 50 s), then the end of a tab list drag.
+    void (^runFourth)(void (^)(void)) =
+        ^(void (^then)(void)) { RunTabsParityChecks(window, ^{ RunSidebarDragEndCheck(window, then); }); };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (all) return runFirst(^{ runSecond(^{ runThird(^{ runFourth(done); }); }); });
       if (first) return runFirst(done);

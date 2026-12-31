@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(NotArc VERSION 0.30.25 LANGUAGES C CXX OBJC OBJCXX)
+project(NotArc VERSION 0.30.26 LANGUAGES C CXX OBJC OBJCXX)
 set(VERSION_SHORT ${PROJECT_VERSION})
 
 # CEF binary distribution. Upgrading Chromium = point this at a newer CEF build.
@@ -29,6 +29,8 @@ set(APP_SRCS
   app/history_parity_selftests.mm
   app/cmdbar_parity_selftests.h
   app/cmdbar_parity_selftests.mm
+  app/sidebar_drag_selftests.h
+  app/sidebar_drag_selftests.mm
   app/split_parity_selftests.h
   app/split_parity_selftests.mm
   app/downloads_parity_selftests.h
