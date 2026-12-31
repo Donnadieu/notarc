@@ -1842,17 +1842,19 @@ static NSColor* SidebarRowFill(BOOL dark, BOOL selected, BOOL hovered) {
   _dropLine.hidden = YES;
   [self showDropOnRow:-1];
 }
-// The list draws its own drop feedback (feedback style None), so it clears it itself.
+// The list draws its own drop feedback (feedback style None), so it clears it itself. NSOutlineView has no
+// draggingEnded: (an optional NSDraggingDestination method), so calling super for it threw "unrecognized selector"
+// at the end of every drag and closed NotArc (0.30.25): call super only for what it answers to.
 - (void)draggingExited:(id<NSDraggingInfo>)info {
-  [super draggingExited:info];
+  if ([NSOutlineView instancesRespondToSelector:_cmd]) [super draggingExited:info];
   [self hideDropFeedback];
 }
 - (void)draggingEnded:(id<NSDraggingInfo>)info {
-  [super draggingEnded:info];
+  if ([NSOutlineView instancesRespondToSelector:_cmd]) [super draggingEnded:info];
   [self hideDropFeedback];
 }
 - (void)concludeDragOperation:(id<NSDraggingInfo>)info {
-  [super concludeDragOperation:info];
+  if ([NSOutlineView instancesRespondToSelector:_cmd]) [super concludeDragOperation:info];
   [self hideDropFeedback];
 }
 - (BOOL)isGrowing:(id)item { return [_growing containsObject:item]; }
