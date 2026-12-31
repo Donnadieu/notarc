@@ -670,3 +670,16 @@ trackpad; everything else is checked by the hidden self-test.
     at build time.
 166. **H.264/AAC are patent-licensed.** Personal builds are fine; anyone distributing NotArc widely should check the
     H.264/AAC licence terms (Via LA) for their case.
+
+## 2026-12-31: Passkeys saved on the Mac (Omar's report)
+
+167. **Mac passkeys (iCloud Keychain / Passwords) need Apple's browser entitlement, and nothing else turns them on.**
+    Chromium asks macOS for them only when the process has `com.apple.developer.web-browser.public-key-credential`
+    (`device/fido/mac/icloud_keychain_sys.mm`, `ProcessHasEntitlement`, CEF 156); there is no switch or feature flag.
+    Apple grants it per app ID to browsers on request (form "macOS Browsers Passkeys", Account Holder only), and macOS
+    launches an app carrying it only with a Developer ID provisioning profile that grants it. Chrome ships both
+    (`embedded.provisionprofile`, team EQHXZ8M8AV); NotArc 0.30.26 has neither.
+168. **The entitlement is added only together with its profile.** `scripts/package.sh` embeds
+    `NOTARC_PROVISIONING_PROFILE` and adds the entitlement and app ID when it is set, and says "OFF" when it isn't;
+    `scripts/check-passkeys.sh` then checks the signed app, and `scripts/test-signed-media.sh` launches it (macOS's
+    own check of the profile). Adding the entitlement without a profile would make every release fail to open.

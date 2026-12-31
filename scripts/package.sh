@@ -11,6 +11,12 @@
 #   NOTARC_SIGN_ID         codesign identity; default: the first "Developer ID Application" identity in the keychain
 #   NOTARC_NOTARY_PROFILE  `xcrun notarytool store-credentials` profile name (required)
 #   NOTARC_ADHOC=1         local test builds only: ad-hoc signature, no notarization (never publish these)
+#   NOTARC_PROVISIONING_PROFILE  a Developer ID provisioning profile for io.github.donnadieu.notarc that grants
+#                          com.apple.developer.web-browser.public-key-credential (Apple grants it to browsers on
+#                          request). Set: the app embeds it and is signed with that entitlement, so sites can use the
+#                          passkeys saved on the Mac (iCloud Keychain / Passwords); scripts/check-passkeys.sh checks it.
+#                          Unset: no Mac passkeys, and the script says so. macOS won't launch an app that carries the
+#                          entitlement without the profile, so it is never added on its own.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,11 +62,23 @@ sign() {  # sign <entitlements or ""> <path>
 for lib in "$FW/Libraries/"*.dylib; do sign "" "$lib"; done
 sign "" "$FW"
 for helper in "$APP/Contents/Frameworks/"*.app; do sign "$ROOT/app/helper.entitlements" "$helper"; done
-sign "$ROOT/app/NotArc.entitlements" "$APP"
+APP_ENT="$ROOT/app/NotArc.entitlements"
+PASSKEY_PROFILE="${NOTARC_PROVISIONING_PROFILE:-}"
+if [ -n "$PASSKEY_PROFILE" ] && [ "$ADHOC" != 1 ]; then
+  # Mac passkeys: embed the profile (before signing, so it is sealed) and add the entitlements it grants.
+  APP_ENT="$STAGE/NotArc-passkeys.entitlements"
+  "$ROOT/scripts/add-passkey-entitlement.sh" "$APP" "$PASSKEY_PROFILE" "$ROOT/app/NotArc.entitlements" "$APP_ENT"
+fi
+sign "$APP_ENT" "$APP"
 codesign --verify --deep --strict "$APP"
 # Camera/mic usage strings and entitlements on the app and every helper (a hardened-runtime build without them is
 # killed by macOS when a site starts the camera).
 if [ "$ADHOC" = 1 ]; then "$ROOT/scripts/check-signing.sh" "$APP" --adhoc; else "$ROOT/scripts/check-signing.sh" "$APP"; fi
+if [ "$APP_ENT" != "$ROOT/app/NotArc.entitlements" ]; then
+  "$ROOT/scripts/check-passkeys.sh" "$APP"
+else
+  echo "Passkeys saved on the Mac: OFF in this build (no NOTARC_PROVISIONING_PROFILE; see scripts/check-passkeys.sh)"
+fi
 
 notarize() {  # notarize <file to submit> <label>
   local log="$STAGE/notary-$2.log" sub="" try

@@ -77,6 +77,11 @@ jobs:
       - name: Start the clock
         run: echo "CLOCK_T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+      # Passkeys saved on the Mac: the release check that a signed NotArc carries Apple's passkey entitlement and the
+      # profile granting it (scripts/check-passkeys.sh, run by package.sh), tested on throwaway bundles. ~3 s.
+      - name: Passkey release check
+        if: matrix.parts == '1 2'
+        run: scripts/test-check-passkeys.sh
       - name: Restore CEF
         id: cef
         uses: actions/cache/restore@v4
